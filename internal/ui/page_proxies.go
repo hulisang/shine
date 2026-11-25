@@ -1,0 +1,194 @@
+package ui
+
+import (
+	"fmt"
+	"sort"
+
+	"github.com/vivaui/viva/ui"
+
+	"shine/internal/config"
+	"shine/internal/mihomo"
+	"shine/internal/state"
+)
+
+var proxySortOptions = []string{"Default", "Latency", "Name"}
+
+func (m *Model) pageProxies(c ui.C) {
+	theme := c.Theme()
+	subtitle := fmt.Sprintf("Mode: %s · %d groups", modeDisplayName(m.App.Cfg.Core.Mode), len(m.App.ProxyGroups))
+
+	pageHeader(c, "Proxies", subtitle, func() {
+		if ui.Button(c, "Refresh").Icon(IconRefresh).Outline().Small().Clicked() {
+			m.App.RefreshAllAsync()
+		}
+	})
+
+	ui.Column(c).Grow(1).FillWidth().Pad(16).Gap(12).Children(func() {
+		// Search and sort toolbar
+		ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
+			ui.TextField(c, &m.ProxySearch, "Search proxies", "Filter proxy nodes or groups...").
+				Icon(IconSearch).Grow(1)
+			ui.Choice(c, &m.ProxySort, proxySortOptions, nil)
+		})
+
+		if len(m.App.ProxyGroups) == 0 {
+			m.proxiesEmptyState(c)
+			return
+		}
+
+		ui.Scroll(c).Grow(1).FillWidth().Gap(12).Scrollbars().Children(func() {
+			for _, grp := range m.App.ProxyGroups {
+				m.proxyGroupCard(c, grp)
+			}
+		})
+	})
+
+	_ = theme
+}
+
+func (m *Model) proxiesEmptyState(c ui.C) {
+	theme := c.Theme()
+	ui.Column(c).Grow(1).FillWidth().Center().Gap(12).Pad(32).Children(func() {
+		ui.Row(c).Size(52, 52).Radius(14).Background(theme.Muted).Center().Children(func() {
+			ui.Icon(c, IconProxy).Size(26, 26).Color(theme.Primary)
+		})
+		ui.Text(c, "No Proxy Groups Available").FontSize(16).Bold()
+		ui.Paragraph(c, "Start or connect to a Mihomo core and activate a profile to browse proxy groups and test latency.", 3).
+			Muted().TextCenter().MaxWidth(420)
+		ui.Row(c).Gap(8).Children(func() {
+			if ui.Button(c, "Configure Mihomo Core").Clicked() {
+				m.Page = config.PageMihomo
+			}
+			if ui.Button(c, "Manage Profiles").Outline().Clicked() {
+				m.Page = config.PageProfiles
+			}
+		})
+	})
+}
+
+func (m *Model) proxyGroupCard(c ui.C, grp state.ProxyGroupView) {
+	theme := c.Theme()
+	collapsed := m.CollapsedGroups[grp.Name]
+	members := m.filteredSortedMembers(grp.Members)
+	if m.ProxySearch != "" && len(members) == 0 && !state.MatchQuery(m.ProxySearch, grp.Name) {
+		return
+	}
+
+	ui.Column(c.Key("grp-"+grp.Name)).FillWidth().Pad(12).Gap(10).Radius(12).
+		Background(theme.Card).Border(1, theme.Border).
+		Children(func() {
+			// Group header row
+			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				chev := IconChevronDown
+				if collapsed {
+					chev = IconChevronRight
+				}
+				if ui.Button(c, "Toggle "+grp.Name).Ghost().XSmall().Icon(chev).IconOnly().Clicked() {
+					m.CollapsedGroups[grp.Name] = !collapsed
+				}
+				ui.Text(c, grp.Name).FontSize(14).Bold()
+				ui.Text(c, grp.Type).FontSize(11).Muted().
+					PadSides(2, 7, 2, 7).Radius(6).Background(theme.Muted)
+				if grp.Now != "" {
+					ui.Text(c, grp.Now).FontSize(11).Color(theme.Primary).
+						PadSides(2, 8, 2, 8).Radius(6).Background(theme.Primary.WithAlpha(0.14)).Ellipsis()
+				}
+				ui.Spacer(c)
+				ui.Text(c, fmt.Sprintf("%d", len(members))).FontSize(11).Muted()
+				if m.App.TestingGroup == grp.Name {
+					ui.Spinner(c)
+				}
+				if ui.Button(c, "Test "+grp.Name).Icon(IconZap).Outline().XSmall().
+					Disabled(m.App.TestingGroup != "").
+					Clicked() {
+					m.App.TestGroupDelayAsync(grp.Name)
+				}
+			})
+
+			if collapsed {
+				return
+			}
+
+			// Multi-column node cards (Sparkle style)
+			ui.Grid(c, 195).FillWidth().Gap(8).Children(func() {
+				for _, node := range members {
+					m.proxyNodeCard(c, grp, node)
+				}
+			})
+		})
+}
+
+func (m *Model) proxyNodeCard(c ui.C, grp state.ProxyGroupView, node mihomo.Proxy) {
+	theme := c.Theme()
+	selected := grp.Now == node.Name
+	delay := node.LastDelay()
+	delayText := "--"
+	if delay > 0 {
+		delayText = fmt.Sprintf("%d ms", delay)
+	}
+
+	bg := theme.Background
+	borderCol := theme.Border
+	if selected {
+		bg = theme.Primary.Mix(theme.Card, 0.85)
+		borderCol = theme.Primary
+	}
+
+	nodeKey := grp.Name + "/" + node.Name
+	card := ui.Column(c.Key("node-"+nodeKey)).
+		Pad(10).
+		Gap(6).
+		Radius(10).
+		Background(bg).
+		Border(1, borderCol).
+		Hover(ui.Look{}.Border(theme.Primary.WithAlpha(0.75))).
+		Transition().
+		Hit(ui.ID(c.Key("node-hit-"+nodeKey)), grp.Name+" "+node.Name).
+		Children(func() {
+			ui.Text(c, node.Name).FontSize(12).Bold().Ellipsis()
+			ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+				ui.Text(c, node.Type).FontSize(10).Muted().Ellipsis()
+				if node.UDP {
+					ui.Text(c, "UDP").FontSize(9).Color(theme.Primary).
+						PadSides(1, 4, 1, 4).Radius(4).Background(theme.Primary.WithAlpha(0.12))
+				}
+				ui.Spacer(c)
+				ui.Text(c, delayText).FontSize(11).Bold().Color(DelayColor(*theme, delay)).Mono()
+			})
+		})
+
+	if card.Clicked() {
+		if grp.Type == "Selector" || grp.Type == "Fallback" {
+			m.App.SelectProxyAsync(grp.Name, node.Name)
+		} else {
+			m.App.TestProxyDelayAsync(node.Name)
+		}
+	}
+}
+
+func (m *Model) filteredSortedMembers(members []mihomo.Proxy) []mihomo.Proxy {
+	out := make([]mihomo.Proxy, 0, len(members))
+	for _, n := range members {
+		if state.MatchQuery(m.ProxySearch, n.Name, n.Type) {
+			out = append(out, n)
+		}
+	}
+	switch m.ProxySort {
+	case "Latency":
+		sort.SliceStable(out, func(i, j int) bool {
+			di, dj := out[i].LastDelay(), out[j].LastDelay()
+			if di <= 0 {
+				di = 999999
+			}
+			if dj <= 0 {
+				dj = 999999
+			}
+			return di < dj
+		})
+	case "Name":
+		sort.SliceStable(out, func(i, j int) bool {
+			return out[i].Name < out[j].Name
+		})
+	}
+	return out
+}
