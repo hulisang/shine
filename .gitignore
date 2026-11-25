@@ -1,0 +1,18 @@
+# `viva build` output
+/build/
+
+# Go build and test artifacts
+*.exe
+*.exe~
+*.test
+*.out
+coverage.*
+
+# Local Shine data directory (config.json, profiles/, work/, cores/)
+/shine-data/
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

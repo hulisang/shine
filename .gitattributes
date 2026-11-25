@@ -1,0 +1,6 @@
+# Normalize to LF in the repository and on checkout, so Windows' core.autocrlf
+# does not rewrite the tree and gofmt has nothing to change.
+* text=auto eol=lf
+
+*.exe binary
+*.png binary
