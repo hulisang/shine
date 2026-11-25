@@ -1,0 +1,305 @@
+package state
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+
+	"shine/internal/config"
+	"shine/internal/mihomo"
+	"shine/internal/sys"
+)
+
+type proxyTestLog struct {
+	mu      sync.Mutex
+	entries []string
+}
+
+func (l *proxyTestLog) add(event string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entries = append(l.entries, event)
+}
+
+func (l *proxyTestLog) want(t *testing.T, want ...string) {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !reflect.DeepEqual(l.entries, want) {
+		t.Fatalf("operations: got %v, want %v", l.entries, want)
+	}
+	l.entries = nil
+}
+
+type proxyTestPlatform struct {
+	sys.Platform
+	calls                                         *proxyTestLog
+	recoverErr, listenerErr, applyErr, releaseErr error
+}
+
+func (p *proxyTestPlatform) DefaultIPCPath() string { return "" }
+
+func (p *proxyTestPlatform) RecoverSysProxy() error {
+	p.calls.add("recover")
+	return p.recoverErr
+}
+
+func (p *proxyTestPlatform) CheckProxyListener(_ context.Context, pid int, host string, port int) error {
+	p.calls.add(fmt.Sprintf("check:%d/%s:%d", pid, host, port))
+	return p.listenerErr
+}
+
+func (p *proxyTestPlatform) ApplySysProxy(spec sys.SysProxySpec) error {
+	if !spec.Enabled {
+		p.calls.add("restore")
+		return p.releaseErr
+	}
+	p.calls.add(fmt.Sprintf("apply:%d", spec.Port))
+	return p.applyErr
+}
+
+type proxyTestCore struct {
+	mu          sync.Mutex
+	st          mihomo.StatusSnapshot
+	calls       *proxyTestLog
+	beforeStart func(context.Context) error
+}
+
+func (m *proxyTestCore) Status() mihomo.StatusSnapshot {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.st
+}
+
+func (m *proxyTestCore) Client() *mihomo.Client { return nil }
+
+func (m *proxyTestCore) StartSidecar(ctx context.Context, _, _, _ string, _ mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error) {
+	m.calls.add("start")
+	if m.beforeStart != nil {
+		if err := m.beforeStart(ctx); err != nil {
+			return nil, mihomo.VersionInfo{}, err
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.st = mihomo.StatusSnapshot{State: mihomo.StateRunning, PID: 1024, Session: m.st.Session + 1}
+	return nil, mihomo.VersionInfo{}, nil
+}
+
+func (m *proxyTestCore) ConnectExternal(context.Context, mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error) {
+	m.calls.add("external")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.st = mihomo.StatusSnapshot{State: mihomo.StateExternal, Session: m.st.Session + 1}
+	return nil, mihomo.VersionInfo{}, nil
+}
+
+func (m *proxyTestCore) Stop() {
+	m.calls.add("stop")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.st.State, m.st.PID = mihomo.StateStopped, 0
+}
+
+func newProxyTestApp(t *testing.T) (*AppState, *proxyTestPlatform, *proxyTestCore, *proxyTestLog) {
+	t.Helper()
+	store, err := config.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := &proxyTestLog{}
+	platform := &proxyTestPlatform{calls: calls}
+	s := New(store, platform, nil)
+	core := &proxyTestCore{calls: calls, st: mihomo.StatusSnapshot{State: mihomo.StateStopped}}
+	s.manager = core
+	t.Cleanup(s.Shutdown)
+	return s, platform, core, calls
+}
+
+func waitCoreTask(t *testing.T, s *AppState) {
+	t.Helper()
+	s.lifecycleMu.Lock()
+	done := s.coreTask
+	s.lifecycleMu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("core task did not finish")
+	}
+}
+
+func TestSystemProxyPreferenceAndLifecycle(t *testing.T) {
+	s, _, core, calls := newProxyTestApp(t)
+	s.ReportSysProxyRecovery(nil)
+	s.ToggleSysProxy()
+	if !s.Store.Config().SysProxy.Enabled || s.SystemProxyStatus().Port != 0 {
+		t.Fatal("offline enable should only save the desired preference")
+	}
+	calls.want(t)
+
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "start", "check:1024/127.0.0.1:7890", "apply:7890")
+	if s.SystemProxyStatus().Port != 7890 {
+		t.Fatal("managed listener was not applied")
+	}
+
+	if err := s.Store.Update(func(c *config.AppConfig) { c.Core.MixedPort = 7891 }); err != nil {
+		t.Fatal(err)
+	}
+	s.SaveSysProxySettings("127.0.0.1", []string{"localhost"})
+	calls.want(t, "check:1024/127.0.0.1:7890", "apply:7890")
+	old := core.Status()
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "restore", "start", "check:1024/127.0.0.1:7891", "apply:7891")
+	s.coreExited(old)
+	calls.want(t)
+
+	core.mu.Lock()
+	core.st.State, core.st.PID = mihomo.StateStopped, 0
+	exit := core.st
+	core.mu.Unlock()
+	s.coreExited(exit)
+	calls.want(t, "restore")
+	if s.SystemProxyStatus().Port != 0 || !s.Store.Config().SysProxy.Enabled {
+		t.Fatal("unexpected exit should restore the OS settings without changing the preference")
+	}
+
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "start", "check:1024/127.0.0.1:7891", "apply:7891")
+	s.StopCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "restore", "stop")
+	if !s.Store.Config().SysProxy.Enabled {
+		t.Fatal("stopping should preserve the preference")
+	}
+
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "start", "check:1024/127.0.0.1:7891", "apply:7891")
+	s.ToggleSysProxy()
+	calls.want(t, "restore")
+	if s.Store.Config().SysProxy.Enabled || s.SystemProxyStatus().Port != 0 {
+		t.Fatal("explicit off must clear preference and ownership")
+	}
+}
+
+func TestSystemProxyRefusesUnverifiedAndExternalListeners(t *testing.T) {
+	s, platform, _, calls := newProxyTestApp(t)
+	platform.listenerErr = errors.New("listener belongs to another process")
+	s.ToggleSysProxy()
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "start", "check:1024/127.0.0.1:7890")
+	if s.SystemProxyStatus().Port != 0 {
+		t.Fatal("unverified listener must not be active")
+	}
+
+	if err := s.Store.Update(func(c *config.AppConfig) { c.Core.ExternalMode = true }); err != nil {
+		t.Fatal(err)
+	}
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "external")
+	if s.SystemProxyStatus().Port != 0 {
+		t.Fatal("external controller must not take over the proxy")
+	}
+}
+
+func TestSystemProxyRecoveryFailureAndExternalChange(t *testing.T) {
+	s, platform, _, calls := newProxyTestApp(t)
+	s.ReportSysProxyRecovery(errors.New("restore blocked"))
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "start")
+	if !s.SystemProxyStatus().RecoveryPending {
+		t.Fatal("failed startup recovery was not reported")
+	}
+
+	s.ToggleSysProxy()
+	calls.want(t, "recover", "check:1024/127.0.0.1:7890", "apply:7890")
+	if s.SystemProxyStatus().RecoveryPending {
+		t.Fatal("successful recovery did not clear pending")
+	}
+
+	platform.releaseErr = sys.ErrSysProxyChanged
+	s.StopCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "restore", "stop")
+	if s.Store.Config().SysProxy.Enabled || s.SystemProxyStatus().RecoveryPending {
+		t.Fatal("an external change must suspend automatic takeover, not leave a pending restore")
+	}
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "start")
+}
+
+func TestSystemProxyRetriesReleaseBeforeTakingOver(t *testing.T) {
+	s, platform, _, calls := newProxyTestApp(t)
+	platform.applyErr = errors.New("partial proxy write")
+	platform.releaseErr = errors.New("restore failed")
+	s.ToggleSysProxy()
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "start", "check:1024/127.0.0.1:7890", "apply:7890")
+	if got := s.SystemProxyStatus(); got.Port != 0 || !got.RecoveryPending {
+		t.Fatalf("failed apply must remain recoverable, got %+v", got)
+	}
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "restore", "start")
+	platform.applyErr, platform.releaseErr = nil, nil
+	s.ToggleSysProxy()
+	calls.want(t, "restore")
+	s.ToggleSysProxy()
+	calls.want(t, "check:1024/127.0.0.1:7890", "apply:7890")
+}
+
+func TestSystemProxyShutdownCancelsStartingCore(t *testing.T) {
+	s, _, core, calls := newProxyTestApp(t)
+	s.ToggleSysProxy()
+	starting := make(chan struct{})
+	core.beforeStart = func(ctx context.Context) error {
+		close(starting)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	s.StartCoreAsync()
+	select {
+	case <-starting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("core did not begin starting")
+	}
+	s.Shutdown()
+	calls.want(t, "start", "stop")
+	s.StartCoreAsync()
+	s.ToggleSysProxy()
+	s.Shutdown()
+	calls.want(t)
+	if s.SystemProxyStatus().Port != 0 || !s.Store.Config().SysProxy.Enabled {
+		t.Fatal("shutdown may not apply or erase the last saved preference")
+	}
+}
+
+func TestSystemProxyQuitRestoresOnlyOnce(t *testing.T) {
+	s, _, _, calls := newProxyTestApp(t)
+	s.ToggleSysProxy()
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "start", "check:1024/127.0.0.1:7890", "apply:7890")
+	s.Shutdown()
+	s.Shutdown()
+	calls.want(t, "restore", "stop")
+	if s.SystemProxyStatus().Port != 0 || !s.Store.Config().SysProxy.Enabled {
+		t.Fatal("quit should restore the OS settings without changing the preference")
+	}
+}
