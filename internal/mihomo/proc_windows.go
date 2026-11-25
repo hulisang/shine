@@ -1,0 +1,16 @@
+//go:build windows
+
+package mihomo
+
+import (
+	"os/exec"
+	"syscall"
+)
+
+func configureSidecarProcess(cmd *exec.Cmd) {
+	// Hide the console window when spawning mihomo.exe on Windows.
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: 0x08000000, // CREATE_NO_WINDOW
+	}
+}
