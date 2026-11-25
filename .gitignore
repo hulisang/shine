@@ -11,6 +11,9 @@ coverage.*
 # Local Shine data directory (config.json, profiles/, work/, cores/)
 /shine-data/
 
+# Development-period roadmap; superseded once work moves into issues
+/ROADMAP.md
+
 # Editor and OS files
 .DS_Store
 Thumbs.db
