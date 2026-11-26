@@ -204,7 +204,7 @@ func (m *Model) profileEditModal(c ui.C) {
 			if m.EditProfileName != "" {
 				ui.Text(c, m.EditProfileName).FillWidth().FontSize(13).Bold().Ellipsis()
 			}
-			ui.TextArea(c, &m.EditYAML, "Profile YAML", "").FillWidth().Height(320).Mono()
+			ui.TextArea(c, &m.EditYAML, "Profile YAML", "").FillWidth().Height(320)
 		})
 	}, func() {
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {

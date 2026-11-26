@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 
-	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
@@ -73,7 +72,7 @@ func (m *Model) paintToasts(c ui.C) {
 
 func (m *Model) titlebar(c ui.C) {
 	theme := c.Theme()
-	lead, trail := app.TitlebarInsets()
+	lead, trail := c.TitlebarInsets()
 	padL := max(lead+12, float32(14))
 	padR := max(trail+12, float32(14))
 

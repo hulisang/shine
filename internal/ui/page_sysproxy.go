@@ -65,7 +65,7 @@ func (m *Model) pageSysProxy(c ui.C) {
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
 					ui.Text(c, "Bypass Domains (one per line)").FontSize(13)
 					ui.TextArea(c, &m.SysProxyBypass, "Bypass domains", "localhost\n127.*\n<local>").
-						FillWidth().Height(180).Mono()
+						FillWidth().Height(180)
 				})
 
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
