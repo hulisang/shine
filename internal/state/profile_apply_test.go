@@ -297,6 +297,55 @@ func TestProfileApplyRejectionPreservesAppliedAndRuntime(t *testing.T) {
 	}
 }
 
+func TestDeleteActiveProfileKeepsAppliedWhenFallbackRejected(t *testing.T) {
+	s, core, h := newApplyTest(t)
+	active := makeProfile(t, s, "alpha")
+	fallback := makeProfile(t, s, "bravo")
+	startApplyCore(t, s)
+	assertApplied(t, s, active)
+	before := readRuntime(t, s)
+	if !strings.Contains(before, "MATCH,alpha") {
+		t.Fatal("initial runtime did not contain the active profile's rule")
+	}
+	applied, running := s.ProfileApply, core.Status()
+
+	h.setStatus(http.StatusBadRequest)
+	if err := s.DeleteProfile(active.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitApply(t, s)
+	applyDrain(s)
+
+	if _, err := os.Stat(s.Store.ProfilePath(active.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("deleted profile YAML must be absent: stat error = %v", err)
+	}
+	if cfg := s.Store.Config(); cfg.ActiveProfile != fallback.ID || len(cfg.Profiles) != 1 || cfg.Profiles[0].ID != fallback.ID {
+		t.Fatalf("deletion did not leave just the selected fallback: active=%q profiles=%+v", cfg.ActiveProfile, cfg.Profiles)
+	}
+	if s.Cfg.ActiveProfile != fallback.ID {
+		t.Fatalf("displayed selection = %q, want fallback %q", s.Cfg.ActiveProfile, fallback.ID)
+	}
+	puts := h.puts()
+	if len(puts) != 1 {
+		t.Fatalf("fallback reload PUTs = %d, want 1", len(puts))
+	}
+	payload, _ := puts[0].body["payload"].(string)
+	if puts[0].target != "/configs?force=true" || !strings.Contains(payload, "MATCH,bravo") || strings.Contains(payload, "MATCH,alpha") {
+		t.Fatalf("reload did not send the fallback rule: target=%q payload=%q", puts[0].target, payload)
+	}
+	got := s.ProfileApply
+	if !strings.Contains(got.LastError, "HTTP 400") {
+		t.Fatalf("fallback rejection was not reported: %+v", got)
+	}
+	applied.LastError = got.LastError
+	if got != applied {
+		t.Fatalf("applied snapshot = %+v, want previous application with error %+v", got, applied)
+	}
+	if core.Status() != running || s.CoreStatus != running || readRuntime(t, s) != before {
+		t.Fatal("fallback rejection changed the running session or runtime file")
+	}
+}
+
 func TestProfileApplyAmbiguousBlocksUntilRestart(t *testing.T) {
 	s, _, h := newApplyTest(t)
 	a := makeProfile(t, s, "alpha")

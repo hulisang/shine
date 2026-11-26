@@ -203,7 +203,7 @@ func TestProfileSelectionAndAppliedStatus(t *testing.T) {
 		{"pending revision", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision.Add(-time.Hour), Pending: true}, []string{"Selected", "Applied: First (previous revision)", "Applying selected profile"}, nil},
 		{"rejected revision", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision.Add(-time.Hour), LastError: "error"}, []string{"previous revision", "Apply failed"}, []string{"Apply state uncertain"}},
 		{"uncertain", mihomo.StateRunning, state.ProfileApplySnapshot{Uncertain: true, LastError: "error"}, []string{"No managed profile applied", "Apply state uncertain", "Apply failed"}, []string{"Applied:"}},
-		{"deleted applied", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "deleted", Name: "Old profile"}, []string{"Selected", "Applied: Old profile"}, nil},
+		{"deleted applied, fallback rejected", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "deleted", Name: "Old profile", LastError: "error"}, []string{"Selected", "Applied: Old profile · Apply failed"}, []string{"Applied: First", "Apply state uncertain"}},
 		{"default applied", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, Name: "Default"}, []string{"Selected", "Applied: Default"}, []string{"previous revision"}},
 	}
 	for _, tt := range tests {
