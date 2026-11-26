@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -343,6 +346,345 @@ func TestDeleteActiveProfileKeepsAppliedWhenFallbackRejected(t *testing.T) {
 	}
 	if core.Status() != running || s.CoreStatus != running || readRuntime(t, s) != before {
 		t.Fatal("fallback rejection changed the running session or runtime file")
+	}
+}
+
+func TestSubscriptionUpdateRetriesAfterDownloadFailure(t *testing.T) {
+	const oldYAML = "proxies: []\nrules:\n  - MATCH,DIRECT\n"
+	const newYAML = "proxies: []\nrules:\n  - MATCH,REJECT\n"
+	var requests atomic.Int32
+	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		switch requests.Add(1) {
+		case 1:
+			w.Header().Set("Subscription-Userinfo", "upload=10; download=20; total=100; expire=1900000000")
+			io.WriteString(w, oldYAML)
+		case 2:
+			http.Error(w, "try again later", http.StatusServiceUnavailable)
+		default:
+			w.Header().Set("Subscription-Userinfo", "upload=30; download=40; total=200; expire=1950000000")
+			io.WriteString(w, newYAML)
+		}
+	}))
+	t.Cleanup(sub.Close)
+
+	s, _, h := newApplyTest(t)
+	p, err := s.Store.DownloadProfile(t.Context(), sub.URL, "Fixture", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Cfg = s.Store.Config()
+	startApplyCore(t, s)
+	assertApplied(t, s, p)
+	before, applied, putsBefore := readRuntime(t, s), s.ProfileApply, len(h.puts())
+	if !strings.Contains(before, "MATCH,DIRECT") {
+		t.Fatalf("initial runtime missing old rule: %s", before)
+	}
+
+	update := func(want ToastMsg, wantRequests int32) {
+		t.Helper()
+		s.DownloadProfileAsync(p.URL, p.Name, p.ID)
+		if s.BusyProfileID != p.ID {
+			t.Fatalf("busy profile = %q, want %q", s.BusyProfileID, p.ID)
+		}
+		// A download can enqueue an apply just before notifying the UI it is done.
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			s.mu.Lock()
+			done := s.inClearBusy
+			s.mu.Unlock()
+			if done {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("subscription update did not finish")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		waitApply(t, s)
+		s.mu.Lock()
+		notified := slices.Contains(s.inToasts, want)
+		s.mu.Unlock()
+		applyDrain(s)
+		if got := requests.Load(); got != wantRequests || s.BusyProfileID != "" || !notified {
+			t.Fatalf("update completion: requests=%d (want %d), busy=%q, reported %q=%v", got, wantRequests, s.BusyProfileID, want.Title, notified)
+		}
+	}
+	checkYAML := func(want string) {
+		t.Helper()
+		if got, err := s.Store.ReadProfileYAML(p.ID); err != nil || got != want {
+			t.Fatalf("saved YAML = %q, want %q (err=%v)", got, want, err)
+		}
+	}
+
+	update(ToastMsg{Title: "Subscription Failed", Body: "subscription returned HTTP 503", Kind: ui.ToastError}, 2)
+	checkYAML(oldYAML)
+	if cfg := s.Store.Config(); cfg.ActiveProfile != p.ID || !slices.Equal(cfg.Profiles, []config.ProfileMeta{p}) {
+		t.Fatalf("failed update changed saved profile: active=%q profiles=%+v", cfg.ActiveProfile, cfg.Profiles)
+	}
+	if n := len(h.puts()); n != putsBefore || s.ProfileApply != applied || readRuntime(t, s) != before {
+		t.Fatalf("failed download changed active configuration: PUTs=%d (want %d), applied=%+v", n, putsBefore, s.ProfileApply)
+	}
+
+	update(ToastMsg{Title: "Profile Updated", Body: p.Name, Kind: ui.ToastSuccess}, 3)
+	checkYAML(newYAML)
+	got, ok := s.ActiveProfileMeta()
+	want := p
+	want.UpdatedAt = got.UpdatedAt
+	want.Upload, want.Download, want.Total, want.Expire = 30, 40, 200, 1950000000
+	if !ok || got != want || len(s.Cfg.Profiles) != 1 {
+		t.Fatalf("retry did not update the same active profile: %+v, want %+v", s.Cfg.Profiles, want)
+	}
+	assertApplied(t, s, want)
+	if !s.ProfileApply.UpdatedAt.Equal(got.UpdatedAt) || s.ProfileApply.LastError != "" {
+		t.Fatalf("retry did not confirm the new revision: %+v", s.ProfileApply)
+	}
+	puts := h.puts()
+	if len(puts) != putsBefore+1 {
+		t.Fatalf("retry sent %d config PUTs, want 1", len(puts)-putsBefore)
+	}
+	request := puts[putsBefore]
+	runtime := readRuntime(t, s)
+	if request.target != "/configs?force=true" || request.body["payload"] != runtime || !strings.Contains(runtime, "MATCH,REJECT") || strings.Contains(runtime, "MATCH,DIRECT") {
+		t.Fatalf("retry did not reload and persist the new rule: request=%+v, runtime=%s", request, runtime)
+	}
+}
+
+func runSubscriptionUpdate(t *testing.T, s *AppState, p config.ProfileMeta) []ToastMsg {
+	t.Helper()
+	s.DownloadProfileAsync(p.URL, p.Name, p.ID)
+	if s.BusyProfileID != p.ID {
+		t.Fatalf("busy profile = %q, want %q", s.BusyProfileID, p.ID)
+	}
+	// A download can enqueue an apply just before notifying the UI it is done.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		s.mu.Lock()
+		done := s.inClearBusy
+		s.mu.Unlock()
+		if done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("subscription update did not finish")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	waitApply(t, s)
+	s.mu.Lock()
+	toasts := append([]ToastMsg(nil), s.inToasts...)
+	s.mu.Unlock()
+	applyDrain(s)
+	if s.BusyProfileID != "" {
+		t.Fatalf("busy profile after completion = %q, want empty", s.BusyProfileID)
+	}
+	return toasts
+}
+
+func TestSubscriptionUpdateRejectsInvalidYAML(t *testing.T) {
+	const oldYAML = "proxies: []\nrules:\n  - MATCH,DIRECT\n"
+	const newYAML = "proxies: []\nrules:\n  - MATCH,REJECT\n"
+	var requests atomic.Int32
+	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		switch requests.Add(1) {
+		case 1:
+			w.Header().Set("Subscription-Userinfo", "upload=10; download=20; total=100; expire=1900000000")
+			io.WriteString(w, oldYAML)
+		case 2:
+			w.Header().Set("Subscription-Userinfo", "upload=99; download=99; total=999; expire=2000000000")
+			io.WriteString(w, "proxies: [\n")
+		case 3:
+			w.Header().Set("Subscription-Userinfo", "upload=88; download=88; total=888; expire=2000000000")
+			io.WriteString(w, "{}\n")
+		default:
+			w.Header().Set("Subscription-Userinfo", "upload=30; download=40; total=200; expire=1950000000")
+			io.WriteString(w, newYAML)
+		}
+	}))
+	t.Cleanup(sub.Close)
+
+	s, _, h := newApplyTest(t)
+	p, err := s.Store.DownloadProfile(t.Context(), sub.URL, "Fixture", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Cfg = s.Store.Config()
+	startApplyCore(t, s)
+	assertApplied(t, s, p)
+	before, applied, putsBefore := readRuntime(t, s), s.ProfileApply, len(h.puts())
+	if !strings.Contains(before, "MATCH,DIRECT") {
+		t.Fatalf("initial runtime missing old rule: %s", before)
+	}
+
+	checkYAML := func(want string) {
+		t.Helper()
+		if got, err := s.Store.ReadProfileYAML(p.ID); err != nil || got != want {
+			t.Fatalf("saved YAML = %q, want %q (err=%v)", got, want, err)
+		}
+	}
+	checkRejected := func(wantRequests int32, wantErrPart string) {
+		t.Helper()
+		toasts := runSubscriptionUpdate(t, s, p)
+		if got := requests.Load(); got != wantRequests {
+			t.Fatalf("requests = %d, want %d", got, wantRequests)
+		}
+		reported := false
+		for _, toast := range toasts {
+			if toast.Title == "Profile Updated" {
+				t.Fatalf("invalid YAML reported success toast: %+v", toasts)
+			}
+			if toast.Title == "Subscription Failed" && toast.Kind == ui.ToastError && strings.Contains(toast.Body, wantErrPart) {
+				reported = true
+			}
+		}
+		if !reported {
+			t.Fatalf("toasts = %+v, want Subscription Failed containing %q", toasts, wantErrPart)
+		}
+		checkYAML(oldYAML)
+		if cfg := s.Store.Config(); cfg.ActiveProfile != p.ID || !slices.Equal(cfg.Profiles, []config.ProfileMeta{p}) {
+			t.Fatalf("invalid YAML changed saved profile: active=%q profiles=%+v", cfg.ActiveProfile, cfg.Profiles)
+		}
+		if n := len(h.puts()); n != putsBefore || s.ProfileApply != applied || readRuntime(t, s) != before {
+			t.Fatalf("invalid YAML changed active configuration: PUTs=%d (want %d), applied=%+v", n, putsBefore, s.ProfileApply)
+		}
+	}
+
+	checkRejected(2, "invalid YAML")
+	checkRejected(3, "empty or not a mapping")
+
+	toasts := runSubscriptionUpdate(t, s, p)
+	if got := requests.Load(); got != 4 {
+		t.Fatalf("requests = %d, want 4", got)
+	}
+	wantToast := ToastMsg{Title: "Profile Updated", Body: p.Name, Kind: ui.ToastSuccess}
+	if !slices.Contains(toasts, wantToast) {
+		t.Fatalf("retry toasts = %+v, want %+v", toasts, wantToast)
+	}
+	checkYAML(newYAML)
+	got, ok := s.ActiveProfileMeta()
+	want := p
+	want.UpdatedAt = got.UpdatedAt
+	want.Upload, want.Download, want.Total, want.Expire = 30, 40, 200, 1950000000
+	if !ok || got != want || len(s.Cfg.Profiles) != 1 {
+		t.Fatalf("retry did not update the active profile: %+v, want %+v", s.Cfg.Profiles, want)
+	}
+	assertApplied(t, s, want)
+	if !s.ProfileApply.UpdatedAt.Equal(got.UpdatedAt) || s.ProfileApply.LastError != "" {
+		t.Fatalf("retry did not confirm the new revision: %+v", s.ProfileApply)
+	}
+	puts := h.puts()
+	if len(puts) != putsBefore+1 {
+		t.Fatalf("retry sent %d config PUTs, want 1", len(puts)-putsBefore)
+	}
+	request := puts[putsBefore]
+	runtime := readRuntime(t, s)
+	if request.target != "/configs?force=true" || request.body["payload"] != runtime || !strings.Contains(runtime, "MATCH,REJECT") || strings.Contains(runtime, "MATCH,DIRECT") {
+		t.Fatalf("retry did not reload and persist the new rule: request=%+v, runtime=%s", request, runtime)
+	}
+}
+
+func TestSubscriptionUpdateInactiveProfileDoesNotReloadCore(t *testing.T) {
+	const oldInactiveYAML = "proxies: []\nrules:\n  - MATCH,OLD_INACTIVE\n"
+	const newInactiveYAML = "proxies: []\nrules:\n  - MATCH,NEW_INACTIVE\n"
+	var requests atomic.Int32
+	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		switch requests.Add(1) {
+		case 1:
+			w.Header().Set("Subscription-Userinfo", "upload=10; download=20; total=100; expire=1900000000")
+			io.WriteString(w, oldInactiveYAML)
+		case 2:
+			http.Error(w, "try again later", http.StatusServiceUnavailable)
+		default:
+			w.Header().Set("Subscription-Userinfo", "upload=30; download=40; total=200; expire=1950000000")
+			io.WriteString(w, newInactiveYAML)
+		}
+	}))
+	t.Cleanup(sub.Close)
+
+	s, _, h := newApplyTest(t)
+	makeProfile(t, s, "active")
+	inactive, err := s.Store.DownloadProfile(t.Context(), sub.URL, "Secondary", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Cfg = s.Store.Config()
+	active, ok := s.ActiveProfileMeta()
+	if !ok || active.ID == inactive.ID {
+		t.Fatalf("active profile = %+v (ok=%v), want distinct from inactive %q", active, ok, inactive.ID)
+	}
+	activeYAML, err := s.Store.ReadProfileYAML(active.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startApplyCore(t, s)
+	assertApplied(t, s, active)
+	before, applied, putsBefore := readRuntime(t, s), s.ProfileApply, len(h.puts())
+	if !strings.Contains(before, "MATCH,active") || strings.Contains(before, "INACTIVE") {
+		t.Fatalf("unexpected initial runtime: %s", before)
+	}
+
+	checkInactiveYAML := func(want string) {
+		t.Helper()
+		if got, err := s.Store.ReadProfileYAML(inactive.ID); err != nil || got != want {
+			t.Fatalf("inactive YAML = %q, want %q (err=%v)", got, want, err)
+		}
+	}
+
+	failToasts := runSubscriptionUpdate(t, s, inactive)
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("requests = %d, want 2", got)
+	}
+	wantFail := ToastMsg{Title: "Subscription Failed", Body: "subscription returned HTTP 503", Kind: ui.ToastError}
+	if !slices.Contains(failToasts, wantFail) {
+		t.Fatalf("failed update toasts = %+v, want %+v", failToasts, wantFail)
+	}
+	checkInactiveYAML(oldInactiveYAML)
+	if cfg := s.Store.Config(); cfg.ActiveProfile != active.ID || !slices.Equal(cfg.Profiles, []config.ProfileMeta{active, inactive}) {
+		t.Fatalf("failed inactive update changed profiles: active=%q profiles=%+v", cfg.ActiveProfile, cfg.Profiles)
+	}
+	if n := len(h.puts()); n != putsBefore || s.ProfileApply != applied || readRuntime(t, s) != before {
+		t.Fatalf("failed inactive update affected active core: PUTs=%d (want %d), applied=%+v", n, putsBefore, s.ProfileApply)
+	}
+
+	okToasts := runSubscriptionUpdate(t, s, inactive)
+	if got := requests.Load(); got != 3 {
+		t.Fatalf("requests = %d, want 3", got)
+	}
+	wantOK := []ToastMsg{{Title: "Profile Updated", Body: inactive.Name, Kind: ui.ToastSuccess}}
+	if !slices.Equal(okToasts, wantOK) {
+		t.Fatalf("inactive retry toasts = %+v, want %+v", okToasts, wantOK)
+	}
+	checkInactiveYAML(newInactiveYAML)
+	if got, err := s.Store.ReadProfileYAML(active.ID); err != nil || got != activeYAML {
+		t.Fatalf("active YAML changed: %q, want %q (err=%v)", got, activeYAML, err)
+	}
+	cfg := s.Store.Config()
+	if cfg.ActiveProfile != active.ID || s.Cfg.ActiveProfile != active.ID || len(cfg.Profiles) != 2 || len(s.Cfg.Profiles) != 2 {
+		t.Fatalf("inactive retry changed selection or profile count: store=(%q,%d) ui=(%q,%d)", cfg.ActiveProfile, len(cfg.Profiles), s.Cfg.ActiveProfile, len(s.Cfg.Profiles))
+	}
+	if cfg.Profiles[0] != active || s.Cfg.Profiles[0] != active {
+		t.Fatalf("active metadata changed: store=%+v ui=%+v want=%+v", cfg.Profiles[0], s.Cfg.Profiles[0], active)
+	}
+	gotInactive := cfg.Profiles[1]
+	wantInactive := inactive
+	wantInactive.UpdatedAt = gotInactive.UpdatedAt
+	wantInactive.Upload, wantInactive.Download, wantInactive.Total, wantInactive.Expire = 30, 40, 200, 1950000000
+	if gotInactive != wantInactive || s.Cfg.Profiles[1] != wantInactive || gotInactive.UpdatedAt.Before(inactive.UpdatedAt) {
+		t.Fatalf("inactive metadata = store:%+v ui:%+v, want %+v", gotInactive, s.Cfg.Profiles[1], wantInactive)
+	}
+	if n := len(h.puts()); n != putsBefore || s.ProfileApply != applied || readRuntime(t, s) != before {
+		t.Fatalf("inactive retry triggered core reload: PUTs=%d (want %d), applied=%+v", n, putsBefore, s.ProfileApply)
 	}
 }
 
