@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"sync"
 	"testing"
@@ -429,6 +430,10 @@ func TestSystemProxyShutdownCancelsStartingCore(t *testing.T) {
 func TestCancelStartStopsCoreThatBecameReady(t *testing.T) {
 	s, _, core, calls := newProxyTestApp(t)
 	s.ToggleSysProxy()
+	runtimePath := s.Store.RuntimeConfigPath()
+	if _, err := os.Stat(runtimePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("runtime must be absent before first start: stat error = %v", err)
+	}
 	starting := make(chan struct{})
 	core.beforeStart = func(ctx context.Context) error {
 		close(starting)
@@ -436,10 +441,9 @@ func TestCancelStartStopsCoreThatBecameReady(t *testing.T) {
 		return nil // Readiness won inside the manager just as the user canceled.
 	}
 	s.StartCoreAsync()
-	select {
-	case <-starting:
-	case <-time.After(3 * time.Second):
-		t.Fatal("core did not begin starting")
+	waitSignal(t, starting)
+	if readRuntime(t, s) == "" {
+		t.Fatal("startup did not write runtime config before waiting for readiness")
 	}
 	s.Drain(nil)
 	if !s.BusyCore || s.CoreStatus.State != mihomo.StateStarting {
@@ -448,8 +452,12 @@ func TestCancelStartStopsCoreThatBecameReady(t *testing.T) {
 
 	s.StopCoreAsync()
 	waitCoreTask(t, s)
+	if _, err := os.Stat(runtimePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("canceled first start did not remove runtime config: stat error = %v", err)
+	}
 	calls.want(t, "start", "stop")
 	s.mu.Lock()
+	attached := s.streamCtx != nil || s.streamClient != nil
 	ready := false
 	for _, toast := range s.inToasts {
 		ready = ready || toast.Title == "Mihomo Ready"
@@ -461,6 +469,9 @@ func TestCancelStartStopsCoreThatBecameReady(t *testing.T) {
 	s.Drain(nil)
 	if st := s.CoreStatus; s.BusyCore || st.State != mihomo.StateStopped || st.PID != 0 || st.Session == 0 {
 		t.Fatalf("after canceling a ready core: busy=%v status=%+v", s.BusyCore, st)
+	}
+	if attached || s.ProfileApply != (ProfileApplySnapshot{}) {
+		t.Fatalf("canceled start left controller state: attached=%v profile=%+v", attached, s.ProfileApply)
 	}
 	if s.SystemProxyStatus().Port != 0 || !s.Cfg.SysProxy.Enabled {
 		t.Fatal("canceling start must preserve the proxy preference without taking over")
