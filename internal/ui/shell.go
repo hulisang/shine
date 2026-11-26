@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/chart"
@@ -34,7 +35,40 @@ func (m *Model) View(c ui.C) {
 	m.connectionDetailDrawer(c)
 
 	// Toasts must be declared last so they render above everything.
+	m.paintToasts(c)
+}
+
+func (m *Model) paintToasts(c ui.C) {
+	toasts := m.Toaster.GetToasts()
+	if len(toasts) == 0 {
+		return
+	}
+	// Use Viva's expanded stack spacing and keep the newest cards that fit.
+	const inset, gap = 16, 12
+	viewport, theme := c.Bounds(), c.Theme()
+	remaining := viewport.Height - 2*inset
+	first := len(toasts)
+	for first > 0 && len(toasts)-first < components.ToastQueueLimit {
+		item := &toasts[first-1]
+		height := components.ToastHeight(c.Canvas(), *theme, viewport, components.ToastSnapshot{
+			Description: item.GetDescription(), Type: item.Kind,
+		}, components.ToastOptions{})
+		if first < len(toasts) && height > remaining {
+			break
+		}
+		remaining -= height + gap
+		first--
+	}
+	for i := first - 1; i >= 0; i-- {
+		m.Toaster.Close(ui.ToastID(toasts[i].GetN()))
+	}
+	m.Toaster.Expanded = true
+	// Viva slides each toast by its own height, which can put simultaneous
+	// notifications out of bounds on entry and over one another on exit.
+	motion := theme.Transition
+	theme.Transition.Duration = 0
 	ui.Toasts(c, &m.Toaster)
+	theme.Transition = motion
 }
 
 func (m *Model) titlebar(c ui.C) {

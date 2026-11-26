@@ -9,6 +9,7 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/ui"
 
 	"shine/internal/config"
 	"shine/internal/mihomo"
@@ -181,6 +182,80 @@ func TestNavigationAndCoreInteractions(t *testing.T) {
 	clickControl(t, driver, "Light")
 	if m.App.Cfg.Theme != config.ThemeLight {
 		t.Fatalf("expected light theme, got %q", m.App.Cfg.Theme)
+	}
+}
+
+func TestToastStackFitsAndExpires(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+	if err := driver.Resize(860, 560); err != nil {
+		t.Fatal(err)
+	}
+	clickControl(t, driver, "Profiles")
+	for _, notification := range []state.ToastMsg{
+		{Title: "Profile saved", Body: "Updated the local file.", Kind: ui.ToastSuccess},
+		{Title: "Subscription applied", Body: "Mihomo is running the selected profile.", Kind: ui.ToastInfo},
+		{Title: "Reload rejected", Body: strings.Repeat("Mihomo kept the previous configuration. ", 12), Kind: ui.ToastError},
+	} {
+		m.App.PushToast(notification.Title, notification.Body, notification.Kind)
+		m.OnWake()
+		if err := driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, title := range []string{"Profile saved", "Subscription applied", "Reload rejected"} {
+		if !screenContains(driver, title) {
+			t.Errorf("missing stacked toast %q", title)
+		}
+	}
+	snapshot := driver.Snapshot()
+	if problems := headless.CheckLayout(snapshot); len(problems) != 0 {
+		t.Errorf("immediate toast layout: %+v", problems)
+	}
+	// The layout checker does not compare text on different overlay layers.
+	top := [3]float32{560, 560, 560}
+	var bottom [3]float32
+	for _, text := range snapshot.Texts {
+		if i := int(text.Layer) - ui.ToastLayer; i >= 0 && i < len(top) {
+			top[i] = min(top[i], text.Bounds.Y)
+			bottom[i] = max(bottom[i], text.Bounds.Y+text.Bounds.Height)
+		}
+	}
+	for i := 1; i < len(top); i++ {
+		if bottom[i] > top[i-1] {
+			t.Errorf("toast layers %d and %d overlap: top %v, bottom %v", i-1, i, top, bottom)
+		}
+	}
+	if err := driver.Advance(10 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"Profile saved", "Subscription applied", "Reload rejected"} {
+		if screenContains(driver, title) {
+			t.Errorf("toast still visible after expiry: %q", title)
+		}
+	}
+	if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+		t.Errorf("layout after expiry: %+v", problems)
+	}
+}
+
+func TestToastStackKeepsNewestWhenFull(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+	if err := driver.Resize(860, 560); err != nil {
+		t.Fatal(err)
+	}
+	clickControl(t, driver, "Profiles")
+	for _, title := range []string{"Oldest notification", "Middle notification", "Newest notification"} {
+		m.App.PushToast(title, strings.Repeat("Long configuration diagnostic. ", 30), ui.ToastError)
+	}
+	m.OnWake()
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if screenContains(driver, "Oldest notification") || !screenContains(driver, "Middle notification") || !screenContains(driver, "Newest notification") {
+		t.Fatal("stack did not retain the newest notifications that fit")
+	}
+	if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+		t.Errorf("overflowing toast stack was not kept in bounds: %+v", problems)
 	}
 }
 
