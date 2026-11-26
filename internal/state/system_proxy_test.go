@@ -148,6 +148,32 @@ func waitCoreTask(t *testing.T, s *AppState) {
 	}
 }
 
+func TestPreviewDoesNotStartOrConnectCore(t *testing.T) {
+	for _, mode := range []string{"managed", "external"} {
+		t.Run(mode, func(t *testing.T) {
+			store, err := config.OpenStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Update(func(cfg *config.AppConfig) {
+				cfg.Core.ExternalMode = mode == "external"
+				cfg.SysProxy.Enabled = true
+			}); err != nil {
+				t.Fatal(err)
+			}
+			calls := &proxyTestLog{}
+			s := NewPreview(store, &proxyTestPlatform{calls: calls}, nil)
+			s.manager = &proxyTestCore{calls: calls, st: mihomo.StatusSnapshot{State: mihomo.StateStopped}}
+			t.Cleanup(s.Shutdown)
+			s.StartCoreAsync()
+			if s.BusyCore {
+				t.Fatal("preview queued a Mihomo start")
+			}
+			calls.want(t)
+		})
+	}
+}
+
 func TestSystemProxyPreferenceAndLifecycle(t *testing.T) {
 	s, _, core, calls := newProxyTestApp(t)
 	s.ReportSysProxyRecovery(nil)

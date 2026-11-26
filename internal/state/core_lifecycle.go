@@ -23,6 +23,10 @@ type coreManager interface {
 
 // StartCoreAsync starts or restarts the managed core, or attaches to an external controller.
 func (s *AppState) StartCoreAsync() {
+	if s.preview {
+		s.PushToast("UI Preview", "Use go run . to start or connect to Mihomo.", ui.ToastInfo)
+		return
+	}
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	if s.shutdownDone != nil || s.coreTask != nil {

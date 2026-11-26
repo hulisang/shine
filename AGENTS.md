@@ -4,12 +4,17 @@ A desktop application built with Viva (Go, drawn on the GPU, no web view). This 
 the short form of how to write it; read it before changing the UI. The commands:
 
 ```sh
-viva dev .          # run with hot reload: save a file, the window reloads and keeps its state
-go test ./...      # tests drive the real application with no window (see Testing)
+go run .            # run the full app, including the system tray
+viva dev .          # hot-reload the UI preview on save
+go test ./...       # tests drive the real application with no window (see Testing)
 viva vet            # the page mistakes that compile but do the wrong thing (see Mistakes)
 viva build          # a release program in build/
 viva help           # every command
 ```
+
+The UI preview has no tray, uses a fresh temporary data directory for each worker, and
+never starts or connects to Mihomo or changes system proxy or launch-on-login settings.
+Use `go run .` when testing any of those features.
 
 ## Start here
 

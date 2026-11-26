@@ -44,6 +44,7 @@ type AppState struct {
 	Platform sys.Platform
 	Inv      *app.Invalidator
 	manager  coreManager
+	preview  bool
 
 	// runtimeMu serializes core transitions and profile application. When both
 	// are needed, acquire runtimeMu before lifecycleMu.
@@ -116,6 +117,15 @@ type AppState struct {
 
 // New creates an AppState wired to the given Store, Platform, and Invalidator.
 func New(store *config.Store, platform sys.Platform, inv *app.Invalidator) *AppState {
+	return newAppState(store, platform, inv, false)
+}
+
+// NewPreview creates an AppState that cannot start or connect to a core.
+func NewPreview(store *config.Store, platform sys.Platform, inv *app.Invalidator) *AppState {
+	return newAppState(store, platform, inv, true)
+}
+
+func newAppState(store *config.Store, platform sys.Platform, inv *app.Invalidator, preview bool) *AppState {
 	if inv == nil {
 		inv = &app.Invalidator{}
 	}
@@ -127,6 +137,7 @@ func New(store *config.Store, platform sys.Platform, inv *app.Invalidator) *AppS
 		Store:       store,
 		Platform:    platform,
 		Inv:         inv,
+		preview:     preview,
 		Cfg:         cfg,
 		UpHistory:   upHist,
 		DownHistory: downHist,
@@ -141,7 +152,7 @@ func New(store *config.Store, platform sys.Platform, inv *app.Invalidator) *AppS
 	}, s.coreExited)
 
 	// Detect existing mihomo binary if none configured yet.
-	if cfg.Core.BinaryPath == "" {
+	if !preview && cfg.Core.BinaryPath == "" {
 		if found := mihomo.DetectBinary("", store.CoresDir()); found != "" {
 			_ = store.Update(func(c *config.AppConfig) {
 				c.Core.BinaryPath = found
