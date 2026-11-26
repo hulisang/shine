@@ -2,13 +2,14 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"os"
 	"time"
 
 	"github.com/vivaui/viva/ui"
 
-	"shine/internal/config"
 	"shine/internal/mihomo"
 )
 
@@ -17,7 +18,7 @@ type coreManager interface {
 	Client() *mihomo.Client
 	StartSidecar(context.Context, string, string, string, mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error)
 	ConnectExternal(context.Context, mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error)
-	Stop()
+	Stop() error
 }
 
 // StartCoreAsync starts or restarts the managed core, or attaches to an external controller.
@@ -35,38 +36,96 @@ func (s *AppState) StartCoreAsync() {
 }
 
 func (s *AppState) startCore(ctx context.Context) {
-	s.lifecycleMu.Lock()
-	_ = s.detachCoreLocked()
-	s.lifecycleMu.Unlock()
-
-	// Reloads and starts share the runtime path and may reuse the control endpoint.
 	s.runtimeMu.Lock()
+	defer s.runtimeMu.Unlock()
+
 	cfg := s.Store.Config()
+	ep := mihomo.Endpoint{Addr: cfg.Core.ControllerAddr, Secret: cfg.Core.Secret}
+	path := s.Store.RuntimeConfigPath()
+	var data, previous []byte
+	err := ctx.Err()
+	if err == nil && !cfg.Core.ExternalMode {
+		if cfg.Core.UseIPC {
+			ep.IPCPath = s.Platform.DefaultIPCPath()
+		}
+		data, err = s.Store.BuildRuntimeConfig(cfg, ep.IPCPath)
+		if err == nil {
+			previous, err = os.ReadFile(path)
+			if errors.Is(err, os.ErrNotExist) {
+				err = nil
+			} else if err != nil {
+				err = fmt.Errorf("read previous runtime config: %w", err)
+			}
+		}
+	}
+
 	var cli *mihomo.Client
 	var ver mihomo.VersionInfo
-	err := ctx.Err()
-	if err == nil {
-		startCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		cli, ver, err = s.startConfiguredCore(startCtx, cfg)
-		cancel()
+	wroteConfig := false
+	if err == nil && ctx.Err() == nil {
+		s.lifecycleMu.Lock()
+		_ = s.detachCoreLocked()
+		st := s.manager.Status()
+		stopPrevious := st.PID != 0 || st.State == mihomo.StateExternal
+		if stopPrevious {
+			st.State, st.Version = mihomo.StateStopping, ""
+			s.postCoreStatus(st, false)
+		} else {
+			s.postCoreStatus(mihomo.StatusSnapshot{State: mihomo.StateStarting}, false)
+		}
+		s.lifecycleMu.Unlock()
+
+		if stopPrevious {
+			err = s.manager.Stop()
+			if err == nil && ctx.Err() == nil {
+				s.postCoreStatus(mihomo.StatusSnapshot{State: mihomo.StateStarting}, false)
+			}
+		}
+		if err == nil && ctx.Err() == nil {
+			startCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			if cfg.Core.ExternalMode {
+				cli, ver, err = s.manager.ConnectExternal(startCtx, ep)
+			} else if err = s.Store.WriteRuntimeConfig(data); err == nil {
+				wroteConfig = true
+				bin := mihomo.DetectBinary(cfg.Core.BinaryPath, s.Store.CoresDir())
+				cli, ver, err = s.manager.StartSidecar(startCtx, bin, s.Store.WorkDir(), path, ep)
+			}
+			cancel()
+		}
 	}
-	s.runtimeMu.Unlock()
 
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
+	st := s.manager.Status()
+	if wroteConfig && (err != nil || ctx.Err() != nil || st.State != mihomo.StateRunning) {
+		var restoreErr error
+		if previous == nil {
+			restoreErr = os.Remove(path)
+		} else {
+			restoreErr = s.Store.WriteRuntimeConfig(previous)
+		}
+		if restoreErr != nil {
+			s.PushToast("Restore Runtime Config Failed", restoreErr.Error(), ui.ToastError)
+		}
+	}
 	if ctx.Err() != nil {
 		// Stop also handles a readiness response that raced with cancellation.
 		// Shutdown stops the manager itself after this task completes.
 		if s.shutdownDone == nil {
-			s.manager.Stop()
+			_ = s.detachCoreLocked()
+			if err := s.manager.Stop(); err != nil {
+				s.PushToast("Mihomo Stop Failed", err.Error(), ui.ToastError)
+			}
 		}
 		s.finishCoreTaskLocked(s.manager.Status())
 		return
 	}
-	st := s.manager.Status()
 	if err != nil || (st.State != mihomo.StateRunning && st.State != mihomo.StateExternal) {
 		if err != nil {
 			st.LastError = err.Error()
+			if st.State == mihomo.StateStopped {
+				st.State = mihomo.StateError
+			}
 		}
 		if st.LastError != "" {
 			s.PushToast("Mihomo Core", st.LastError, ui.ToastError)
@@ -75,31 +134,16 @@ func (s *AppState) startCore(ctx context.Context) {
 		return
 	}
 	if st.State == mihomo.StateRunning {
-		s.managedSession = st.Session
-		s.managedProxyPort = cfg.Core.MixedPort
+		s.managedSession, s.managedProxyPort, s.managedEndpoint = st.Session, cfg.Core.MixedPort, ep
+		s.profileApply = appliedProfile(cfg)
+		s.profileApply.Pending = s.profilePending
+		s.postProfileApplyLocked()
 	}
 	s.StartStreams(cli)
 	s.RefreshAllAsync()
 	s.PushToast("Mihomo Ready", fmt.Sprintf("Connected to %s (%s)", ver.Version, st.State), ui.ToastSuccess)
 	s.applyRequestedProxyLocked()
 	s.finishCoreTaskLocked(s.manager.Status())
-}
-
-func (s *AppState) startConfiguredCore(ctx context.Context, cfg config.AppConfig) (*mihomo.Client, mihomo.VersionInfo, error) {
-	ep := mihomo.Endpoint{Addr: cfg.Core.ControllerAddr, Secret: cfg.Core.Secret}
-	if cfg.Core.ExternalMode {
-		return s.manager.ConnectExternal(ctx, ep)
-	}
-	if cfg.Core.UseIPC {
-		ep.IPCPath = s.Platform.DefaultIPCPath()
-	}
-	path, err := s.Store.GenerateRuntimeConfig(cfg, ep.IPCPath)
-	if err != nil {
-		s.manager.Stop()
-		return nil, mihomo.VersionInfo{}, err
-	}
-	bin := mihomo.DetectBinary(cfg.Core.BinaryPath, s.Store.CoresDir())
-	return s.manager.StartSidecar(ctx, bin, s.Store.WorkDir(), path, ep)
 }
 
 // StopCoreAsync releases the OS proxy before stopping the managed core.
@@ -119,10 +163,21 @@ func (s *AppState) StopCoreAsync() {
 	s.coreTask = make(chan struct{})
 	go func() {
 		s.lifecycleMu.Lock()
-		defer s.lifecycleMu.Unlock()
 		_ = s.detachCoreLocked()
-		s.manager.Stop()
+		st := s.manager.Status()
+		if st.PID != 0 {
+			st.State, st.Version = mihomo.StateStopping, ""
+			s.postCoreStatus(st, false)
+		}
+		s.lifecycleMu.Unlock()
+		s.runtimeMu.Lock()
+		defer s.runtimeMu.Unlock()
+		if err := s.manager.Stop(); err != nil {
+			s.PushToast("Mihomo Stop Failed", err.Error(), ui.ToastError)
+		}
+		s.lifecycleMu.Lock()
 		s.finishCoreTaskLocked(s.manager.Status())
+		s.lifecycleMu.Unlock()
 	}()
 }
 
@@ -133,8 +188,13 @@ func (s *AppState) finishCoreTaskLocked(st mihomo.StatusSnapshot) {
 	}
 	close(s.coreTask)
 	s.coreTask = nil
+	s.postCoreStatus(st, true)
+	s.startProfileTaskLocked()
+}
+
+func (s *AppState) postCoreStatus(st mihomo.StatusSnapshot, finished bool) {
 	s.mu.Lock()
-	s.inClearCore = true
+	s.inClearCore = s.inClearCore || finished
 	s.inCoreStatus = &st
 	s.mu.Unlock()
 	s.wake()
@@ -143,21 +203,26 @@ func (s *AppState) finishCoreTaskLocked(st mihomo.StatusSnapshot) {
 func (s *AppState) coreExited(st mihomo.StatusSnapshot) {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
+	if s.shutdownDone != nil || s.manager.Status().Session != st.Session {
+		return
+	}
 	if s.managedSession == 0 || st.Session != s.managedSession {
+		if s.coreTask == nil && st.State == mihomo.StateStopped && st.StopMethod != "" {
+			s.postCoreStatus(st, false) // a stop previously reported as unconfirmed has completed
+		}
 		return
 	}
 	_ = s.detachCoreLocked()
-	s.mu.Lock()
-	s.inCoreStatus = &st
-	s.mu.Unlock()
+	s.postCoreStatus(st, false)
 	s.PushToast("Mihomo Core Stopped", st.LastError, ui.ToastWarning)
 }
 
 func (s *AppState) detachCoreLocked() error {
-	s.managedSession, s.managedProxyPort = 0, 0
-	err := s.releaseSysProxyLocked()
+	s.managedSession, s.managedProxyPort, s.managedEndpoint = 0, 0, mihomo.Endpoint{}
+	s.profileApply = ProfileApplySnapshot{Pending: s.profilePending}
+	s.postProfileApplyLocked()
 	s.StopStreams()
-	return err
+	return s.releaseSysProxyLocked()
 }
 
 // Shutdown fences queued starts and restores the OS proxy without changing the user's preference.
@@ -170,7 +235,8 @@ func (s *AppState) Shutdown() {
 	}
 	done := make(chan struct{})
 	s.shutdownDone = done
-	task := s.coreTask
+	s.profilePending, s.profileManual = false, false
+	task, profileTask := s.coreTask, s.profileTask
 	if s.cancelCoreStart != nil {
 		s.cancelCoreStart()
 	}
@@ -181,6 +247,11 @@ func (s *AppState) Shutdown() {
 	if task != nil {
 		<-task
 	}
-	s.manager.Stop()
+	if profileTask != nil {
+		<-profileTask
+	}
+	if err := s.manager.Stop(); err != nil {
+		log.Printf("shine: mihomo on quit: %v", err)
+	}
 	close(done)
 }

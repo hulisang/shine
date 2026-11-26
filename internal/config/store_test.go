@@ -5,8 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestFailedUpdateKeepsProxyPreferences(t *testing.T) {
@@ -27,6 +30,164 @@ func TestFailedUpdateKeepsProxyPreferences(t *testing.T) {
 	}
 	if got := store.Config().SysProxy; got.Enabled || got.Bypass[0] != previous.Bypass[0] {
 		t.Fatalf("failed write changed in-memory settings: %+v", got)
+	}
+}
+
+func TestBuildRuntimeConfigStrictAndNoWrite(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := []byte("old runtime config")
+	if err := os.WriteFile(store.RuntimeConfigPath(), old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := store.Config()
+	cfg.ActiveProfile = "selected"
+	for _, tc := range []struct {
+		name, content      string
+		missing, directory bool
+	}{
+		{name: "missing", missing: true},
+		{name: "read error", directory: true},
+		{name: "empty", content: "  \n"},
+		{name: "empty mapping", content: "{}"},
+		{name: "sequence", content: "- item"},
+		{name: "scalar", content: "hello"},
+		{name: "invalid", content: "foo: ["},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := store.ProfilePath(cfg.ActiveProfile)
+			_ = os.Remove(p)
+			if tc.directory {
+				if err := os.Mkdir(p, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				defer os.Remove(p)
+			} else if !tc.missing {
+				if err := os.WriteFile(p, []byte(tc.content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := store.BuildRuntimeConfig(cfg, ""); err == nil {
+				t.Fatal("expected error")
+			}
+			got, err := os.ReadFile(store.RuntimeConfigPath())
+			if err != nil || string(got) != string(old) {
+				t.Fatalf("runtime changed: %q, %v", got, err)
+			}
+		})
+	}
+	cfg.ActiveProfile = ""
+	data, err := store.BuildRuntimeConfig(cfg, "")
+	if err != nil || !strings.Contains(string(data), "MATCH,PROXY") {
+		t.Fatalf("default: %s, %v", data, err)
+	}
+	got, err := os.ReadFile(store.RuntimeConfigPath())
+	if err != nil || string(got) != string(old) {
+		t.Fatalf("build wrote runtime: %q, %v", got, err)
+	}
+}
+
+func TestRuntimeConfigOverlayIPC(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := store.Config()
+	cfg.ActiveProfile = "selected"
+	profile := "external-controller-pipe: inherited-pipe\nexternal-controller-unix: inherited-socket\nsecret: inherited\nproxies: []\nrules: [MATCH,DIRECT]\n"
+	if err := os.WriteFile(store.ProfilePath(cfg.ActiveProfile), []byte(profile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Core.MixedPort = 12345
+	cfg.Core.AllowLAN = true
+	cfg.Core.IPv6 = true
+	cfg.Core.Mode = "global"
+	cfg.Core.LogLevel = "debug"
+	cfg.Core.ControllerAddr = "127.0.0.1:1234"
+	for _, tc := range []struct {
+		name, ipc, key string
+		use            bool
+	}{
+		{name: "disabled", ipc: "/tmp/test", use: false}, {name: "empty", use: true}, {name: "unix", ipc: "/tmp/test", key: "external-controller-unix", use: true}, {name: "pipe", ipc: `\\.\pipe\test`, key: "external-controller-pipe", use: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg.Core.UseIPC = tc.use
+			cfg.Core.Secret = ""
+			data, err := store.BuildRuntimeConfig(cfg, tc.ipc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := yaml.Unmarshal(data, &doc); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"external-controller-pipe", "external-controller-unix"} {
+				v, ok := doc[key]
+				if key == tc.key {
+					if !ok || v != tc.ipc {
+						t.Fatalf("%s = %v", key, v)
+					}
+				} else if ok {
+					t.Fatalf("unexpected %s = %v", key, v)
+				}
+			}
+			if _, ok := doc["secret"]; ok {
+				t.Fatal("inherited secret retained")
+			}
+			for key, want := range map[string]any{"mixed-port": 12345, "allow-lan": true, "ipv6": true, "mode": "global", "log-level": "debug", "external-controller": "127.0.0.1:1234"} {
+				if doc[key] != want {
+					t.Errorf("%s = %v, want %v", key, doc[key], want)
+				}
+			}
+			if _, ok := doc["rules"]; !ok {
+				t.Fatal("profile rules lost")
+			}
+		})
+	}
+	cfg.Core.Secret = "configured"
+	data, err := store.BuildRuntimeConfig(cfg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["secret"] != "configured" {
+		t.Fatalf("secret = %v", doc["secret"])
+	}
+}
+
+func TestWriteRuntimeConfigFailureKeepsDestination(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory at the destination forces replacement to fail after staging.
+	p := store.RuntimeConfigPath()
+	if err := os.Mkdir(p, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p+"/old", []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteRuntimeConfig([]byte("new")); err == nil {
+		t.Fatal("expected replacement error")
+	}
+	got, err := os.ReadFile(p + "/old")
+	if err != nil || string(got) != "old" {
+		t.Fatalf("destination changed: %q, %v", got, err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "."+filepath.Base(p)+"-") {
+			t.Fatalf("staged file left behind: %s", entry.Name())
+		}
 	}
 }
 
@@ -60,11 +221,14 @@ func TestStoreDownloadAndGenerateRuntimeConfig(t *testing.T) {
 		t.Fatalf("expected active profile %q, got %q", meta.ID, store.Config().ActiveProfile)
 	}
 
-	outPath, err := store.GenerateRuntimeConfig(store.Config(), `\\.\pipe\shine-mihomo-test`)
+	data, err := store.BuildRuntimeConfig(store.Config(), `\\.\pipe\shine-mihomo-test`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(outPath)
+	if err := store.WriteRuntimeConfig(data); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(store.RuntimeConfigPath())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,60 +2,121 @@ package mihomo
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/signal"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
 
-// The test executable acts as a sidecar; stdin is not used by the manager.
-func TestManagerHelper(t *testing.T) {
-	if os.Getenv("SHINE_MANAGER_HELPER") != "1" {
-		return
-	}
-	time.Sleep(30 * time.Second)
-	os.Exit(0)
-}
-
-func managerFixture(t *testing.T, handler http.HandlerFunc) (string, Endpoint) {
-	t.Helper()
-	t.Setenv("SHINE_MANAGER_HELPER", "1")
-	// The manager passes fixed mihomo flags, so a small wrapper isn't portable.
-	// Instead the test binary's TestMain dispatches before flag parsing.
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
-	return exe, Endpoint{Addr: strings.TrimPrefix(srv.URL, "http://")}
-}
-
 func TestMain(m *testing.M) {
-	if os.Getenv("SHINE_MANAGER_HELPER") == "1" {
+	mode := os.Getenv("SHINE_MANAGER_HELPER")
+	switch mode {
+	case "early-exit":
+		fmt.Fprint(os.Stderr, "fixture config rejected")
+		os.Exit(3)
+	case "idle":
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
+	case "serve", "serve-both", "ignore-stop", "gated-output":
+		if mode == "gated-output" {
+			fmt.Println("manager-gated-marker")
+		}
+		if mode == "ignore-stop" {
+			signal.Ignore(syscall.SIGTERM)
+		} else {
+			sig := make(chan os.Signal, 1)
+			signal.Notify(sig, syscall.SIGTERM)
+			go func() { <-sig; os.Exit(0) }()
+		}
+		tcp, err := net.Listen("tcp4", os.Getenv("SHINE_MANAGER_ADDR"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if mode == "serve-both" {
+			// TCP is already listening before IPC can answer readiness probes.
+			go serveFixtureController(tcp, "fixture")
+			ipc, err := listenFixtureIPC(os.Getenv("SHINE_MANAGER_IPC"))
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			serveFixtureController(ipc, "fixture-ipc")
+		} else {
+			serveFixtureController(tcp, "fixture")
+		}
 	}
 	os.Exit(m.Run())
 }
 
+func serveFixtureController(ln net.Listener, version string) {
+	err := http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"version":%q}`, version)
+	}))
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(1)
+}
+
+func fixtureExe(t *testing.T, mode string) string {
+	t.Helper()
+	t.Setenv("SHINE_MANAGER_HELPER", mode)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exe
+}
+
+func servingFixture(t *testing.T, mode string) (string, Endpoint) {
+	t.Helper()
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("requires verified TCP support")
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	t.Setenv("SHINE_MANAGER_ADDR", addr)
+	return fixtureExe(t, mode), Endpoint{Addr: addr}
+}
+
+func newTestManager(t *testing.T, onExit func(StatusSnapshot)) *Manager {
+	t.Helper()
+	m := NewManager(nil, onExit)
+	t.Cleanup(func() {
+		if err := m.Stop(); err != nil {
+			t.Error(err)
+		}
+	})
+	return m
+}
+
 func TestManagerExitAndStop(t *testing.T) {
-	exe, ep := managerFixture(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"version":"fixture"}`) })
-	exits := make(chan StatusSnapshot, 4)
-	var m *Manager
-	m = NewManager(nil, func(s StatusSnapshot) { _ = m.Status(); exits <- s })
-	if _, _, err := m.StartSidecar(context.Background(), exe, "", "", ep); err != nil {
+	exe, ep := servingFixture(t, "serve")
+	exits := make(chan StatusSnapshot, 2)
+	m := newTestManager(t, func(s StatusSnapshot) { exits <- s })
+	cli, _, err := m.StartSidecar(t.Context(), exe, "", "", ep)
+	if err != nil {
 		t.Fatal(err)
 	}
 	running := m.Status()
-	if running.State != StateRunning || running.PID == 0 || running.Session == 0 || m.Client() == nil {
+	if running.State != StateRunning || running.PID == 0 || running.Session == 0 || m.Client() != cli {
 		t.Fatalf("running: %+v", running)
 	}
 	m.mu.Lock()
-	p := m.cmd.Process
+	p := m.child.process
 	m.mu.Unlock()
 	if err := p.Kill(); err != nil {
 		t.Fatal(err)
@@ -68,80 +129,337 @@ func TestManagerExitAndStop(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("missing exit")
 	}
-	if _, _, err := m.StartSidecar(context.Background(), exe, "", "", ep); err != nil {
+	if _, err := cli.Version(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("stale client error = %v", err)
+	}
+	if _, _, err := m.StartSidecar(t.Context(), exe, "", "", ep); err != nil {
 		t.Fatal(err)
 	}
 	next := m.Status()
 	if next.Session <= running.Session {
 		t.Fatalf("session did not increase: %+v", next)
 	}
-	m.Stop()
-	if s := m.Status(); s.PID != 0 || s.State != StateStopped || m.Client() != nil {
-		t.Fatalf("stop: %+v", s)
+	if err := m.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	wantMethod := StopSignaled
+	if runtime.GOOS == "windows" {
+		wantMethod = StopForced
+	}
+	if st := m.Status(); st.PID != 0 || st.State != StateStopped || st.StopMethod != wantMethod || m.Client() != nil {
+		t.Fatalf("stop: %+v", st)
+	}
+	if _, _, err := m.StartSidecar(t.Context(), exe, "", "", ep); err != nil {
+		t.Fatalf("immediate restart on same address: %v", err)
 	}
 	select {
-	case s := <-exits:
-		t.Fatalf("unexpected stop notification: %+v", s)
-	case <-time.After(100 * time.Millisecond):
+	case st := <-exits:
+		t.Fatalf("unexpected stop notification: %+v", st)
+	default:
 	}
 }
 
-func TestManagerExitDuringVersion(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	exe, ep := managerFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		close(entered)
-		<-release
-		fmt.Fprint(w, `{"version":"fixture"}`)
+func TestManagerFailedStopKeepsSessionUntilExit(t *testing.T) {
+	exe, ep := servingFixture(t, "gated-output")
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	var unblock sync.Once
+	release := func() { unblock.Do(func() { close(gate) }) }
+	exits := make(chan StatusSnapshot, 2)
+	m := NewManager(func(line string) {
+		if line == "manager-gated-marker" {
+			select {
+			case <-entered:
+			default:
+				close(entered)
+			}
+			<-gate
+		}
+	}, func(st StatusSnapshot) { exits <- st })
+	t.Cleanup(func() {
+		release()
+		if err := m.Stop(); err != nil {
+			t.Error(err)
+		}
 	})
-	exits := make(chan StatusSnapshot, 1)
-	m := NewManager(nil, func(s StatusSnapshot) { exits <- s })
-	result := make(chan error, 1)
-	go func() { _, _, err := m.StartSidecar(context.Background(), exe, "", "", ep); result <- err }()
+
+	cli, _, err := m.StartSidecar(t.Context(), exe, "", "", ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := m.Status()
+	if running.State != StateRunning || running.PID == 0 || running.Session == 0 || m.Client() != cli {
+		t.Fatalf("running: %+v", running)
+	}
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
-		t.Fatal("no probe")
+		t.Fatal("missing gated output")
 	}
-	m.mu.Lock()
-	p := m.cmd.Process
-	m.mu.Unlock()
-	if err := p.Kill(); err != nil {
-		t.Fatal(err)
+	if err := m.Stop(); err == nil {
+		t.Fatal("Stop succeeded while completion was gated")
+	}
+	st := m.Status()
+	if st.State != StateStopping || st.PID != running.PID || st.Session != running.Session || m.Client() != nil {
+		t.Fatalf("failed stop: %+v", st)
+	}
+	if _, err := cli.Version(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("stale client error = %v", err)
+	}
+	if _, _, err := m.StartSidecar(t.Context(), exe, "", "", ep); err == nil {
+		t.Fatal("StartSidecar replaced a sidecar whose stop was unconfirmed")
+	}
+	st = m.Status()
+	if st.State != StateStopping || st.PID != running.PID || st.Session != running.Session || m.Client() != nil {
+		t.Fatalf("replacement attempt changed session: %+v", st)
 	}
 	select {
-	case s := <-exits:
-		if s.PID != 0 || s.Session == 0 {
-			t.Fatalf("exit: %+v", s)
+	case got := <-exits:
+		t.Fatalf("exit before gate released: %+v", got)
+	default:
+	}
+	release()
+	select {
+	case got := <-exits:
+		if got.State != StateStopped || got.PID != 0 || got.Session != running.Session || m.Client() != nil {
+			t.Fatalf("late exit: %+v", got)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("missing exit")
+		t.Fatal("missing late exit")
 	}
-	close(release)
-	if err := <-result; err == nil {
-		t.Fatal("readiness revived exited process")
+	if _, _, err := m.StartSidecar(t.Context(), exe, "", "", ep); err != nil {
+		t.Fatalf("restart on same endpoint: %v", err)
 	}
-	if m.Client() != nil || m.Status().State == StateRunning {
-		t.Fatal("exited process revived")
+	if next := m.Status(); next.State != StateRunning || next.Session <= running.Session || next.PID == 0 {
+		t.Fatalf("restart: %+v", next)
+	}
+	select {
+	case got := <-exits:
+		t.Fatalf("duplicate exit: %+v", got)
+	default:
+	}
+}
+
+func TestManagerSelectsSidecarController(t *testing.T) {
+	for _, tt := range []struct {
+		name, version, mode string
+	}{
+		{"PrefersIPC", "fixture-ipc", "serve-both"},
+		{"FallsBackToChildTCP", "fixture", "serve"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			exe, ep := servingFixture(t, tt.mode)
+			ep.IPCPath = fixtureIPCPath(t)
+			ep.Secret = "test-secret"
+			want := ep
+			if tt.mode == "serve-both" {
+				t.Setenv("SHINE_MANAGER_IPC", ep.IPCPath)
+			} else {
+				want.IPCPath = ""
+			}
+			m := newTestManager(t, nil)
+			cli, ver, err := m.StartSidecar(t.Context(), exe, "", "", ep)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ver.Version != tt.version || cli == nil || m.Client() != cli {
+				t.Fatalf("unexpected controller: version=%q, active client=%t", ver.Version, cli != nil && m.Client() == cli)
+			}
+			if got := cli.Endpoint(); got != want {
+				t.Fatalf("client endpoint = %+v, want %+v", got, want)
+			}
+			if st := m.Status(); st.State != StateRunning || st.PID == 0 || st.Version != tt.version || st.Endpoint != want {
+				t.Fatalf("running: %+v, want version %q at %+v", st, tt.version, want)
+			}
+		})
+	}
+}
+
+func TestManagerRejectsForeignController(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("requires verified TCP support")
+	}
+	for _, tt := range []struct {
+		name     string
+		fallback bool
+		timeout  time.Duration
+	}{
+		{"DirectTCP", false, 500 * time.Millisecond},
+		// Leave time for TCP to become eligible after its one-second grace period.
+		{"IPCFallback", true, 3 * time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			exe := fixtureExe(t, "idle")
+			var accepts, requests atomic.Int32
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				fmt.Fprint(w, `{"version":"foreign"}`)
+			}))
+			srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+				if state == http.StateNew {
+					accepts.Add(1)
+				}
+			}
+			srv.Start()
+			t.Cleanup(srv.Close)
+			ep := Endpoint{Addr: srv.Listener.Addr().String(), Secret: "test-secret"}
+			if tt.fallback {
+				ep.IPCPath = fixtureIPCPath(t)
+			}
+			m := newTestManager(t, nil)
+			ctx, cancel := context.WithTimeout(t.Context(), tt.timeout)
+			defer cancel()
+			cli, _, err := m.StartSidecar(ctx, exe, "", "", ep)
+			if tt.fallback && accepts.Load() == 0 {
+				t.Fatalf("TCP fallback was not attempted: %v", err)
+			}
+			if !errors.Is(err, context.DeadlineExceeded) || cli != nil || requests.Load() != 0 {
+				t.Fatalf("foreign controller was not rejected before HTTP: err=%v requests=%d", err, requests.Load())
+			}
+			if st := m.Status(); st.State != StateStopped || st.PID != 0 || m.Client() != nil {
+				t.Fatalf("foreign readiness or leaked child: %+v", st)
+			}
+		})
+	}
+}
+
+func TestManagerReportsEarlyExitOutput(t *testing.T) {
+	exe := fixtureExe(t, "early-exit")
+	m := newTestManager(t, nil)
+	_, _, err := m.StartSidecar(t.Context(), exe, "", "", Endpoint{})
+	if err == nil || !strings.Contains(err.Error(), "fixture config rejected") {
+		t.Fatalf("missing early exit diagnostics: %v", err)
+	}
+	if st := m.Status(); st.State != StateError || st.PID != 0 || m.Client() != nil {
+		t.Fatalf("early exit: %+v", st)
+	}
+}
+
+func TestManagerRestartsAfterControllerBindFailure(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("requires verified TCP support")
+	}
+	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	ep := Endpoint{Addr: occupied.Addr().String()}
+	t.Setenv("SHINE_MANAGER_ADDR", ep.Addr)
+	exe := fixtureExe(t, "serve")
+	m := newTestManager(t, nil)
+
+	cli, ver, err := m.StartSidecar(t.Context(), exe, "", "", ep)
+	if err == nil || !strings.Contains(err.Error(), "listen tcp4 "+ep.Addr+": bind:") || cli != nil || ver.Version != "" {
+		t.Fatalf("expected the child's bind failure, got client=%v version=%q err=%v", cli != nil, ver.Version, err)
+	}
+	failed := m.Status()
+	if failed.State != StateError || failed.PID != 0 || failed.Session == 0 || failed.Version != "" || failed.LastError != err.Error() || m.Client() != nil {
+		t.Fatalf("bind failure: %+v", failed)
+	}
+	conn, err := net.DialTimeout("tcp4", ep.Addr, time.Second)
+	if err != nil {
+		t.Fatalf("the occupying listener stopped accepting connections: %v", err)
+	}
+	conn.Close()
+	if err := occupied.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cli, ver, err = m.StartSidecar(t.Context(), exe, "", "", ep)
+	if st := m.Status(); err != nil || st.State != StateRunning || st.PID == 0 || st.Session <= failed.Session || st.LastError != "" || cli == nil || m.Client() != cli || ver.Version != "fixture" {
+		t.Fatalf("retry on the released endpoint: status=%+v version=%q err=%v", st, ver.Version, err)
+	}
+}
+
+func TestManagerRestartsAfterCanceledStartup(t *testing.T) {
+	exe, ep := servingFixture(t, "idle")
+	m := newTestManager(t, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	var cli *Client
+	var ver VersionInfo
+	var err error
+	go func() {
+		defer close(done)
+		cli, ver, err = m.StartSidecar(ctx, exe, "", "", ep)
+	}()
+
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	starting := m.Status()
+	for starting.State != StateStarting || starting.PID == 0 {
+		select {
+		case <-done:
+			t.Fatalf("startup returned before cancellation: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("child did not enter startup: %+v", m.Status())
+		case <-ticker.C:
+			starting = m.Status()
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup did not return after cancellation")
+	}
+	if !errors.Is(err, context.Canceled) || cli != nil || ver.Version != "" {
+		t.Fatalf("canceled startup: client=%v version=%q err=%v", cli != nil, ver.Version, err)
+	}
+	if st := m.Status(); st.State != StateStopped || st.PID != 0 || st.Session != starting.Session || st.Version != "" || m.Client() != nil {
+		t.Fatalf("canceled startup left an active session: %+v", st)
+	}
+
+	t.Setenv("SHINE_MANAGER_HELPER", "serve")
+	cli, ver, err = m.StartSidecar(t.Context(), exe, "", "", ep)
+	if st := m.Status(); err != nil || st.State != StateRunning || st.PID == 0 || st.Session <= starting.Session || cli == nil || m.Client() != cli || ver.Version != "fixture" {
+		t.Fatalf("restart after cancellation: status=%+v version=%q err=%v", st, ver.Version, err)
+	}
+}
+
+func TestManagerEscalatesAfterSignalTimeout(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Unix signal and verified TCP support")
+	}
+	exe, ep := servingFixture(t, "ignore-stop")
+	m := newTestManager(t, nil)
+	if _, _, err := m.StartSidecar(t.Context(), exe, "", "", ep); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if st := m.Status(); st.State != StateStopped || st.PID != 0 || st.StopMethod != StopForcedAfterTimeout {
+		t.Fatalf("escalation: %+v", st)
 	}
 }
 
 func TestManagerExternalStop(t *testing.T) {
-	_, ep := managerFixture(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"version":"fixture"}`) })
-	exits := make(chan StatusSnapshot, 1)
-	m := NewManager(nil, func(s StatusSnapshot) { exits <- s })
-	if _, _, err := m.ConnectExternal(context.Background(), ep); err != nil {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"version":"external"}`)
+	}))
+	t.Cleanup(srv.Close)
+	ep := Endpoint{Addr: srv.Listener.Addr().String()}
+	m := newTestManager(t, nil)
+	cli, _, err := m.ConnectExternal(t.Context(), ep)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if s := m.Status(); s.State != StateExternal || s.Session == 0 || m.Client() == nil {
+	if s := m.Status(); s.State != StateExternal || s.Session == 0 || m.Client() != cli {
 		t.Fatalf("external: %+v", s)
 	}
-	m.Stop()
+	if err := m.Stop(); err != nil {
+		t.Fatal(err)
+	}
 	if m.Client() != nil || m.Status().State != StateStopped {
 		t.Fatal("external client not cleared")
 	}
-	select {
-	case s := <-exits:
-		t.Fatalf("external exit: %+v", s)
-	default:
+	if _, err := cli.Version(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("stale external client error = %v", err)
+	}
+	if _, err := NewClient(ep).Version(t.Context()); err != nil {
+		t.Fatalf("external controller should still be running: %v", err)
 	}
 }

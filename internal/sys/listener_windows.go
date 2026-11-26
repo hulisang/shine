@@ -16,6 +16,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const (
+	tcpTableOwnerPIDListener    = 3
+	tcpTableOwnerPIDConnections = 4
+)
+
 var getExtendedTCPTable = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetExtendedTcpTable")
 
 func listenerOwned(ip net.IP, port, pid int) error {
@@ -23,26 +28,34 @@ func listenerOwned(ip net.IP, port, pid int) error {
 	if ip.To4() == nil {
 		family = windows.AF_INET6
 	}
+	buf, err := queryTCPTable(family, tcpTableOwnerPIDListener)
+	if err != nil {
+		return err
+	}
+	return checkListenerTable(buf, family, ip, port, pid)
+}
+
+func queryTCPTable(family, class uintptr) ([]byte, error) {
 	var size uint32
-	r, _, _ := getExtendedTCPTable.Call(0, uintptr(unsafe.Pointer(&size)), 0, family, 3, 0)
+	r, _, _ := getExtendedTCPTable.Call(0, uintptr(unsafe.Pointer(&size)), 0, family, class, 0)
 	if r != uintptr(windows.ERROR_INSUFFICIENT_BUFFER) {
-		return fmt.Errorf("query TCP table size: %w", windows.Errno(r))
+		return nil, fmt.Errorf("query TCP table size: %w", windows.Errno(r))
 	}
 	for attempts := 0; attempts < 4; attempts++ {
 		if size < 4 || size > 32<<20 {
-			return errors.New("invalid TCP table size")
+			return nil, errors.New("invalid TCP table size")
 		}
 		buf := make([]byte, size)
-		r, _, _ = getExtendedTCPTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, family, 3, 0)
+		r, _, _ = getExtendedTCPTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, family, class, 0)
 		if r == uintptr(windows.ERROR_INSUFFICIENT_BUFFER) {
 			continue
 		}
 		if r != 0 {
-			return fmt.Errorf("query TCP table: %w", windows.Errno(r))
+			return nil, fmt.Errorf("query TCP table: %w", windows.Errno(r))
 		}
-		return checkListenerTable(buf, family, ip, port, pid)
+		return buf, nil
 	}
-	return errors.New("TCP table changed repeatedly")
+	return nil, errors.New("TCP table changed repeatedly")
 }
 
 func checkListenerTable(buf []byte, family uintptr, ip net.IP, port, pid int) error {

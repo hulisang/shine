@@ -188,6 +188,46 @@ func TestNavigationAndCoreInteractions(t *testing.T) {
 	}
 }
 
+func TestProfileSelectionAndAppliedStatus(t *testing.T) {
+	revision := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name    string
+		status  mihomo.CoreState
+		applied state.ProfileApplySnapshot
+		want    []string
+		notWant []string
+	}{
+		{"offline", mihomo.StateStopped, state.ProfileApplySnapshot{Name: "Stale"}, []string{"Selected", "No managed profile applied", "Core offline"}, []string{"Applied: Stale"}},
+		{"external", mihomo.StateExternal, state.ProfileApplySnapshot{}, []string{"Selected", "No managed profile applied", "External core"}, nil},
+		{"applied", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision}, []string{"Selected", "Applied: First"}, []string{"previous revision"}},
+		{"pending revision", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision.Add(-time.Hour), Pending: true}, []string{"Selected", "Applied: First (previous revision)", "Applying selected profile"}, nil},
+		{"rejected revision", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision.Add(-time.Hour), LastError: "error"}, []string{"previous revision", "Apply failed"}, []string{"Apply state uncertain"}},
+		{"uncertain", mihomo.StateRunning, state.ProfileApplySnapshot{Uncertain: true, LastError: "error"}, []string{"No managed profile applied", "Apply state uncertain", "Apply failed"}, []string{"Applied:"}},
+		{"deleted applied", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "deleted", Name: "Old profile"}, []string{"Selected", "Applied: Old profile"}, nil},
+		{"default applied", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, Name: "Default"}, []string{"Selected", "Applied: Default"}, []string{"previous revision"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			driver, m, _ := newTestDriver(t)
+			m.App.Cfg.Profiles = []config.ProfileMeta{{ID: "one", Name: "First", Type: "local", UpdatedAt: revision}}
+			m.App.Cfg.ActiveProfile = "one"
+			m.App.CoreStatus.State = tt.status
+			m.App.ProfileApply = tt.applied
+			clickControl(t, driver, "Profiles")
+			for _, text := range tt.want {
+				if !screenContains(driver, text) {
+					t.Errorf("missing %q", text)
+				}
+			}
+			for _, text := range tt.notWant {
+				if screenContains(driver, text) {
+					t.Errorf("unexpected %q", text)
+				}
+			}
+		})
+	}
+}
+
 func TestToastStackFitsAndExpires(t *testing.T) {
 	driver, m, _ := newTestDriver(t)
 	if err := driver.Resize(860, 560); err != nil {

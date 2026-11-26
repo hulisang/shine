@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,9 @@ import (
 
 	"github.com/gorilla/websocket"
 )
+
+// ErrConfigRejected indicates that Mihomo rejected a reload request with HTTP 400.
+var ErrConfigRejected = errors.New("mihomo config rejected")
 
 // Endpoint describes how to reach a Mihomo External Controller.
 type Endpoint struct {
@@ -30,10 +34,16 @@ type Client struct {
 	endpoint Endpoint
 	http     *http.Client
 	wsDialer *websocket.Dialer
+	ctx      context.Context
+	cancel   context.CancelFunc
 }
 
 // NewClient constructs a Mihomo API client for the given Endpoint.
 func NewClient(ep Endpoint) *Client {
+	return newClient(ep, 0)
+}
+
+func newClient(ep Endpoint, pid int) *Client {
 	ep.Addr = strings.TrimSpace(ep.Addr)
 	ep.Addr = strings.TrimPrefix(ep.Addr, "http://")
 	ep.Addr = strings.TrimPrefix(ep.Addr, "https://")
@@ -51,23 +61,55 @@ func NewClient(ep Endpoint) *Client {
 	ws := &websocket.Dialer{
 		HandshakeTimeout: 5 * time.Second,
 	}
-	if ep.IPCPath != "" {
-		ipc := ep.IPCPath
-		dialFn := func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialIPC(ctx, ipc)
+	if ep.IPCPath != "" || pid != 0 {
+		dialFn := func(ctx context.Context, network, address string) (net.Conn, error) {
+			var conn net.Conn
+			var err error
+			if ep.IPCPath != "" {
+				conn, err = dialIPC(ctx, ep.IPCPath)
+			} else {
+				conn, err = (&net.Dialer{}).DialContext(ctx, network, address)
+			}
+			if err == nil && pid != 0 {
+				if err = verifyControllerPeer(conn, pid); err != nil {
+					conn.Close()
+					return nil, err
+				}
+			}
+			return conn, err
 		}
 		tr.DialContext = dialFn
 		ws.NetDialContext = dialFn
 	}
 
+	httpClient := &http.Client{Transport: tr, Timeout: 15 * time.Second}
+	if pid != 0 {
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Client{
 		endpoint: ep,
-		http: &http.Client{
-			Transport: tr,
-			Timeout:   15 * time.Second,
-		},
+		http:     httpClient,
 		wsDialer: ws,
+		ctx:      ctx,
+		cancel:   cancel,
 	}
+}
+
+func (c *Client) close() {
+	c.cancel()
+	c.http.CloseIdleConnections()
+}
+
+func (c *Client) sessionContext(parent context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
+	stop := context.AfterFunc(c.ctx, cancel)
+	if c.ctx.Err() != nil {
+		cancel()
+	}
+	return ctx, func() { stop(); cancel() }
 }
 
 func (c *Client) Endpoint() Endpoint { return c.endpoint }
@@ -95,6 +137,8 @@ func (c *Client) authHeader() http.Header {
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, dst any) error {
+	ctx, cancel := c.sessionContext(ctx)
+	defer cancel()
 	var body io.Reader
 	if reqBody != nil {
 		b, err := json.Marshal(reqBody)
@@ -120,6 +164,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, d
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		if method == http.MethodPut && path == "/configs?force=true" && resp.StatusCode == http.StatusBadRequest {
+			return fmt.Errorf("%w: mihomo %s %s: HTTP %d: %s", ErrConfigRejected, method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
+		}
 		return fmt.Errorf("mihomo %s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	if dst == nil || resp.StatusCode == http.StatusNoContent {
@@ -144,8 +191,8 @@ func (c *Client) PatchConfig(ctx context.Context, patch map[string]any) error {
 	return c.doJSON(ctx, http.MethodPatch, "/configs", patch, nil)
 }
 
-func (c *Client) ReloadConfig(ctx context.Context, configPath string) error {
-	return c.doJSON(ctx, http.MethodPut, "/configs?force=true", map[string]string{"path": configPath}, nil)
+func (c *Client) ReloadConfig(ctx context.Context, config []byte) error {
+	return c.doJSON(ctx, http.MethodPut, "/configs?force=true", map[string]string{"payload": string(config)}, nil)
 }
 
 func (c *Client) Proxies(ctx context.Context) (map[string]Proxy, error) {
@@ -222,16 +269,16 @@ func (c *Client) FlushFakeIP(ctx context.Context) error {
 }
 
 func (c *Client) streamWS(ctx context.Context, path string, onMessage func([]byte)) error {
+	ctx, cancel := c.sessionContext(ctx)
+	defer cancel()
 	conn, _, err := c.wsDialer.DialContext(ctx, c.baseWS()+path, c.authHeader())
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 
-	go func() {
-		<-ctx.Done()
-		_ = conn.Close()
-	}()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 
 	for {
 		_, data, err := conn.ReadMessage()

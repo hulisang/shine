@@ -212,6 +212,8 @@ func coreStateLabel(st mihomo.CoreState) string {
 		return "External"
 	case mihomo.StateStarting:
 		return "Starting"
+	case mihomo.StateStopping:
+		return "Stopping"
 	case mihomo.StateError:
 		return "Error"
 	default:

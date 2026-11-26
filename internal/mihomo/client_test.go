@@ -3,6 +3,8 @@ package mihomo
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +13,84 @@ import (
 
 	"github.com/gorilla/websocket"
 )
+
+func TestReloadConfig(t *testing.T) {
+	config := []byte("mixed-port: 7890\n# 中文 \"quoted\"\\value\n")
+	for _, tc := range []struct {
+		name     string
+		status   int
+		rejected bool
+	}{
+		{"success", http.StatusNoContent, false},
+		{"rejected", http.StatusBadRequest, true},
+		{"unauthorized", http.StatusUnauthorized, false},
+		{"server error", http.StatusInternalServerError, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPut || r.URL.RequestURI() != "/configs?force=true" {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
+				}
+				if r.Header.Get("Authorization") != "Bearer test-secret" || r.Header.Get("Content-Type") != "application/json" {
+					t.Errorf("unexpected headers: %v", r.Header)
+				}
+				var body map[string]string
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode body: %v", err)
+				}
+				if len(body) != 1 || body["payload"] != string(config) {
+					t.Errorf("unexpected body: %#v", body)
+				}
+				if tc.status == http.StatusNoContent {
+					w.WriteHeader(tc.status)
+				} else {
+					http.Error(w, "validation diagnostic", tc.status)
+				}
+			}))
+			defer srv.Close()
+			cli := NewClient(Endpoint{Addr: srv.URL, Secret: "test-secret"})
+			defer cli.close()
+			err := cli.ReloadConfig(context.Background(), config)
+			if (err == nil) != (tc.status == http.StatusNoContent) || errors.Is(err, ErrConfigRejected) != tc.rejected {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if err != nil && (!strings.Contains(err.Error(), "validation diagnostic") || !strings.Contains(err.Error(), http.StatusText(tc.status)) && !strings.Contains(err.Error(), fmt.Sprint(tc.status))) {
+				t.Errorf("missing HTTP diagnostic: %v", err)
+			}
+		})
+	}
+}
+
+func TestOtherConfigRequestBadRequestIsNotReloadRejection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "bad patch", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	cli := NewClient(Endpoint{Addr: srv.URL})
+	defer cli.close()
+	err := cli.PatchConfig(context.Background(), map[string]any{"mode": "bad"})
+	if err == nil || errors.Is(err, ErrConfigRejected) || !strings.Contains(err.Error(), "bad patch") {
+		t.Fatalf("unexpected patch error: %v", err)
+	}
+}
+
+func TestReloadConfigContextAndTransportErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	cli := NewClient(Endpoint{Addr: srv.URL})
+	defer cli.close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := cli.ReloadConfig(ctx, []byte("x"))
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrConfigRejected) {
+		t.Fatalf("canceled request: %v", err)
+	}
+	srv.Close()
+	cli.http.CloseIdleConnections()
+	err = cli.ReloadConfig(context.Background(), []byte("x"))
+	if err == nil || errors.Is(err, ErrConfigRejected) {
+		t.Fatalf("transport error: %v", err)
+	}
+}
 
 func TestClientRESTAndWebSocket(t *testing.T) {
 	upgrader := websocket.Upgrader{}

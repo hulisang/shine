@@ -45,14 +45,20 @@ type AppState struct {
 	Inv      *app.Invalidator
 	manager  coreManager
 
-	// Core and system proxy transitions share this lock; the UI inbox does not.
-	lifecycleMu      sync.Mutex
+	// runtimeMu serializes core transitions and profile application. When both
+	// are needed, acquire runtimeMu before lifecycleMu.
 	runtimeMu        sync.Mutex
+	lifecycleMu      sync.Mutex
 	coreTask         chan struct{}
 	cancelCoreStart  context.CancelFunc
 	shutdownDone     chan struct{}
 	managedSession   uint64
 	managedProxyPort int
+	managedEndpoint  mihomo.Endpoint
+	profileTask      chan struct{}
+	profilePending   bool
+	profileManual    bool
+	profileApply     ProfileApplySnapshot
 	proxyHold        bool
 	proxyRecovery    bool
 	proxySuppressed  bool
@@ -61,6 +67,7 @@ type AppState struct {
 	Cfg           config.AppConfig
 	CoreStatus    mihomo.StatusSnapshot
 	CoreConfig    mihomo.CoreConfig
+	ProfileApply  ProfileApplySnapshot
 	TrafficUp     int64
 	TrafficDown   int64
 	UpHistory     []float32
@@ -82,24 +89,29 @@ type AppState struct {
 	BusyCore      bool
 
 	// --- Background-to-UI inbox (protected by mu) ---
-	mu            sync.Mutex
-	proxyStatus   SysProxyStatus
-	streamCancel  context.CancelFunc
-	dirtyCfg      bool
-	inCoreStatus  *mihomo.StatusSnapshot
-	inCoreConfig  *mihomo.CoreConfig
-	inTraffic     []mihomo.TrafficSample
-	inMemory      *mihomo.MemorySample
-	inProxies     map[string]mihomo.Proxy
-	inRules       []mihomo.Rule
-	inConns       *mihomo.ConnectionsSnapshot
-	inLogs        []mihomo.LogEntry
-	inToasts      []ToastMsg
-	inClearBusy   bool
-	inClearCore   bool
-	inTestingGrp  *string
-	inTestingPrx  *string
-	onStatusReady func()
+	mu             sync.Mutex
+	proxyStatus    SysProxyStatus
+	streamCancel   context.CancelFunc
+	streamCtx      context.Context
+	streamClient   *mihomo.Client
+	refreshCancel  context.CancelFunc
+	inResetCore    bool
+	dirtyCfg       bool
+	inCoreStatus   *mihomo.StatusSnapshot
+	inCoreConfig   *mihomo.CoreConfig
+	inProfileApply *ProfileApplySnapshot
+	inTraffic      []mihomo.TrafficSample
+	inMemory       *mihomo.MemorySample
+	inProxies      map[string]mihomo.Proxy
+	inRules        []mihomo.Rule
+	inConns        *mihomo.ConnectionsSnapshot
+	inLogs         []mihomo.LogEntry
+	inToasts       []ToastMsg
+	inClearBusy    bool
+	inClearCore    bool
+	inTestingGrp   *string
+	inTestingPrx   *string
+	onStatusReady  func()
 }
 
 // New creates an AppState wired to the given Store, Platform, and Invalidator.
@@ -157,12 +169,16 @@ func (s *AppState) PushToast(title, body string, kind ui.ToastKind) {
 
 func (s *AppState) pushLog(e mihomo.LogEntry) {
 	s.mu.Lock()
+	s.appendLog(e)
+	s.mu.Unlock()
+	s.wake()
+}
+
+func (s *AppState) appendLog(e mihomo.LogEntry) {
 	if len(s.inLogs) > MaxLogEntries {
 		s.inLogs = s.inLogs[len(s.inLogs)-MaxLogEntries:]
 	}
 	s.inLogs = append(s.inLogs, e)
-	s.mu.Unlock()
-	s.wake()
 }
 
 // Drain copies all queued background updates into UI-thread state.
@@ -173,8 +189,12 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	s.dirtyCfg = false
 	coreStatus := s.inCoreStatus
 	s.inCoreStatus = nil
+	resetCore := s.inResetCore
+	s.inResetCore = false
 	coreConfig := s.inCoreConfig
 	s.inCoreConfig = nil
+	profileApply := s.inProfileApply
+	s.inProfileApply = nil
 	traffic := s.inTraffic
 	s.inTraffic = nil
 	memory := s.inMemory
@@ -216,6 +236,18 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	}
 	if coreStatus != nil {
 		s.CoreStatus = *coreStatus
+	}
+	if profileApply != nil {
+		s.ProfileApply = *profileApply
+	}
+	if resetCore {
+		s.CoreConfig = mihomo.CoreConfig{}
+		s.TrafficUp, s.TrafficDown, s.TotalUp, s.TotalDown, s.MemoryInuse = 0, 0, 0, 0, 0
+		clear(s.UpHistory)
+		clear(s.DownHistory)
+		s.TrafficVer++
+		s.Proxies, s.ProxyGroups, s.Rules = nil, nil, nil
+		s.ActiveConns, s.ClosedConns = nil, nil
 	}
 	if coreConfig != nil {
 		s.CoreConfig = *coreConfig
@@ -282,15 +314,16 @@ func (s *AppState) updateConnections(snap mihomo.ConnectionsSnapshot) {
 	}
 }
 
-// StopStreams cancels all active Mihomo WebSocket streaming goroutines.
+// StopStreams cancels the active Mihomo streams and refresh.
 func (s *AppState) StopStreams() {
 	s.mu.Lock()
-	cancel := s.streamCancel
-	s.streamCancel = nil
-	s.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	defer s.mu.Unlock()
+	if s.streamCancel != nil {
+		s.streamCancel()
+		s.streamCancel, s.streamCtx, s.streamClient, s.refreshCancel = nil, nil, nil, nil
 	}
+	s.inResetCore = true
+	s.inCoreConfig, s.inTraffic, s.inMemory, s.inProxies, s.inRules, s.inConns = nil, nil, nil, nil, nil, nil
 }
 
 // StartStreams opens resilient WebSocket loops for /traffic, /memory, /connections, and /logs.
@@ -302,14 +335,28 @@ func (s *AppState) StartStreams(cli *mihomo.Client) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
 	s.streamCancel = cancel
+	s.streamCtx = ctx
+	s.streamClient = cli
 	s.mu.Unlock()
+	publish := func(update func()) {
+		s.mu.Lock()
+		if ctx.Err() != nil {
+			s.mu.Unlock()
+			return
+		}
+		update()
+		s.mu.Unlock()
+		s.wake()
+	}
 
 	runLoop := func(fn func(context.Context) error) {
 		for {
 			if ctx.Err() != nil {
 				return
 			}
-			_ = fn(ctx)
+			if fn(ctx) == context.Canceled {
+				return
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -320,69 +367,76 @@ func (s *AppState) StartStreams(cli *mihomo.Client) {
 
 	go runLoop(func(c context.Context) error {
 		return cli.StreamTraffic(c, func(sample mihomo.TrafficSample) {
-			s.mu.Lock()
-			s.inTraffic = append(s.inTraffic, sample)
-			if len(s.inTraffic) > 8 {
-				s.inTraffic = s.inTraffic[len(s.inTraffic)-8:]
-			}
-			s.mu.Unlock()
-			s.wake()
+			publish(func() {
+				s.inTraffic = append(s.inTraffic, sample)
+				if len(s.inTraffic) > 8 {
+					s.inTraffic = s.inTraffic[len(s.inTraffic)-8:]
+				}
+			})
 		})
 	})
 
 	go runLoop(func(c context.Context) error {
 		return cli.StreamMemory(c, func(sample mihomo.MemorySample) {
-			s.mu.Lock()
-			cp := sample
-			s.inMemory = &cp
-			s.mu.Unlock()
-			s.wake()
+			publish(func() { s.inMemory = &sample })
 		})
 	})
 
 	go runLoop(func(c context.Context) error {
 		return cli.StreamConnections(c, func(snap mihomo.ConnectionsSnapshot) {
-			s.mu.Lock()
-			cp := snap
-			s.inConns = &cp
-			s.mu.Unlock()
-			s.wake()
+			publish(func() { s.inConns = &snap })
 		})
 	})
 
 	go runLoop(func(c context.Context) error {
 		level := s.Store.Config().Core.LogLevel
 		return cli.StreamLogs(c, level, func(entry mihomo.LogEntry) {
-			s.pushLog(entry)
+			publish(func() { s.appendLog(entry) })
 		})
 	})
 }
 
-// RefreshAllAsync fetches /configs, /proxies, and /rules from the active Mihomo client.
+// RefreshAllAsync fetches /configs, /proxies, and /rules, superseding any older refresh.
 func (s *AppState) RefreshAllAsync() {
-	cli := s.manager.Client()
+	s.mu.Lock()
+	cli := s.streamClient
 	if cli == nil {
+		s.mu.Unlock()
 		return
 	}
+	if s.refreshCancel != nil {
+		s.refreshCancel()
+	}
+	refreshCtx, cancelRefresh := context.WithCancel(s.streamCtx)
+	s.refreshCancel = cancelRefresh
+	// Discard superseded updates that the UI hasn't drained yet.
+	s.inCoreConfig, s.inProxies, s.inRules = nil, nil, nil
+	s.mu.Unlock()
+
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancelRefresh()
+		ctx, cancel := context.WithTimeout(refreshCtx, 6*time.Second)
 		defer cancel()
 
-		if cc, err := cli.GetConfig(ctx); err == nil {
-			s.mu.Lock()
+		cc, configErr := cli.GetConfig(ctx)
+		proxies, proxyErr := cli.Proxies(ctx)
+		rules, rulesErr := cli.Rules(ctx)
+		s.mu.Lock()
+		// A request deadline can leave partial results; superseding or stopping cannot.
+		if refreshCtx.Err() != nil {
+			s.mu.Unlock()
+			return
+		}
+		if configErr == nil {
 			s.inCoreConfig = &cc
-			s.mu.Unlock()
 		}
-		if proxies, err := cli.Proxies(ctx); err == nil {
-			s.mu.Lock()
+		if proxyErr == nil {
 			s.inProxies = proxies
-			s.mu.Unlock()
 		}
-		if rules, err := cli.Rules(ctx); err == nil {
-			s.mu.Lock()
+		if rulesErr == nil {
 			s.inRules = rules
-			s.mu.Unlock()
 		}
+		s.mu.Unlock()
 		s.wake()
 	}()
 }
@@ -512,62 +566,8 @@ func (s *AppState) DownloadProfileAsync(rawURL, name, existingID string) {
 		}
 		s.PushToast("Profile Updated", meta.Name, ui.ToastSuccess)
 		if s.Store.Config().ActiveProfile == meta.ID {
-			s.ReloadActiveProfileAsync()
+			s.queueProfileApply(false)
 		}
-	}()
-}
-
-// ActivateProfile switches the active profile and reloads Mihomo if running.
-func (s *AppState) ActivateProfile(id string) {
-	_ = s.Store.Update(func(c *config.AppConfig) {
-		c.ActiveProfile = id
-	})
-	s.Cfg = s.Store.Config()
-	s.ReloadActiveProfileAsync()
-}
-
-// ReloadActiveProfileAsync regenerates work/config.yaml and sends PUT /configs?force=true to Mihomo.
-func (s *AppState) ReloadActiveProfileAsync() {
-	go func() {
-		s.runtimeMu.Lock()
-		defer s.runtimeMu.Unlock()
-		s.lifecycleMu.Lock()
-		if s.shutdownDone != nil {
-			s.lifecycleMu.Unlock()
-			return
-		}
-		if s.coreTask != nil {
-			s.lifecycleMu.Unlock()
-			s.PushToast("Profile Not Reloaded", "Try again after the core finishes starting or stopping.", ui.ToastWarning)
-			return
-		}
-		cli := s.manager.Client()
-		cfg := s.Store.Config()
-		if s.managedSession != 0 {
-			// A port edited in Settings takes effect on core restart, not a profile reload.
-			cfg.Core.MixedPort = s.managedProxyPort
-		}
-		s.lifecycleMu.Unlock()
-		ipcPath := ""
-		if cfg.Core.UseIPC && !cfg.Core.ExternalMode {
-			ipcPath = s.Platform.DefaultIPCPath()
-		}
-		outPath, err := s.Store.GenerateRuntimeConfig(cfg, ipcPath)
-		if err != nil {
-			s.PushToast("Config Merge Failed", err.Error(), ui.ToastError)
-			return
-		}
-		if cli == nil {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		if err := cli.ReloadConfig(ctx, outPath); err != nil {
-			s.PushToast("Reload Failed", err.Error(), ui.ToastError)
-			return
-		}
-		s.PushToast("Config Reloaded", "Active profile applied to Mihomo", ui.ToastSuccess)
-		s.RefreshAllAsync()
 	}()
 }
 

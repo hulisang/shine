@@ -37,6 +37,14 @@ func (m *Model) pageMihomo(c ui.C) {
 			if ui.Button(c, "Stop Core").DestructiveOutline().Small().Disabled(m.App.BusyCore).Clicked() {
 				m.App.StopCoreAsync()
 			}
+		} else if st.State == mihomo.StateStarting && m.App.BusyCore {
+			if ui.Button(c, "Cancel Start").Outline().Small().Clicked() {
+				m.App.StopCoreAsync()
+			}
+		} else if st.State == mihomo.StateStopping {
+			if ui.Button(c, "Retry Stop").DestructiveOutline().Small().Disabled(m.App.BusyCore).Clicked() {
+				m.App.StopCoreAsync()
+			}
 		} else {
 			startLabel := "Start Core"
 			if m.App.Cfg.Core.ExternalMode {
@@ -70,6 +78,9 @@ func (m *Model) pageMihomo(c ui.C) {
 				}
 				if st.LastError != "" {
 					ui.Wrap(c, "Last error: "+st.LastError).FontSize(12).Color(theme.Danger)
+				}
+				if st.StopMethod != "" {
+					ui.Text(c, "Stop method: "+string(st.StopMethod)).FontSize(12).Muted()
 				}
 			})
 

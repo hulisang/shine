@@ -8,6 +8,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"shine/internal/config"
+	"shine/internal/mihomo"
 	"shine/internal/state"
 )
 
@@ -17,13 +18,10 @@ func (m *Model) pageProfiles(c ui.C) {
 
 	pageHeader(c, "Profiles", subtitle, func() {
 		if ui.Button(c, "New Blank").Icon(IconPlus).Outline().Small().Clicked() {
-			meta, err := m.App.Store.CreateLocalProfile(
-				fmt.Sprintf("Profile %d", len(m.App.Cfg.Profiles)+1), nil,
-			)
+			meta, err := m.App.CreateLocalProfile(fmt.Sprintf("Profile %d", len(m.App.Cfg.Profiles)+1))
 			if err != nil {
 				m.Toaster.Show("Create Failed", err.Error(), ui.ToastError)
 			} else {
-				m.App.Cfg = m.App.Store.Config()
 				m.Toaster.Show("Profile Created", meta.Name, ui.ToastSuccess)
 			}
 		}
@@ -53,6 +51,8 @@ func (m *Model) pageProfiles(c ui.C) {
 				}
 			})
 
+		ui.Text(c, m.profileApplyStatus()).FontSize(11).Muted().Ellipsis().FillWidth()
+
 		if len(m.App.Cfg.Profiles) == 0 {
 			ui.Column(c).Grow(1).FillWidth().Center().Gap(10).Pad(32).Children(func() {
 				ui.Row(c).Size(52, 52).Radius(14).Background(theme.Muted).Center().Children(func() {
@@ -75,6 +75,36 @@ func (m *Model) pageProfiles(c ui.C) {
 	})
 }
 
+func (m *Model) profileApplyStatus() string {
+	applied := m.App.ProfileApply
+	status := "No managed profile applied"
+	if applied.Applied {
+		status = "Applied: " + applied.Name
+		if applied.ID != "" && applied.ID == m.App.Cfg.ActiveProfile {
+			for _, p := range m.App.Cfg.Profiles {
+				if p.ID == applied.ID && !p.UpdatedAt.Equal(applied.UpdatedAt) {
+					status += " (previous revision)"
+					break
+				}
+			}
+		}
+	} else if m.App.CoreStatus.State == mihomo.StateExternal {
+		status += " · External core"
+	} else if m.App.CoreStatus.State != mihomo.StateRunning {
+		status += " · Core offline"
+	}
+	if applied.Uncertain {
+		status += " · Apply state uncertain"
+	}
+	if applied.Pending {
+		status += " · Applying selected profile"
+	}
+	if applied.LastError != "" {
+		status += " · Apply failed"
+	}
+	return status
+}
+
 func (m *Model) profileCard(c ui.C, p config.ProfileMeta) {
 	theme := c.Theme()
 	active := m.App.Cfg.ActiveProfile == p.ID
@@ -92,7 +122,7 @@ func (m *Model) profileCard(c ui.C, p config.ProfileMeta) {
 			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 				ui.Text(c, p.Name).FontSize(14).Bold().Ellipsis().Grow(1).Basis(0)
 				if active {
-					ui.Text(c, "Active").FontSize(10).Bold().Color(theme.PrimaryForeground).
+					ui.Text(c, "Selected").FontSize(10).Bold().Color(theme.PrimaryForeground).
 						PadSides(2, 7, 2, 7).Radius(6).Background(theme.Primary)
 				} else {
 					ui.Text(c, p.Type).FontSize(10).Muted().
@@ -151,11 +181,10 @@ func (m *Model) profileCard(c ui.C, p config.ProfileMeta) {
 				if ui.Button(c, "Delete "+p.Name).DestructiveOutline().XSmall().Icon(IconTrash).IconOnly().Clicked() {
 					id, name := p.ID, p.Name
 					c.After(func() {
-						if err := m.App.Store.DeleteProfile(id); err != nil {
+						if err := m.App.DeleteProfile(id); err != nil {
 							m.Toaster.Show("Delete Failed", err.Error(), ui.ToastError)
 							return
 						}
-						m.App.Cfg = m.App.Store.Config()
 						m.Toaster.Show("Profile Deleted", name, ui.ToastInfo)
 					})
 				}
@@ -183,16 +212,12 @@ func (m *Model) profileEditModal(c ui.C) {
 				m.EditModalOpen = false
 			}
 			if ui.Button(c, "Save YAML").Clicked() {
-				if err := m.App.Store.SaveProfileYAML(m.EditProfileID, m.EditYAML); err != nil {
-					m.Toaster.Show("Invalid YAML", err.Error(), ui.ToastError)
+				if err := m.App.SaveProfileYAML(m.EditProfileID, m.EditYAML); err != nil {
+					m.Toaster.Show("Save Failed", err.Error(), ui.ToastError)
 					return
 				}
-				m.App.Cfg = m.App.Store.Config()
 				m.EditModalOpen = false
 				m.Toaster.Show("Saved", m.EditProfileName, ui.ToastSuccess)
-				if m.App.Cfg.ActiveProfile == m.EditProfileID {
-					m.App.ReloadActiveProfileAsync()
-				}
 			}
 		})
 	})

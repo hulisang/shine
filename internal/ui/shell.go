@@ -101,7 +101,7 @@ func (m *Model) titlebar(c ui.C) {
 				statusColor = theme.Success
 			case mihomo.StateError:
 				statusColor = theme.Danger
-			case mihomo.StateStarting:
+			case mihomo.StateStarting, mihomo.StateStopping:
 				statusColor = gfx.RGB24(0xF59E0B)
 			}
 			ui.Row(c).Gap(6).Items(ui.Center).

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -68,14 +69,19 @@ func ParseSubscriptionUserinfo(header string) SubscriptionInfo {
 
 // ValidateYAML verifies that content is a valid YAML mapping suitable for Mihomo.
 func ValidateYAML(content []byte) error {
+	_, err := parseProfileYAML(content)
+	return err
+}
+
+func parseProfileYAML(content []byte) (map[string]any, error) {
 	var doc map[string]any
 	if err := yaml.Unmarshal(content, &doc); err != nil {
-		return fmt.Errorf("invalid YAML: %w", err)
+		return nil, fmt.Errorf("invalid YAML: %w", err)
 	}
 	if len(doc) == 0 {
-		return errors.New("profile YAML is empty or not a mapping")
+		return nil, errors.New("profile YAML is empty or not a mapping")
 	}
-	return nil
+	return doc, nil
 }
 
 // DownloadProfile fetches a remote subscription URL, validates its YAML, and saves/updates it in Store.
@@ -127,7 +133,7 @@ func (s *Store) DownloadProfile(ctx context.Context, rawURL, customName string, 
 	if id == "" {
 		id = NewID()
 	}
-	if err := os.WriteFile(s.ProfilePath(id), body, 0o644); err != nil {
+	if err := writeStaged(s.ProfilePath(id), body); err != nil {
 		return ProfileMeta{}, fmt.Errorf("write profile yaml: %w", err)
 	}
 
@@ -184,7 +190,7 @@ func (s *Store) CreateLocalProfile(name string, content []byte) (ProfileMeta, er
 		name = "Local Profile"
 	}
 	id := NewID()
-	if err := os.WriteFile(s.ProfilePath(id), content, 0o644); err != nil {
+	if err := writeStaged(s.ProfilePath(id), content); err != nil {
 		return ProfileMeta{}, err
 	}
 	meta := ProfileMeta{
@@ -216,7 +222,7 @@ func (s *Store) SaveProfileYAML(id, content string) error {
 	if err := ValidateYAML([]byte(content)); err != nil {
 		return err
 	}
-	if err := os.WriteFile(s.ProfilePath(id), []byte(content), 0o644); err != nil {
+	if err := writeStaged(s.ProfilePath(id), []byte(content)); err != nil {
 		return err
 	}
 	return s.Update(func(cfg *AppConfig) {
@@ -250,23 +256,19 @@ func (s *Store) DeleteProfile(id string) error {
 	})
 }
 
-// GenerateRuntimeConfig merges the active profile YAML with Shine's CoreSettings
-// (ports, controller, IPC pipe/socket, secret, mode, allow-lan, ipv6) and writes work/config.yaml.
-func (s *Store) GenerateRuntimeConfig(cfg AppConfig, ipcPath string) (string, error) {
-	var baseBytes []byte
+// BuildRuntimeConfig merges the selected profile with Shine's core settings without writing it.
+func (s *Store) BuildRuntimeConfig(cfg AppConfig, ipcPath string) ([]byte, error) {
+	baseBytes := []byte(DefaultBlankProfileYAML)
 	if cfg.ActiveProfile != "" {
-		b, err := os.ReadFile(s.ProfilePath(cfg.ActiveProfile))
-		if err == nil {
-			baseBytes = b
+		var err error
+		baseBytes, err = os.ReadFile(s.ProfilePath(cfg.ActiveProfile))
+		if err != nil {
+			return nil, fmt.Errorf("read active profile %q: %w", cfg.ActiveProfile, err)
 		}
 	}
-	if len(baseBytes) == 0 {
-		baseBytes = []byte(DefaultBlankProfileYAML)
-	}
-
-	var doc map[string]any
-	if err := yaml.Unmarshal(baseBytes, &doc); err != nil || doc == nil {
-		doc = map[string]any{}
+	doc, err := parseProfileYAML(baseBytes)
+	if err != nil {
+		return nil, fmt.Errorf("active profile YAML: %w", err)
 	}
 
 	doc["mixed-port"] = cfg.Core.MixedPort
@@ -280,6 +282,8 @@ func (s *Store) GenerateRuntimeConfig(cfg AppConfig, ipcPath string) (string, er
 	} else {
 		delete(doc, "secret")
 	}
+	delete(doc, "external-controller-pipe")
+	delete(doc, "external-controller-unix")
 	if cfg.Core.UseIPC && ipcPath != "" {
 		if strings.HasPrefix(ipcPath, `\\.\pipe\`) {
 			doc["external-controller-pipe"] = ipcPath
@@ -290,13 +294,33 @@ func (s *Store) GenerateRuntimeConfig(cfg AppConfig, ipcPath string) (string, er
 
 	merged, err := yaml.Marshal(doc)
 	if err != nil {
-		return "", fmt.Errorf("marshal runtime config: %w", err)
+		return nil, fmt.Errorf("marshal runtime config: %w", err)
 	}
-	outPath := s.RuntimeConfigPath()
-	if err := os.WriteFile(outPath, merged, 0o644); err != nil {
-		return "", fmt.Errorf("write runtime config: %w", err)
+	return merged, nil
+}
+
+// WriteRuntimeConfig replaces the runtime config only after the complete data is staged.
+func (s *Store) WriteRuntimeConfig(data []byte) error {
+	if err := writeStaged(s.RuntimeConfigPath(), data); err != nil {
+		return fmt.Errorf("write runtime config: %w", err)
 	}
-	return outPath, nil
+	return nil
+}
+
+func writeStaged(filename string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(filename), "."+filepath.Base(filename)+"-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), filename)
 }
 
 func extractFilename(cd string) string {

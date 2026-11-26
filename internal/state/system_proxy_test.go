@@ -67,6 +67,7 @@ type proxyTestCore struct {
 	st          mihomo.StatusSnapshot
 	calls       *proxyTestLog
 	beforeStart func(context.Context) error
+	stopErr     error
 }
 
 func (m *proxyTestCore) Status() mihomo.StatusSnapshot {
@@ -98,11 +99,16 @@ func (m *proxyTestCore) ConnectExternal(context.Context, mihomo.Endpoint) (*miho
 	return nil, mihomo.VersionInfo{}, nil
 }
 
-func (m *proxyTestCore) Stop() {
+func (m *proxyTestCore) Stop() error {
 	m.calls.add("stop")
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.stopErr != nil {
+		m.st.State, m.st.StopMethod, m.st.LastError = mihomo.StateStopping, mihomo.StopForced, m.stopErr.Error()
+		return m.stopErr
+	}
 	m.st.State, m.st.PID = mihomo.StateStopped, 0
+	return nil
 }
 
 func newProxyTestApp(t *testing.T) (*AppState, *proxyTestPlatform, *proxyTestCore, *proxyTestLog) {
@@ -130,6 +136,9 @@ func waitCoreTask(t *testing.T, s *AppState) {
 	}
 	select {
 	case <-done:
+		// The task closes done before publishing the final UI status under lifecycleMu.
+		s.lifecycleMu.Lock()
+		s.lifecycleMu.Unlock()
 	case <-time.After(3 * time.Second):
 		t.Fatal("core task did not finish")
 	}
@@ -159,7 +168,7 @@ func TestSystemProxyPreferenceAndLifecycle(t *testing.T) {
 	old := core.Status()
 	s.StartCoreAsync()
 	waitCoreTask(t, s)
-	calls.want(t, "restore", "start", "check:1024/127.0.0.1:7891", "apply:7891")
+	calls.want(t, "restore", "stop", "start", "check:1024/127.0.0.1:7891", "apply:7891")
 	s.coreExited(old)
 	calls.want(t)
 
@@ -209,7 +218,7 @@ func TestSystemProxyRefusesUnverifiedAndExternalListeners(t *testing.T) {
 	}
 	s.StartCoreAsync()
 	waitCoreTask(t, s)
-	calls.want(t, "external")
+	calls.want(t, "stop", "external")
 	if s.SystemProxyStatus().Port != 0 {
 		t.Fatal("external controller must not take over the proxy")
 	}
@@ -256,12 +265,62 @@ func TestSystemProxyRetriesReleaseBeforeTakingOver(t *testing.T) {
 	}
 	s.StartCoreAsync()
 	waitCoreTask(t, s)
-	calls.want(t, "restore", "start")
+	calls.want(t, "restore", "stop", "start")
 	platform.applyErr, platform.releaseErr = nil, nil
 	s.ToggleSysProxy()
 	calls.want(t, "restore")
 	s.ToggleSysProxy()
 	calls.want(t, "check:1024/127.0.0.1:7890", "apply:7890")
+}
+
+func TestSystemProxyCrashRestoreFailureBlocksTakeover(t *testing.T) {
+	s, platform, core, calls := newProxyTestApp(t)
+	s.ToggleSysProxy()
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "start", "check:1024/127.0.0.1:7890", "apply:7890")
+	s.Drain(nil)
+	running := core.Status()
+	if !s.ProfileApply.Applied || s.SystemProxyStatus().Port != 7890 {
+		t.Fatalf("initial takeover: profile=%+v proxy=%+v", s.ProfileApply, s.SystemProxyStatus())
+	}
+
+	restoreErr := errors.New("restore after crash failed")
+	platform.releaseErr = restoreErr
+	core.mu.Lock()
+	core.st.State, core.st.PID, core.st.LastError = mihomo.StateStopped, 0, "child crashed"
+	exited := core.st
+	core.mu.Unlock()
+	s.coreExited(exited)
+	calls.want(t, "restore")
+	s.mu.Lock()
+	reported := false
+	for _, toast := range s.inToasts {
+		reported = reported || (toast.Title == "System Proxy" && toast.Body == restoreErr.Error())
+	}
+	s.mu.Unlock()
+	s.Drain(nil)
+	if s.BusyCore || s.CoreStatus != exited || exited.Session != running.Session || s.ProfileApply.Applied {
+		t.Fatalf("crash delivery: busy=%v status=%+v profile=%+v", s.BusyCore, s.CoreStatus, s.ProfileApply)
+	}
+	if got := s.SystemProxyStatus(); got.Port != 0 || !got.RecoveryPending || !s.Store.Config().SysProxy.Enabled || !reported {
+		t.Fatalf("failed restore: proxy=%+v enabled=%v diagnostic=%v", got, s.Store.Config().SysProxy.Enabled, reported)
+	}
+
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "restore", "start") // Failed restore prevents even checking the listener.
+	if got := s.SystemProxyStatus(); got.Port != 0 || !got.RecoveryPending || !s.Store.Config().SysProxy.Enabled {
+		t.Fatalf("restart with restore failure: proxy=%+v enabled=%v", got, s.Store.Config().SysProxy.Enabled)
+	}
+
+	platform.releaseErr = nil
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "restore", "stop", "start", "check:1024/127.0.0.1:7890", "apply:7890")
+	if got := s.SystemProxyStatus(); got.Port != 7890 || got.RecoveryPending || !s.Store.Config().SysProxy.Enabled {
+		t.Fatalf("restart after restore: proxy=%+v enabled=%v", got, s.Store.Config().SysProxy.Enabled)
+	}
 }
 
 func TestSystemProxyShutdownCancelsStartingCore(t *testing.T) {
@@ -288,6 +347,83 @@ func TestSystemProxyShutdownCancelsStartingCore(t *testing.T) {
 	if s.SystemProxyStatus().Port != 0 || !s.Store.Config().SysProxy.Enabled {
 		t.Fatal("shutdown may not apply or erase the last saved preference")
 	}
+}
+
+func TestCancelStartStopsCoreThatBecameReady(t *testing.T) {
+	s, _, core, calls := newProxyTestApp(t)
+	s.ToggleSysProxy()
+	starting := make(chan struct{})
+	core.beforeStart = func(ctx context.Context) error {
+		close(starting)
+		<-ctx.Done()
+		return nil // Readiness won inside the manager just as the user canceled.
+	}
+	s.StartCoreAsync()
+	select {
+	case <-starting:
+	case <-time.After(3 * time.Second):
+		t.Fatal("core did not begin starting")
+	}
+	s.Drain(nil)
+	if !s.BusyCore || s.CoreStatus.State != mihomo.StateStarting {
+		t.Fatalf("start in progress: busy=%v status=%+v", s.BusyCore, s.CoreStatus)
+	}
+
+	s.StopCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "start", "stop")
+	s.mu.Lock()
+	ready := false
+	for _, toast := range s.inToasts {
+		ready = ready || toast.Title == "Mihomo Ready"
+	}
+	s.mu.Unlock()
+	if ready {
+		t.Fatal("canceled start announced readiness")
+	}
+	s.Drain(nil)
+	if st := s.CoreStatus; s.BusyCore || st.State != mihomo.StateStopped || st.PID != 0 || st.Session == 0 {
+		t.Fatalf("after canceling a ready core: busy=%v status=%+v", s.BusyCore, st)
+	}
+	if s.SystemProxyStatus().Port != 0 || !s.Cfg.SysProxy.Enabled {
+		t.Fatal("canceling start must preserve the proxy preference without taking over")
+	}
+}
+
+func TestLateExitClearsUnconfirmedStopStatus(t *testing.T) {
+	s, _, core, calls := newProxyTestApp(t)
+	s.ToggleSysProxy()
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "start", "check:1024/127.0.0.1:7890", "apply:7890")
+	running := core.Status()
+
+	stopErr := errors.New("stop not confirmed")
+	core.mu.Lock()
+	core.stopErr = stopErr
+	core.mu.Unlock()
+	s.StopCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "restore", "stop")
+	s.Drain(nil)
+	if st := s.CoreStatus; s.BusyCore || st.State != mihomo.StateStopping || st.PID != running.PID || st.Session != running.Session || st.LastError != stopErr.Error() {
+		t.Fatalf("after unconfirmed stop: busy=%v status=%+v", s.BusyCore, st)
+	}
+	if s.SystemProxyStatus().Port != 0 || !s.Cfg.SysProxy.Enabled {
+		t.Fatal("unconfirmed stop must release the proxy without changing the preference")
+	}
+
+	core.mu.Lock()
+	core.st.State, core.st.PID, core.st.LastError = mihomo.StateStopped, 0, ""
+	core.stopErr = nil
+	exited := core.st
+	core.mu.Unlock()
+	s.coreExited(exited)
+	s.Drain(nil)
+	if s.BusyCore || s.CoreStatus != exited {
+		t.Fatalf("after late exit: busy=%v status=%+v, want %+v", s.BusyCore, s.CoreStatus, exited)
+	}
+	calls.want(t)
 }
 
 func TestSystemProxyQuitRestoresOnlyOnce(t *testing.T) {
