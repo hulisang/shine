@@ -38,6 +38,7 @@ func (l *proxyTestLog) want(t *testing.T, want ...string) {
 type proxyTestPlatform struct {
 	sys.Platform
 	calls                                         *proxyTestLog
+	beforeListenerCheck                           func()
 	recoverErr, listenerErr, applyErr, releaseErr error
 }
 
@@ -50,6 +51,9 @@ func (p *proxyTestPlatform) RecoverSysProxy() error {
 
 func (p *proxyTestPlatform) CheckProxyListener(_ context.Context, pid int, host string, port int) error {
 	p.calls.add(fmt.Sprintf("check:%d/%s:%d", pid, host, port))
+	if p.beforeListenerCheck != nil {
+		p.beforeListenerCheck()
+	}
 	return p.listenerErr
 }
 
@@ -221,6 +225,53 @@ func TestSystemProxyRefusesUnverifiedAndExternalListeners(t *testing.T) {
 	calls.want(t, "stop", "external")
 	if s.SystemProxyStatus().Port != 0 {
 		t.Fatal("external controller must not take over the proxy")
+	}
+}
+
+func TestSystemProxyRechecksCoreAfterListenerVerification(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		change func(*mihomo.StatusSnapshot)
+	}{
+		{"CoreExited", func(st *mihomo.StatusSnapshot) { st.State, st.PID = mihomo.StateStopped, 0 }},
+		{"SessionChanged", func(st *mihomo.StatusSnapshot) { st.Session++ }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, platform, core, calls := newProxyTestApp(t)
+			s.ToggleSysProxy()
+			checking, release := make(chan struct{}), make(chan struct{})
+			finishCheck := sync.OnceFunc(func() { close(release) })
+			defer finishCheck()
+			platform.beforeListenerCheck = func() {
+				close(checking)
+				<-release
+			}
+
+			s.StartCoreAsync()
+			waitSignal(t, checking)
+			core.mu.Lock()
+			tt.change(&core.st)
+			advanced := core.st
+			core.mu.Unlock()
+			finishCheck() // The stale check still returns success.
+			waitCoreTask(t, s)
+			calls.want(t, "start", "check:1024/127.0.0.1:7890")
+			if got := s.SystemProxyStatus(); got != (SysProxyStatus{}) || !s.Store.Config().SysProxy.Enabled {
+				t.Fatalf("stale listener: proxy=%+v enabled=%v", got, s.Store.Config().SysProxy.Enabled)
+			}
+
+			platform.beforeListenerCheck = nil
+			s.StartCoreAsync()
+			waitCoreTask(t, s)
+			want := []string{"start", "check:1024/127.0.0.1:7890", "apply:7890"}
+			if advanced.State == mihomo.StateRunning {
+				want = append([]string{"stop"}, want...)
+			}
+			calls.want(t, want...)
+			if got := s.SystemProxyStatus(); got != (SysProxyStatus{Port: 7890}) || core.Status().Session == advanced.Session {
+				t.Fatalf("fresh listener not applied: proxy=%+v core=%+v", got, core.Status())
+			}
+		})
 	}
 }
 

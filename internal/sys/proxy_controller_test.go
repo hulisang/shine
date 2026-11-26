@@ -90,6 +90,67 @@ func TestApplyRecoversCrashedOwnerBeforeTakeover(t *testing.T) {
 	}
 }
 
+func TestRecoverPendingWrite(t *testing.T) {
+	previous := stringProxyValue("127.0.0.1:7890")
+	pending := stringProxyValue("127.0.0.1:7891")
+	external := stringProxyValue("external:3")
+	for _, tc := range []struct {
+		name      string
+		actual    *proxyValue // nil means the pending write has not happened
+		owned     bool
+		conflict  bool
+		failWrite bool
+	}{
+		{name: "before first write"},
+		{name: "after first write", actual: &pending},
+		{name: "before updating owned value", owned: true},
+		{name: "external change", actual: &external, conflict: true},
+		{name: "restore write failure and retry", actual: &pending, failWrite: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, b, s := setup()
+			original := b.values["ProxyServer"]
+			j := &proxyJournal{Version: 1, Fields: map[string]*proxyField{}, Refresh: true}
+			for _, name := range proxyNames {
+				v := b.values[name]
+				j.Fields[name] = &proxyField{Original: v, Current: v}
+			}
+			server := j.Fields["ProxyServer"]
+			server.Pending, server.Owned = &pending, tc.owned
+			if tc.owned {
+				server.Current = previous
+			}
+			if err := c.save(j); err != nil {
+				t.Fatal(err)
+			}
+			b.values["ProxyServer"] = server.Current
+			if tc.actual != nil {
+				b.values["ProxyServer"] = *tc.actual
+			}
+			if tc.failWrite {
+				b.failWrite = "ProxyServer"
+			}
+			err := (&proxyController{backend: b, store: s}).recover()
+			if tc.failWrite {
+				if err == nil || s.data == nil || !sameValue(b.values["ProxyServer"], pending) {
+					t.Fatalf("failed restore not retained: err=%v journal=%v", err, s.data != nil)
+				}
+				err = (&proxyController{backend: b, store: s}).recover()
+			}
+			if tc.conflict {
+				if !errors.Is(err, ErrSysProxyChanged) || !sameValue(b.values["ProxyServer"], external) {
+					t.Fatalf("external change not preserved: %v", err)
+				}
+			} else if err != nil || !sameValue(b.values["ProxyServer"], original) {
+				t.Fatalf("original not restored: %v", err)
+			}
+			if s.data != nil {
+				t.Fatal("resolved journal not removed")
+			}
+		})
+	}
+}
+
 func TestProxyLocalhostCanonicalization(t *testing.T) {
 	for _, host := range []string{"", "localhost", " LOCALHOST "} {
 		t.Run(host, func(t *testing.T) {
