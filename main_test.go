@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 
@@ -256,6 +259,125 @@ func TestToastStackKeepsNewestWhenFull(t *testing.T) {
 	}
 	if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
 		t.Errorf("overflowing toast stack was not kept in bounds: %+v", problems)
+	}
+}
+
+func TestProfileCardActionsFitWithLongName(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+	local := config.ProfileMeta{ID: "local", Name: "Local fixture", Type: "local", UpdatedAt: time.Now()}
+	remote := config.ProfileMeta{
+		ID: "remote", Name: "Synthetic remote profile with an intentionally very long display name to exercise truncation and the layout of every action button",
+		Type: "remote", URL: "http://127.0.0.1:1/fixture-unused", UpdatedAt: local.UpdatedAt,
+		Download: 6 << 30, Total: 10 << 30, Expire: 1893456000,
+	}
+	const remoteYAML = "proxies: []\n"
+	if err := os.WriteFile(m.App.Store.ProfilePath(remote.ID), []byte(remoteYAML), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.App.Cfg.Profiles = []config.ProfileMeta{local, remote}
+	m.App.Cfg.ActiveProfile = local.ID
+	clickControl(t, driver, "Profiles")
+
+	findHit := func(snapshot app.Snapshot, label string) gfx.Hit {
+		for _, hit := range snapshot.Hits {
+			if hit.Label == label && hit.Role == gfx.RoleButton && !hit.IsLabel {
+				return hit
+			}
+		}
+		return gfx.Hit{}
+	}
+	contains := func(outer, inner gfx.Rect) bool {
+		return inner.X >= outer.X && inner.Y >= outer.Y &&
+			inner.X+inner.Width <= outer.X+outer.Width && inner.Y+inner.Height <= outer.Y+outer.Height
+	}
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		width, height := size[0], size[1]
+		if err := driver.Resize(width, height); err != nil {
+			t.Fatal(err)
+		}
+		snapshot := driver.Snapshot()
+		activate := findHit(snapshot, "Activate "+remote.Name).Bounds
+		// Use the inactive card's painted background, not just the viewport edge.
+		var card gfx.Rect
+		for _, p := range snapshot.Primitives {
+			if p.Color == m.Theme.Card && activate.Width > 0 &&
+				contains(p.Bounds, gfx.Rect{X: activate.X, Y: activate.Y}) {
+				card = p.Bounds
+				break
+			}
+		}
+		if card.Width == 0 {
+			t.Errorf("width %d: missing remote card action row", width)
+			continue
+		}
+		window := gfx.Rect{Width: float32(width), Height: float32(height)}
+		right := card.X
+		for _, verb := range []string{"Activate", "Update", "Edit", "Delete"} {
+			hit := findHit(snapshot, verb+" "+remote.Name)
+			b := hit.Bounds
+			if hit.ID.IsZero() || hit.Disabled || b.Width <= 0 || b.Height <= 0 ||
+				!contains(card, b) || !contains(window, b) || b.X < right {
+				t.Errorf("width %d: %s is missing, clipped or overlapping: hit %+v, card %+v", width, verb, hit, card)
+				continue
+			}
+			right = b.X + b.Width
+			if verb != "Delete" && !slices.ContainsFunc(snapshot.Labels, func(label app.Label) bool {
+				return label.Value == verb && contains(b, label.Bounds)
+			}) {
+				t.Errorf("width %d: %s caption not visible inside its button", width, verb)
+			}
+		}
+		for _, verb := range []string{"Activate", "Update"} {
+			if !findHit(snapshot, verb+" "+local.Name).ID.IsZero() {
+				t.Errorf("width %d: unexpected %s on selected local card", width, verb)
+			}
+		}
+		if !slices.ContainsFunc(snapshot.Labels, func(label app.Label) bool {
+			return label.Value == remote.Type && contains(card, label.Bounds)
+		}) {
+			t.Errorf("width %d: remote badge not visible inside its card", width)
+		}
+		if problems := headless.CheckLayout(snapshot); len(problems) != 0 {
+			t.Errorf("width %d: profile layout: %+v", width, problems)
+		}
+
+		clickControl(t, driver, "Edit "+remote.Name)
+		if !m.EditModalOpen || m.EditProfileID != remote.ID || m.EditYAML != remoteYAML {
+			t.Fatal("remote Edit did not open the correct profile")
+		}
+		snapshot = driver.Snapshot()
+		closeButton := findHit(snapshot, "Close dialog")
+		titleFits := false
+		for i, text := range snapshot.Texts {
+			if text.Value == "Edit Profile YAML" && text.Layer == closeButton.Layer {
+				titleFits = text.Bounds.X+snapshot.TextWidths[i] <= closeButton.Bounds.X
+				break
+			}
+		}
+		if !titleFits {
+			t.Errorf("width %d: editor title is missing or encroaches on Close", width)
+		}
+		if !slices.ContainsFunc(snapshot.Labels, func(label app.Label) bool {
+			return label.Layer == closeButton.Layer && strings.HasPrefix(label.Value, "Synthetic remote profile") &&
+				strings.HasSuffix(label.Value, "\u2026")
+		}) {
+			t.Errorf("width %d: editor did not show an ellipsized profile name", width)
+		}
+		if problems := headless.CheckLayout(snapshot); len(problems) != 0 {
+			t.Errorf("width %d: editor layout: %+v", width, problems)
+		}
+		clickControl(t, driver, "Close dialog")
+		if m.EditModalOpen {
+			t.Fatal("Close did not dismiss the editor")
+		}
+	}
+
+	m.App.BusyProfileID = remote.ID
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if hit := findHit(driver.Snapshot(), "Update "+remote.Name); hit.ID.IsZero() || !hit.Disabled {
+		t.Fatal("Update should stay visible but be disabled while this profile is busy")
 	}
 }
 

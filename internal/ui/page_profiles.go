@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"shine/internal/config"
@@ -89,7 +90,7 @@ func (m *Model) profileCard(c ui.C, p config.ProfileMeta) {
 		Background(bg).Border(1, borderCol).
 		Children(func() {
 			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				ui.Text(c, p.Name).FontSize(14).Bold().Ellipsis().Grow(1)
+				ui.Text(c, p.Name).FontSize(14).Bold().Ellipsis().Grow(1).Basis(0)
 				if active {
 					ui.Text(c, "Active").FontSize(10).Bold().Color(theme.PrimaryForeground).
 						PadSides(2, 7, 2, 7).Radius(6).Background(theme.Primary)
@@ -112,21 +113,27 @@ func (m *Model) profileCard(c ui.C, p config.ProfileMeta) {
 			})
 
 			ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+				// Keep the profile name in the button's accessible label, not its visible caption.
+				compact := func(button ui.Box, caption string) ui.Box {
+					return button.XSmall().Children(func() {
+						ui.Text(c, caption).FontSize(theme.Metrics.FontSizeS).Weight(gfx.WeightMedium)
+					})
+				}
 				if !active {
-					if ui.Button(c, "Activate "+p.Name).XSmall().Clicked() {
+					if compact(ui.Button(c, "Activate "+p.Name), "Activate").Clicked() {
 						id := p.ID
 						c.After(func() { m.App.ActivateProfile(id) })
 					}
 				}
 				if p.Type == "remote" && p.URL != "" {
-					if ui.Button(c, "Update "+p.Name).Outline().XSmall().
+					if compact(ui.Button(c, "Update "+p.Name).Outline(), "Update").
 						Disabled(m.App.BusyProfileID == p.ID).
 						Clicked() {
 						urlStr, name, id := p.URL, p.Name, p.ID
 						c.After(func() { m.App.DownloadProfileAsync(urlStr, name, id) })
 					}
 				}
-				if ui.Button(c, "Edit "+p.Name).Outline().XSmall().Clicked() {
+				if compact(ui.Button(c, "Edit "+p.Name).Outline(), "Edit").Clicked() {
 					id, name := p.ID, p.Name
 					c.After(func() {
 						raw, err := m.App.Store.ReadProfileYAML(id)
@@ -160,15 +167,16 @@ func (m *Model) profileEditModal(c ui.C) {
 	if !m.EditModalOpen {
 		return
 	}
-	title := "Edit Profile YAML"
-	if m.EditProfileName != "" {
-		title = "Edit " + m.EditProfileName
-	}
-	ui.ModalWith(c, &m.EditModalOpen, title, ui.ModalSpec{
+	ui.ModalWith(c, &m.EditModalOpen, "Edit Profile YAML", ui.ModalSpec{
 		Description: "Changes are validated as YAML before saving.",
 		Width:       640,
 	}, func() {
-		ui.TextArea(c, &m.EditYAML, "Profile YAML", "").FillWidth().Height(320).Mono()
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			if m.EditProfileName != "" {
+				ui.Text(c, m.EditProfileName).FillWidth().FontSize(13).Bold().Ellipsis()
+			}
+			ui.TextArea(c, &m.EditYAML, "Profile YAML", "").FillWidth().Height(320).Mono()
+		})
 	}, func() {
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 			if ui.Button(c, "Cancel").Outline().Clicked() {
