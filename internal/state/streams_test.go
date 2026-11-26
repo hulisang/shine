@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -91,6 +92,250 @@ func TestRefreshAllAsyncSupersedesOlderSnapshots(t *testing.T) {
 	s.Drain(nil)
 	if len(s.Rules) != 0 {
 		t.Fatalf("stopped rules were not cleared: %+v", s.Rules)
+	}
+}
+
+func TestOldProxyDelayCompletionDoesNotAffectNewSession(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		status int
+	}{
+		{"Success", http.StatusOK},
+		{"Failure", http.StatusServiceUnavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			controller := func(node string, status int) (*mihomo.Client, <-chan struct{}, func(), <-chan struct{}) {
+				entered, release, refreshed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				finish := sync.OnceFunc(func() { close(release) })
+				onRefresh := sync.OnceFunc(func() { close(refreshed) })
+				mux := http.NewServeMux()
+				mux.HandleFunc("GET /proxies/"+node+"/delay", func(w http.ResponseWriter, r *http.Request) {
+					close(entered)
+					<-release
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(`{"delay":42}`))
+				})
+				mux.HandleFunc("GET /configs", func(w http.ResponseWriter, r *http.Request) {
+					onRefresh()
+					_, _ = w.Write([]byte(`{}`))
+				})
+				srv := httptest.NewServer(mux)
+				t.Cleanup(srv.Close)
+				t.Cleanup(finish)
+				return mihomo.NewClient(mihomo.Endpoint{Addr: srv.URL}), entered, finish, refreshed
+			}
+			old, oldEntered, releaseOld, _ := controller("old", tt.status)
+			current, newEntered, releaseNew, newRefresh := controller("new", http.StatusOK)
+			s, _, _, _ := newProxyTestApp(t)
+			s.StartStreams(old)
+			oldSession, _ := s.controllerSession()
+			oldDone := make(chan struct{})
+			cfg := s.Cfg.Core
+			go func() {
+				defer close(oldDone)
+				s.testProxyDelay(oldSession, old, "old", cfg)
+			}()
+			waitSignal(t, oldEntered)
+
+			s.StartStreams(current)
+			s.TestProxyDelayAsync("new")
+			waitSignal(t, newEntered)
+			releaseOld()
+			waitSignal(t, oldDone)
+			s.mu.Lock()
+			toasts, refreshStarted := slices.Clone(s.inToasts), s.refreshCancel != nil
+			s.mu.Unlock()
+			s.Drain(nil)
+			if s.TestingProxy != "new" || len(toasts) != 0 || refreshStarted {
+				t.Fatalf("old completion affected the new session: testing=%q toasts=%+v refresh=%v", s.TestingProxy, toasts, refreshStarted)
+			}
+
+			releaseNew()
+			waitSignal(t, newRefresh)
+			s.mu.Lock()
+			toasts = slices.Clone(s.inToasts)
+			s.mu.Unlock()
+			s.Drain(nil)
+			if s.TestingProxy != "" || len(toasts) != 1 || toasts[0].Title != "new" || toasts[0].Body != "Latency: 42 ms" {
+				t.Fatalf("new completion was not delivered: testing=%q toasts=%+v", s.TestingProxy, toasts)
+			}
+		})
+	}
+}
+
+func TestWebSocketStreamsIsolateSessions(t *testing.T) {
+	paths := []string{"/traffic", "/memory", "/connections", "/logs"}
+	type peer struct {
+		path string
+		conn *websocket.Conn
+	}
+	controller := func() (*mihomo.Client, <-chan peer, <-chan string) {
+		connected := make(chan peer, len(paths))
+		redial := make(chan string, 1)
+		mux := http.NewServeMux()
+		for _, path := range paths {
+			var dialed atomic.Bool
+			mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+				if dialed.Swap(true) {
+					select {
+					case redial <- path:
+					default:
+					}
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				upgrader := websocket.Upgrader{}
+				conn, err := upgrader.Upgrade(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				connected <- peer{path, conn}
+				<-t.Context().Done()
+			})
+		}
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
+		return mihomo.NewClient(mihomo.Endpoint{Addr: srv.URL}), connected, redial
+	}
+	accept := func(connected <-chan peer) map[string]*websocket.Conn {
+		t.Helper()
+		peers := make(map[string]*websocket.Conn, len(paths))
+		deadline := time.After(3 * time.Second)
+		for len(peers) != len(paths) {
+			select {
+			case p := <-connected:
+				peers[p.path] = p.conn
+			case <-deadline:
+				t.Fatalf("connected streams = %d, want %d", len(peers), len(paths))
+			}
+		}
+		return peers
+	}
+	type frames struct {
+		traffic mihomo.TrafficSample
+		memory  mihomo.MemorySample
+		conns   mihomo.ConnectionsSnapshot
+		log     mihomo.LogEntry
+	}
+	batch := func(marker string, n int64) frames {
+		return frames{
+			traffic: mihomo.TrafficSample{Up: n * 1024, Down: n * 2048},
+			memory:  mihomo.MemorySample{Inuse: n * 4096},
+			conns: mihomo.ConnectionsSnapshot{
+				UploadTotal: n * 10, DownloadTotal: n * 20, Connections: []mihomo.Connection{{ID: marker}},
+			},
+			log: mihomo.LogEntry{Type: "info", Payload: marker},
+		}
+	}
+
+	old, oldConnected, oldRedial := controller()
+	current, currentConnected, _ := controller()
+	s, _, _, _ := newProxyTestApp(t)
+	s.CoreStatus.State = mihomo.StateRunning // Let Drain expose memory samples.
+	send := func(peers map[string]*websocket.Conn, f frames) {
+		t.Helper()
+		for i, value := range []any{f.traffic, f.memory, f.conns, f.log} {
+			if err := peers[paths[i]].WriteJSON(value); err != nil {
+				t.Fatalf("send %s: %v", paths[i], err)
+			}
+		}
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		deadline := time.After(3 * time.Second)
+		for {
+			s.mu.Lock()
+			ready := slices.Contains(s.inTraffic, f.traffic) && s.inMemory != nil && *s.inMemory == f.memory &&
+				s.inConns != nil && len(s.inConns.Connections) == 1 && s.inConns.Connections[0].ID == f.log.Payload &&
+				len(s.inLogs) > 0 && s.inLogs[len(s.inLogs)-1].Payload == f.log.Payload
+			s.mu.Unlock()
+			if ready {
+				return
+			}
+			select {
+			case <-ticker.C:
+			case <-deadline:
+				t.Fatalf("not all streams delivered the %q batch", f.log.Payload)
+			}
+		}
+	}
+	assertData := func(f frames) {
+		t.Helper()
+		if s.TrafficUp != f.traffic.Up || s.TrafficDown != f.traffic.Down || s.MemoryInuse != f.memory.Inuse {
+			t.Errorf("%s: traffic=%d/%d memory=%d, want %d/%d and %d", f.log.Payload, s.TrafficUp, s.TrafficDown, s.MemoryInuse, f.traffic.Up, f.traffic.Down, f.memory.Inuse)
+		}
+		if s.TotalUp != f.conns.UploadTotal || s.TotalDown != f.conns.DownloadTotal ||
+			len(s.ActiveConns) != 1 || s.ActiveConns[0].ID != f.log.Payload || len(s.ClosedConns) != 0 {
+			t.Errorf("%s: totals=%d/%d active=%+v closed=%+v", f.log.Payload, s.TotalUp, s.TotalDown, s.ActiveConns, s.ClosedConns)
+		}
+	}
+	assertLogs := func(want ...string) {
+		t.Helper()
+		got := make([]string, len(s.Logs))
+		for i, entry := range s.Logs {
+			got[i] = entry.Payload
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("logs = %v, want %v", got, want)
+		}
+	}
+
+	s.StartStreams(old)
+	s.mu.Lock()
+	oldCtx := s.streamCtx
+	s.mu.Unlock()
+	oldCallbacks := s.newStreamCallbacks(oldCtx)
+	oldPeers := accept(oldConnected)
+	shown := batch("old-shown", 1)
+	send(oldPeers, shown)
+	s.Drain(nil)
+	assertData(shown)
+	assertLogs("old-shown")
+	send(oldPeers, batch("old-queued", 2))
+
+	s.StartStreams(current)
+	if oldCtx.Err() == nil {
+		t.Fatal("switch did not cancel the old stream context")
+	}
+	s.Drain(nil)
+	if s.TrafficUp != 0 || s.TrafficDown != 0 || s.MemoryInuse != 0 || s.TotalUp != 0 || s.TotalDown != 0 ||
+		len(s.ActiveConns) != 0 || len(s.ClosedConns) != 0 {
+		t.Errorf("old telemetry survived the switch: traffic=%d/%d memory=%d totals=%d/%d active=%v closed=%v", s.TrafficUp, s.TrafficDown, s.MemoryInuse, s.TotalUp, s.TotalDown, s.ActiveConns, s.ClosedConns)
+	}
+	// Logs accepted before cancellation are history, even if not yet displayed.
+	assertLogs("old-shown", "old-queued")
+
+	fresh := batch("current", 3)
+	send(accept(currentConnected), fresh)
+	// Simulate already-decoded old frames reaching the production callbacks late.
+	stale := batch("old-late", 4)
+	oldCallbacks.traffic(stale.traffic)
+	oldCallbacks.memory(stale.memory)
+	oldCallbacks.connections(stale.conns)
+	oldCallbacks.log(stale.log)
+	s.Drain(nil)
+	assertData(fresh)
+	assertLogs("old-shown", "old-queued", "current")
+	var up, down [TrafficHistoryLen]float32
+	up[len(up)-1], down[len(down)-1] = float32(fresh.traffic.Up)/1024, float32(fresh.traffic.Down)/1024
+	if !slices.Equal(s.UpHistory, up[:]) || !slices.Equal(s.DownHistory, down[:]) {
+		t.Errorf("traffic history includes more than the current sample: up=%v down=%v", s.UpHistory, s.DownHistory)
+	}
+
+	for path, conn := range oldPeers {
+		if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := conn.ReadMessage()
+		var netErr net.Error
+		if err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
+			t.Fatalf("old %s socket was not closed: %v", path, err)
+		}
+	}
+	select {
+	case path := <-oldRedial:
+		t.Fatalf("old %s stream redialed after the switch", path)
+	case <-time.After(3 * time.Second): // Longer than one reconnect delay.
 	}
 }
 

@@ -24,9 +24,10 @@ const (
 
 // ToastMsg is queued from background goroutines and popped on the UI thread.
 type ToastMsg struct {
-	Title string
-	Body  string
-	Kind  ui.ToastKind
+	Title   string
+	Body    string
+	Kind    ui.ToastKind
+	session context.Context
 }
 
 // ProxyGroupView is a sorted, UI-ready snapshot of one proxy group and its members.
@@ -89,6 +90,9 @@ type AppState struct {
 	BusyProfileID string
 	BusyCore      bool
 
+	testingGroupSession context.Context
+	testingProxySession context.Context
+
 	// --- Background-to-UI inbox (protected by mu) ---
 	mu             sync.Mutex
 	proxyStatus    SysProxyStatus
@@ -110,8 +114,8 @@ type AppState struct {
 	inToasts       []ToastMsg
 	inClearBusy    bool
 	inClearCore    bool
-	inTestingGrp   *string
-	inTestingPrx   *string
+	inTestingGrp   bool
+	inTestingPrx   bool
 	onStatusReady  func()
 }
 
@@ -224,10 +228,9 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	s.inClearBusy = false
 	clearCore := s.inClearCore
 	s.inClearCore = false
-	testingGrp := s.inTestingGrp
-	s.inTestingGrp = nil
-	testingPrx := s.inTestingPrx
-	s.inTestingPrx = nil
+	clearGroupDelay, clearProxyDelay := s.inTestingGrp, s.inTestingPrx
+	s.inTestingGrp, s.inTestingPrx = false, false
+	streamCtx := s.streamCtx
 	s.mu.Unlock()
 
 	if dirtyCfg {
@@ -239,11 +242,11 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	if clearCore {
 		s.BusyCore = false
 	}
-	if testingGrp != nil {
-		s.TestingGroup = *testingGrp
+	if clearGroupDelay || s.testingGroupSession != streamCtx {
+		s.TestingGroup, s.testingGroupSession = "", nil
 	}
-	if testingPrx != nil {
-		s.TestingProxy = *testingPrx
+	if clearProxyDelay || s.testingProxySession != streamCtx {
+		s.TestingProxy, s.testingProxySession = "", nil
 	}
 	if coreStatus != nil {
 		s.CoreStatus = *coreStatus
@@ -298,7 +301,9 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	}
 	if toaster != nil {
 		for _, t := range toasts {
-			toaster.Show(t.Title, t.Body, t.Kind)
+			if t.session == nil || t.session == streamCtx {
+				toaster.Show(t.Title, t.Body, t.Kind)
+			}
 		}
 	}
 }
@@ -334,6 +339,7 @@ func (s *AppState) StopStreams() {
 		s.streamCancel, s.streamCtx, s.streamClient, s.refreshCancel = nil, nil, nil, nil
 	}
 	s.inResetCore = true
+	s.inTestingGrp, s.inTestingPrx = false, false
 	s.inCoreConfig, s.inTraffic, s.inMemory, s.inProxies, s.inRules, s.inConns = nil, nil, nil, nil, nil, nil
 }
 
@@ -349,16 +355,7 @@ func (s *AppState) StartStreams(cli *mihomo.Client) {
 	s.streamCtx = ctx
 	s.streamClient = cli
 	s.mu.Unlock()
-	publish := func(update func()) {
-		s.mu.Lock()
-		if ctx.Err() != nil {
-			s.mu.Unlock()
-			return
-		}
-		update()
-		s.mu.Unlock()
-		s.wake()
-	}
+	callbacks := s.newStreamCallbacks(ctx)
 
 	runLoop := func(fn func(context.Context) error) {
 		for {
@@ -376,43 +373,61 @@ func (s *AppState) StartStreams(cli *mihomo.Client) {
 		}
 	}
 
-	go runLoop(func(c context.Context) error {
-		return cli.StreamTraffic(c, func(sample mihomo.TrafficSample) {
+	go runLoop(func(c context.Context) error { return cli.StreamTraffic(c, callbacks.traffic) })
+	go runLoop(func(c context.Context) error { return cli.StreamMemory(c, callbacks.memory) })
+	go runLoop(func(c context.Context) error { return cli.StreamConnections(c, callbacks.connections) })
+	go runLoop(func(c context.Context) error { return cli.StreamLogs(c, s.Store.Config().Core.LogLevel, callbacks.log) })
+}
+
+type streamCallbacks struct {
+	traffic     func(mihomo.TrafficSample)
+	memory      func(mihomo.MemorySample)
+	connections func(mihomo.ConnectionsSnapshot)
+	log         func(mihomo.LogEntry)
+}
+
+func (s *AppState) newStreamCallbacks(ctx context.Context) streamCallbacks {
+	publish := func(update func()) {
+		s.mu.Lock()
+		if ctx.Err() != nil {
+			s.mu.Unlock()
+			return
+		}
+		update()
+		s.mu.Unlock()
+		s.wake()
+	}
+	return streamCallbacks{
+		traffic: func(sample mihomo.TrafficSample) {
 			publish(func() {
 				s.inTraffic = append(s.inTraffic, sample)
 				if len(s.inTraffic) > 8 {
 					s.inTraffic = s.inTraffic[len(s.inTraffic)-8:]
 				}
 			})
-		})
-	})
-
-	go runLoop(func(c context.Context) error {
-		return cli.StreamMemory(c, func(sample mihomo.MemorySample) {
+		},
+		memory: func(sample mihomo.MemorySample) {
 			publish(func() { s.inMemory = &sample })
-		})
-	})
-
-	go runLoop(func(c context.Context) error {
-		return cli.StreamConnections(c, func(snap mihomo.ConnectionsSnapshot) {
+		},
+		connections: func(snap mihomo.ConnectionsSnapshot) {
 			publish(func() { s.inConns = &snap })
-		})
-	})
-
-	go runLoop(func(c context.Context) error {
-		level := s.Store.Config().Core.LogLevel
-		return cli.StreamLogs(c, level, func(entry mihomo.LogEntry) {
+		},
+		log: func(entry mihomo.LogEntry) {
 			publish(func() { s.appendLog(entry) })
-		})
-	})
+		},
+	}
 }
 
 // RefreshAllAsync fetches /configs, /proxies, and /rules, superseding any older refresh.
 func (s *AppState) RefreshAllAsync() {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshAllLocked()
+}
+
+func (s *AppState) refreshAllLocked() {
 	cli := s.streamClient
 	if cli == nil {
-		s.mu.Unlock()
 		return
 	}
 	if s.refreshCancel != nil {
@@ -422,7 +437,6 @@ func (s *AppState) RefreshAllAsync() {
 	s.refreshCancel = cancelRefresh
 	// Discard superseded updates that the UI hasn't drained yet.
 	s.inCoreConfig, s.inProxies, s.inRules = nil, nil, nil
-	s.mu.Unlock()
 
 	go func() {
 		defer cancelRefresh()
@@ -452,6 +466,36 @@ func (s *AppState) RefreshAllAsync() {
 	}()
 }
 
+func (s *AppState) controllerSession() (context.Context, *mihomo.Client) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.streamCtx, s.streamClient
+}
+
+func (s *AppState) finishControllerOperation(session context.Context, toast ToastMsg, refresh bool, clearDelay *bool) {
+	s.mu.Lock()
+	if session != s.streamCtx {
+		s.mu.Unlock()
+		return
+	}
+	notify := toast != (ToastMsg{})
+	if notify {
+		toast.session = session
+		s.inToasts = append(s.inToasts, toast)
+	}
+	if clearDelay != nil {
+		*clearDelay = true
+	}
+	if refresh {
+		// Keep the session check and refresh scheduling atomic with StopStreams.
+		s.refreshAllLocked()
+	}
+	s.mu.Unlock()
+	if notify || clearDelay != nil {
+		s.wake()
+	}
+}
+
 // SetOutboundMode updates config + patches Mihomo's mode ("rule", "global", "direct").
 func (s *AppState) SetOutboundMode(mode string) {
 	_ = s.Store.Update(func(c *config.AppConfig) {
@@ -459,7 +503,7 @@ func (s *AppState) SetOutboundMode(mode string) {
 	})
 	s.Cfg = s.Store.Config()
 
-	cli := s.manager.Client()
+	session, cli := s.controllerSession()
 	if cli == nil {
 		return
 	}
@@ -467,10 +511,10 @@ func (s *AppState) SetOutboundMode(mode string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		if err := cli.PatchConfig(ctx, map[string]any{"mode": mode}); err != nil {
-			s.PushToast("Mode Switch Failed", err.Error(), ui.ToastError)
+			s.finishControllerOperation(session, ToastMsg{Title: "Mode Switch Failed", Body: err.Error(), Kind: ui.ToastError}, false, nil)
 			return
 		}
-		s.RefreshAllAsync()
+		s.finishControllerOperation(session, ToastMsg{}, true, nil)
 	}()
 }
 
@@ -482,75 +526,63 @@ func (s *AppState) SelectProxyAsync(group, node string) {
 		s.Proxies[group] = p
 		s.ProxyGroups = buildProxyGroups(s.Proxies)
 	}
-	cli := s.manager.Client()
+	session, cli := s.controllerSession()
 	if cli == nil {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		var toast ToastMsg
 		if err := cli.SelectProxy(ctx, group, node); err != nil {
-			s.PushToast("Switch Proxy Failed", err.Error(), ui.ToastError)
+			toast = ToastMsg{Title: "Switch Proxy Failed", Body: err.Error(), Kind: ui.ToastError}
 		}
-		s.RefreshAllAsync()
+		s.finishControllerOperation(session, toast, true, nil)
 	}()
 }
 
 // TestProxyDelayAsync probes latency of one node.
 func (s *AppState) TestProxyDelayAsync(name string) {
-	cli := s.manager.Client()
+	session, cli := s.controllerSession()
 	if cli == nil {
 		s.PushToast("Core Offline", "Start or connect Mihomo first", ui.ToastWarning)
 		return
 	}
-	s.TestingProxy = name
-	cfg := s.Cfg.Core
-	go func() {
-		defer func() {
-			empty := ""
-			s.mu.Lock()
-			s.inTestingPrx = &empty
-			s.mu.Unlock()
-			s.wake()
-		}()
-		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.DelayTimeoutMs+1500)*time.Millisecond)
-		defer cancel()
-		delay, err := cli.ProxyDelay(ctx, name, cfg.DelayTestURL, cfg.DelayTimeoutMs)
-		if err != nil {
-			s.PushToast(name, "Timeout / unreachable", ui.ToastWarning)
-		} else {
-			s.PushToast(name, fmt.Sprintf("Latency: %d ms", delay), ui.ToastSuccess)
-		}
-		s.RefreshAllAsync()
-	}()
+	s.TestingProxy, s.testingProxySession = name, session
+	go s.testProxyDelay(session, cli, name, s.Cfg.Core)
+}
+
+func (s *AppState) testProxyDelay(session context.Context, cli *mihomo.Client, name string, cfg config.CoreSettings) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.DelayTimeoutMs+1500)*time.Millisecond)
+	defer cancel()
+	delay, err := cli.ProxyDelay(ctx, name, cfg.DelayTestURL, cfg.DelayTimeoutMs)
+	toast := ToastMsg{Title: name, Body: "Timeout / unreachable", Kind: ui.ToastWarning}
+	if err == nil {
+		toast.Body, toast.Kind = fmt.Sprintf("Latency: %d ms", delay), ui.ToastSuccess
+	}
+	s.finishControllerOperation(session, toast, true, &s.inTestingPrx)
 }
 
 // TestGroupDelayAsync probes latency of every node in a group.
 func (s *AppState) TestGroupDelayAsync(group string) {
-	cli := s.manager.Client()
+	session, cli := s.controllerSession()
 	if cli == nil {
 		s.PushToast("Core Offline", "Start or connect Mihomo first", ui.ToastWarning)
 		return
 	}
-	s.TestingGroup = group
+	s.TestingGroup, s.testingGroupSession = group, session
 	cfg := s.Cfg.Core
 	go func() {
-		defer func() {
-			empty := ""
-			s.mu.Lock()
-			s.inTestingGrp = &empty
-			s.mu.Unlock()
-			s.wake()
-		}()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.DelayTimeoutMs+3000)*time.Millisecond)
 		defer cancel()
 		res, err := cli.GroupDelay(ctx, group, cfg.DelayTestURL, cfg.DelayTimeoutMs)
+		var toast ToastMsg
 		if err != nil {
-			s.PushToast("Delay Test", err.Error(), ui.ToastError)
+			toast = ToastMsg{Title: "Delay Test", Body: err.Error(), Kind: ui.ToastError}
 		} else {
-			s.PushToast(group, fmt.Sprintf("Tested %d nodes", len(res)), ui.ToastSuccess)
+			toast = ToastMsg{Title: group, Body: fmt.Sprintf("Tested %d nodes", len(res)), Kind: ui.ToastSuccess}
 		}
-		s.RefreshAllAsync()
+		s.finishControllerOperation(session, toast, true, &s.inTestingGrp)
 	}()
 }
 
@@ -597,18 +629,18 @@ func (s *AppState) CloseConnectionAsync(id string) {
 
 // CloseAllConnectionsAsync closes every active connection.
 func (s *AppState) CloseAllConnectionsAsync() {
-	cli := s.manager.Client()
+	session, cli := s.controllerSession()
 	if cli == nil {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
+		toast := ToastMsg{Title: "Connections Closed", Body: "All active connections terminated", Kind: ui.ToastInfo}
 		if err := cli.CloseAllConnections(ctx); err != nil {
-			s.PushToast("Close Connections", err.Error(), ui.ToastError)
-			return
+			toast = ToastMsg{Title: "Close Connections", Body: err.Error(), Kind: ui.ToastError}
 		}
-		s.PushToast("Connections Closed", "All active connections terminated", ui.ToastInfo)
+		s.finishControllerOperation(session, toast, false, nil)
 	}()
 }
 
