@@ -164,6 +164,17 @@ func newAppState(store *config.Store, platform sys.Platform, inv *app.Invalidato
 			s.Cfg = store.Config()
 		}
 	}
+	if !preview && platform != nil {
+		if enabled, err := platform.GetAutoStart(); err == nil && enabled != s.Cfg.AutoStart {
+			if err := store.Update(func(c *config.AppConfig) {
+				c.AutoStart = enabled
+			}); err == nil {
+				s.Cfg = store.Config()
+			} else {
+				s.Cfg.AutoStart = enabled
+			}
+		}
+	}
 	s.CoreStatus = s.manager.Status()
 	return s
 }

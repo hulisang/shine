@@ -3,6 +3,7 @@
 package sys
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -58,12 +59,15 @@ func (*windowsPlatform) SetAutoStart(enabled bool) error {
 
 func (*windowsPlatform) GetAutoStart() (bool, error) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
 	defer k.Close()
 	val, _, err := k.GetStringValue(appRunName)
-	if err == registry.ErrNotExist {
+	if errors.Is(err, registry.ErrNotExist) {
 		return false, nil
 	}
 	return val != "", err

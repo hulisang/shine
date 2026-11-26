@@ -41,9 +41,17 @@ type proxyTestPlatform struct {
 	calls                                         *proxyTestLog
 	beforeListenerCheck                           func()
 	recoverErr, listenerErr, applyErr, releaseErr error
+	autoStart                                     bool
+	autoStartErr                                  error
+	autoStartQueried                              bool
 }
 
 func (p *proxyTestPlatform) DefaultIPCPath() string { return "" }
+
+func (p *proxyTestPlatform) GetAutoStart() (bool, error) {
+	p.autoStartQueried = true
+	return p.autoStart, p.autoStartErr
+}
 
 func (p *proxyTestPlatform) RecoverSysProxy() error {
 	p.calls.add("recover")
@@ -171,6 +179,50 @@ func TestPreviewDoesNotStartOrConnectCore(t *testing.T) {
 				t.Fatal("preview queued a Mihomo start")
 			}
 			calls.want(t)
+		})
+	}
+}
+
+func TestAutoStartSyncsOnStartup(t *testing.T) {
+	tests := []struct {
+		name        string
+		saved       bool
+		actual      bool
+		err         error
+		preview     bool
+		want        bool
+		wantQueried bool
+	}{
+		{"external_deleted", true, false, nil, false, false, true},
+		{"external_enabled", false, true, nil, false, true, true},
+		{"query_error_keeps_saved", true, false, errors.New("registry denied"), false, true, true},
+		{"preview_skips_query", true, false, nil, true, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store, err := config.OpenStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Update(func(cfg *config.AppConfig) {
+				cfg.AutoStart = tt.saved
+			}); err != nil {
+				t.Fatal(err)
+			}
+			plat := &proxyTestPlatform{calls: &proxyTestLog{}, autoStart: tt.actual, autoStartErr: tt.err}
+			var s *AppState
+			if tt.preview {
+				s = NewPreview(store, plat, nil)
+			} else {
+				s = New(store, plat, nil)
+			}
+			t.Cleanup(s.Shutdown)
+			if plat.autoStartQueried != tt.wantQueried {
+				t.Fatalf("autoStartQueried = %v, want %v", plat.autoStartQueried, tt.wantQueried)
+			}
+			if s.Cfg.AutoStart != tt.want || store.Config().AutoStart != tt.want {
+				t.Fatalf("AutoStart = (ui:%v, store:%v), want %v", s.Cfg.AutoStart, store.Config().AutoStart, tt.want)
+			}
 		})
 	}
 }
