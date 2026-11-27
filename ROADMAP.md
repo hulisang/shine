@@ -124,7 +124,10 @@
 ### 2.3 DNS 与 Sniffer（配置规则通过后）
 
 - [x] **DNS 配置与实流量（2026-11-27，托管回环 TCP 控制器）**：DNS 字段和顶层 Hosts 按合并规则应用。向 Mihomo 发送实际 UDP A 查询：`redir-host` 从回环上游返回 `192.0.2.41`；Hosts 从继承到覆盖再恢复为 `192.0.2.17 → 192.0.2.18 → 192.0.2.17`，均未查询上游。`fake-ip` 返回 `198.18.0.4`，未查询上游；过滤名单域名仍从上游返回 `192.0.2.43`。恢复 `redir-host` 后，原 Fake-IP 域名从上游返回 `192.0.2.42`。
-- [x] **Fake-IP 清理操作**：真实内核支持 `POST /cache/fakeip/flush`（HTTP 204），原生界面报告成功；这只验证了接口与反馈，未验证清理前后缓存映射的变化。
+- [x] **Fake-IP 映射清空实流量补测（2026-11-27，同上环境）**：内存模式（`profile.store-fake-ip: false`）和磁盘模式（`true`，确认已生成 `cache.db`）均通过。此前已确认真实内核的 `POST /cache/fakeip/flush` 返回 HTTP 204；本次仅由 DNS 页原生 `Flush Fake-IP` 按钮触发清空，并核对了清空前后共 4 张 WGC 截图。
+  - **清空前**：实际 UDP A 查询稳定返回 `A → 198.18.0.4`、`B → 198.18.0.5`。SOCKS5 仅传 IPv4 地址，HTTP Host 为 `127.0.0.1`，Sniffer 关闭；两条连接均命中各自域名规则并收到回环源站响应。
+  - **清空后**：不重新查询 DNS，直接重连两个旧地址。两种模式共 4 次重连全部被重置，内核逐次报告 `fake DNS record … missing`，请求未达源站；经同一 SOCKS5 入口访问 `127.0.0.1` 的对照仍返回 HTTP 200。
+  - **重建映射**：逆序查询 B、A 后，分别分配到 `198.18.0.4`、`198.18.0.5`，两条连接均按交换后的域名规则命中并恢复源站响应。每轮清空前后内核 PID 和运行配置字节不变。磁盘模式只验证同一进程内的映射清空，未验证重启后的行为。
 - [x] **Sniffer 实流量（2026-11-27，同上环境）**：配置支持总开关、HTTP/TLS/QUIC 和 `force-domain` / `skip-domain`。SOCKS5 只提供目标 IPv4 地址；托管开启和恢复继承后，核心从 HTTP Host、TLS SNI 和 QUIC ClientHello 得到域名，连接命中 `DOMAIN → SNIFF-ROUTE`。托管关闭后 `sniffHost` 为空，相同流量命中 `IP-CIDR → DIRECT`。四轮共 12 次连接均得到回环源站响应，QUIC 验证了实际握手和回显（非 HTTP/3）。未启用 TUN。
 
 ### 2.4 Windows TUN（单独验收）
