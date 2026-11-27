@@ -466,12 +466,16 @@ func (s *AppState) newStreamCallbacks(ctx context.Context) streamCallbacks {
 
 // RefreshAllAsync fetches /configs, /proxies, and /rules, superseding any older refresh.
 func (s *AppState) RefreshAllAsync() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.refreshAllLocked()
+	s.refreshAllAsync(nil)
 }
 
-func (s *AppState) refreshAllLocked() {
+func (s *AppState) refreshAllAsync(checkedConfig *mihomo.CoreConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshAllLocked(checkedConfig)
+}
+
+func (s *AppState) refreshAllLocked(checkedConfig *mihomo.CoreConfig) {
 	cli := s.streamClient
 	if cli == nil {
 		return
@@ -481,15 +485,20 @@ func (s *AppState) refreshAllLocked() {
 	}
 	refreshCtx, cancelRefresh := context.WithCancel(s.streamCtx)
 	s.refreshCancel = cancelRefresh
-	// Discard superseded updates that the UI hasn't drained yet.
-	s.inCoreConfig, s.inProxies, s.inRules = nil, nil, nil
+	// Publish a verified config without waiting for the proxy and rule requests.
+	s.inCoreConfig, s.inProxies, s.inRules = checkedConfig, nil, nil
 
 	go func() {
 		defer cancelRefresh()
 		ctx, cancel := context.WithTimeout(refreshCtx, 6*time.Second)
 		defer cancel()
 
-		cc, configErr := cli.GetConfig(ctx)
+		var nextConfig *mihomo.CoreConfig
+		if checkedConfig == nil {
+			if cc, err := cli.GetConfig(ctx); err == nil {
+				nextConfig = &cc
+			}
+		}
 		proxies, proxyErr := cli.Proxies(ctx)
 		rules, rulesErr := cli.Rules(ctx)
 		s.mu.Lock()
@@ -498,8 +507,8 @@ func (s *AppState) refreshAllLocked() {
 			s.mu.Unlock()
 			return
 		}
-		if configErr == nil {
-			s.inCoreConfig = &cc
+		if nextConfig != nil {
+			s.inCoreConfig = nextConfig
 		}
 		if proxyErr == nil {
 			s.inProxies = proxies
@@ -534,7 +543,7 @@ func (s *AppState) finishControllerOperation(session context.Context, toast Toas
 	}
 	if refresh {
 		// Keep the session check and refresh scheduling atomic with StopStreams.
-		s.refreshAllLocked()
+		s.refreshAllLocked(nil)
 	}
 	s.mu.Unlock()
 	if notify || clearDelay != nil {

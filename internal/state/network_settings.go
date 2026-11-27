@@ -1,6 +1,9 @@
 package state
 
 import (
+	"context"
+	"time"
+
 	"github.com/vivaui/viva/ui"
 
 	"shine/internal/config"
@@ -11,6 +14,7 @@ import (
 type TUNStatusSnapshot struct {
 	Desired        bool
 	Active         bool
+	ActualKnown    bool
 	Elevated       bool
 	NeedsElevation bool
 	CoreRunning    bool
@@ -36,12 +40,60 @@ func (s *AppState) TUNStatus() TUNStatusSnapshot {
 	return TUNStatusSnapshot{
 		Desired:        s.Cfg.TUN.Enable,
 		Active:         running && s.CoreConfig.TUNEnabled(),
+		ActualKnown:    !running || s.CoreConfig.Tun.Enable != nil,
 		Elevated:       elevated,
 		NeedsElevation: !elevated && !s.Cfg.Core.ExternalMode,
 		CoreRunning:    running,
 		ExternalMode:   s.Cfg.Core.ExternalMode,
 		LastError:      lastErr,
 	}
+}
+
+// Mihomo starts its controller before applying the TUN configuration.
+func waitForTUNActivation(ctx context.Context, cli *mihomo.Client) (mihomo.CoreConfig, error) {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	var last mihomo.CoreConfig
+	var lastErr error
+	for {
+		actual, err := cli.GetConfig(ctx)
+		if err == nil {
+			if actual.TUNEnabled() {
+				return actual, nil
+			}
+			last = actual
+		}
+		lastErr = err
+		select {
+		case <-ctx.Done():
+			if last.Tun.Enable != nil {
+				return last, nil
+			}
+			return last, lastErr
+		case <-ticker.C:
+		}
+	}
+}
+
+// reportTUNActivation reports the activation outcome separately from the core or profile outcome.
+func (s *AppState) reportTUNActivation(actual mihomo.CoreConfig, err error) bool {
+	if err != nil || actual.Tun.Enable == nil {
+		s.setTUNLastError("")
+		msg := "Mihomo did not report whether TUN is enabled."
+		if err != nil {
+			msg = "Could not verify TUN status: " + err.Error()
+		}
+		s.PushToast("TUN Status Unverified", msg, ui.ToastWarning)
+		return false
+	}
+	if !actual.TUNEnabled() {
+		const msg = "Mihomo did not enable TUN. Check the Mihomo logs and TUN configuration."
+		s.setTUNLastError(msg)
+		s.PushToast("TUN Enable Failed", msg, ui.ToastError)
+		return false
+	}
+	s.setTUNLastError("")
+	return true
 }
 
 // SaveDNSSettings persists DNS & hosts overrides and reloads the managed core if running.
@@ -79,23 +131,23 @@ func (s *AppState) SetTUNEnabled(enabled bool) {
 
 // SaveTUNSettings persists TUN parameters and reloads or restarts the managed sidecar with elevation.
 func (s *AppState) SaveTUNSettings(tun config.TUNSettings) error {
+	s.lifecycleMu.Lock()
 	if err := s.Store.Update(func(c *config.AppConfig) {
 		c.TUN = tun
 	}); err != nil {
+		s.lifecycleMu.Unlock()
 		return err
 	}
 	s.Cfg = s.Store.Config()
 	s.setTUNLastError("")
+	runningManaged := s.managedSession != 0 && s.coreTask == nil
+	st := s.manager.Status()
+	s.lifecycleMu.Unlock()
 
 	if s.Cfg.Core.ExternalMode {
 		s.PushToast("TUN Saved", "Managed TUN applies to sidecar cores only (external controller active).", ui.ToastInfo)
 		return nil
 	}
-
-	s.lifecycleMu.Lock()
-	runningManaged := s.managedSession != 0 && s.coreTask == nil
-	st := s.manager.Status()
-	s.lifecycleMu.Unlock()
 
 	if !runningManaged {
 		return nil

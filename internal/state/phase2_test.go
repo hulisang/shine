@@ -243,6 +243,7 @@ func TestTUNElevationAndDesiredVsActualStatus(t *testing.T) {
 	}
 
 	// Enabling TUN on an unprivileged managed core must restart via StartSidecarElevated.
+	srv.setConfigs(`{"tun":{"enable":true}}`)
 	s.SetTUNEnabled(true)
 	waitCoreTask(t, s)
 	applyDrain(s)
@@ -279,6 +280,100 @@ func TestTUNElevationAndDesiredVsActualStatus(t *testing.T) {
 	st := s.TUNStatus()
 	if !st.Desired || st.Active || !strings.Contains(st.LastError, "elevation") {
 		t.Fatalf("expected Desired=true, Active=false, elevation error after UAC denial; got %+v", st)
+	}
+}
+
+func TestTUNStartupWaitsForActualActivation(t *testing.T) {
+	s, _, srv := newApplyTest(t)
+	// /version is ready before Mihomo finishes creating the adapter.
+	srv.setConfigs(`{"tun":{"enable":false}}`, `{"tun":{"enable":true,"stack":"gVisor"}}`)
+	s.SetTUNEnabled(true)
+	startApplyCore(t, s)
+
+	if st := s.TUNStatus(); !st.Desired || !st.Active || !st.ActualKnown || !st.Elevated || st.LastError != "" {
+		t.Fatalf("expected activation confirmed during startup, got %+v", st)
+	}
+	if got := s.CoreConfig.Tun.Stack; got != "gVisor" {
+		t.Fatalf("expected the confirmed core stack, got %q", got)
+	}
+}
+
+func TestTUNDisableDuringStartupIsApplied(t *testing.T) {
+	s, core, srv := newApplyTest(t)
+	srv.setConfigs(`{"tun":{"enable":true}}`)
+	core.startEntered, core.startRelease = make(chan struct{}), make(chan struct{})
+	applyEntered, applyRelease := srv.blockNext()
+	s.SetTUNEnabled(true)
+	s.StartCoreAsync()
+	waitSignal(t, core.startEntered)
+	s.SetTUNEnabled(false)
+	close(core.startRelease)
+	waitCoreTask(t, s)
+	waitSignal(t, applyEntered)
+	srv.setConfigs(`{"tun":{"enable":false}}`)
+	close(applyRelease)
+	waitApply(t, s)
+
+	if got := len(srv.puts()); got != 1 {
+		t.Fatalf("expected one reload for the saved off preference, got %d", got)
+	}
+	if rt := readRuntime(t, s); !strings.Contains(rt, "enable: false") {
+		t.Fatalf("runtime did not apply the off preference:\n%s", rt)
+	}
+	s.mu.Lock()
+	for _, toast := range s.inToasts {
+		if toast.Title == "TUN Enable Failed" || toast.Title == "TUN Status Unverified" {
+			s.mu.Unlock()
+			t.Fatalf("superseded startup reported %q", toast.Title)
+		}
+	}
+	s.mu.Unlock()
+	applyDrain(s)
+	if st := s.TUNStatus(); st.Desired || !st.CoreRunning || st.LastError != "" {
+		t.Fatalf("expected TUN off with the core still running, got %+v", st)
+	}
+}
+
+func TestTUNReloadReportsActivationSeparately(t *testing.T) {
+	s, core, srv := newApplyTest(t)
+	srv.setConfigs(`{"tun":{"enable":true}}`)
+	s.SetTUNEnabled(true)
+	startApplyCore(t, s)
+	session := core.Status().Session
+
+	for _, tc := range []struct {
+		name, result, toast   string
+		known, active, failed bool
+	}{
+		{"disabled", `{"tun":{"enable":false}}`, "TUN Enable Failed", true, false, true},
+		{"recovered", `{"tun":{"enable":true}}`, "Config Reloaded", true, true, false},
+		{"missing", `{"tun":{}}`, "TUN Status Unverified", false, false, false},
+		{"unavailable", "", "TUN Status Unverified", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv.setConfigs(tc.result)
+			s.ReloadActiveProfileAsync()
+			waitApply(t, s)
+			s.mu.Lock()
+			var titles []string
+			for _, toast := range s.inToasts {
+				titles = append(titles, toast.Title)
+			}
+			s.mu.Unlock()
+			applyDrain(s)
+			if len(titles) != 1 || titles[0] != tc.toast {
+				t.Fatalf("expected only %q, got %v", tc.toast, titles)
+			}
+			if st := s.TUNStatus(); !st.Desired || !st.CoreRunning || st.ActualKnown != tc.known || st.Active != tc.active || (st.LastError != "") != tc.failed {
+				t.Fatalf("unexpected TUN outcome: %+v", st)
+			}
+			if core.Status().Session != session || !s.ProfileApply.Applied || s.ProfileApply.Uncertain || s.ProfileApply.LastError != "" {
+				t.Fatalf("TUN outcome changed successful profile or core state: %+v; %+v", s.ProfileApply, core.Status())
+			}
+			if rt := readRuntime(t, s); !strings.Contains(rt, "enable: true") {
+				t.Fatalf("applied runtime omitted desired TUN configuration:\n%s", rt)
+			}
+		})
 	}
 }
 

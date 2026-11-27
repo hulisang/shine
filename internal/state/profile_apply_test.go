@@ -35,9 +35,27 @@ type applyServer struct {
 	block    chan struct{}
 	entered  chan struct{}
 	patch    chan struct{}
+	configs  []string
 }
 
 func (h *applyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/configs" && r.Method == http.MethodGet {
+		h.mu.Lock()
+		var body string
+		if len(h.configs) > 0 {
+			body = h.configs[0]
+			if len(h.configs) > 1 {
+				h.configs = h.configs[1:]
+			}
+		}
+		h.mu.Unlock()
+		if body == "" {
+			http.NotFound(w, r)
+		} else {
+			_, _ = io.WriteString(w, body)
+		}
+		return
+	}
 	if r.URL.Path != "/configs" || (r.Method != http.MethodPut && r.Method != http.MethodPatch) {
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -86,6 +104,11 @@ func (h *applyServer) puts() []applyRequest {
 }
 
 func (h *applyServer) setStatus(status int) { h.mu.Lock(); h.status = status; h.mu.Unlock() }
+func (h *applyServer) setConfigs(bodies ...string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.configs = bodies
+}
 func (h *applyServer) blockNext() (chan struct{}, chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -11,7 +11,7 @@
 | 阶段 | 交付目标 | 状态 / 完成条件 |
 | :--- | :--- | :--- |
 | **Phase 1** | Windows MVP：导入订阅、启动内核、切换节点、接管并恢复系统代理 | **已完成（2026-11-26）**。1.2–1.4 自动化回归、Windows 原生实机验收及便携测试包闭环均已通过。 |
-| **Phase 2** | 配置合并规则、侧边栏/代理/订阅体验、DNS、Sniffer、Windows TUN | **进行中**。2.1 配置合并、2.2 高频交互原生补测及 2.3 DNS/Sniffer 回环实流量验收通过；2.4 TUN 尚未实机验收。 |
+| **Phase 2** | 配置合并规则、侧边栏/代理/订阅体验、DNS、Sniffer、Windows TUN | **进行中**。2.1 配置合并、2.2 高频交互原生补测及 2.3 DNS/Sniffer 回环实流量验收通过；2.4 TUN 已通过宿主机隔离实测，完整发布验收仍待补齐。 |
 | **Phase 3** | Override、资源管理、内核版本切换、连接排序、PAC | **待开始**。复用 Phase 2 的配置合并规则与 Phase 1 的进程、系统代理恢复机制。 |
 | **Phase 4** | Windows 桌面打磨、正式分发与更新、macOS/Linux、WebDAV | **待开始**。按平台分别验收，不阻塞 Windows 测试包。 |
 
@@ -139,6 +139,14 @@
 - [ ] **先验证权限方案**：首版仅覆盖 Windows 托管内核。优先验证 UAC 提权内核能否可靠跟踪状态、建立 IPC 和停止，不提升整个 UI；若不满足，再评估 Windows Service，不并行实现两套方案。
 - [ ] **TUN 页面及侧边栏快捷开关**：启用、`stack`（`system` / `gvisor` / `mixed`）、`device`、MTU、`auto-route`、`strict-route`、`dns-hijack`。`tun.enable` 由 Shine 托管，默认关闭，不因导入订阅或覆写自动启用；UI 区分期望值与实际启用状态。
 - [ ] **发布条件**：真机验证实际转发和 DNS 解析、拒绝提权、启用失败、关闭、停核和进程异常退出；验证路由与 DNS 能恢复，不因 TUN 失败留下断网状态。
+
+**宿主机隔离验收与状态修复复验（2026-11-27）**：Windows amd64（Build 28000，150% 缩放），以 `0dbe174` 加本次 TUN 修复构建的原生 Release，托管官方 Mihomo `v1.19.34`（已校验 SHA-256）。使用隔离数据目录、回环测试服务和临时 `198.18.246.0/30` 网段；DNS 劫持仅针对测试对端的 UDP 53，未接管默认路由或系统 DNS。逐张核对最终构建的 8 张 WGC 原生截图。
+
+- **权限、状态与转发**：Shine 保持普通权限，仅测试侧车提权；窗口显示选用 Named Pipe，系统返回的管道服务端 PID 与侧车一致。TUN 页与侧边栏在核心确认开启后显示 `Active` / `Active · gVisor`，8 秒后仍与 `/configs` 一致。绑定 TUN 源地址的真实 TCP 请求取到本地测试响应，发往 TUN 对端的 UDP DNS A 查询到达回环解析器并返回预期记录。
+- **启用失败**：用无效的 `tun.dns-mode` 分别验证启动和热重载。期望值仍为开启，`/configs` 报告 TUN 关闭，核心继续运行；页面显示 `Failed` 和持久错误说明，并弹出 `TUN Enable Failed`，热重载不再误报 `Config Reloaded`。
+- **关闭、停核与清理**：关闭 TUN 后显示 `Inactive`，独立核对侧车 PID 不变、配置与实际状态均为关闭。重新启用后点击 `Stop Core`，侧车退出，临时网卡及路由消失。此前同一隔离场景也验证过仅终止测试侧车后的恢复，最终构建未重跑该路径。测试进程、监听、临时构建及截图已清理；宿主机网卡、路由、DNS、WinINet、自启动和原有 Mihomo 均与验收前一致。
+- **自动化回归**：[TUN 状态测试](internal/state/phase2_test.go#L286)覆盖控制器先就绪、启动期间改为关闭，以及查询缺少字段或不可用时提示 `TUN Status Unverified`。全量 `go test -count=1 ./...`、`internal/state` 与 `internal/mihomo` 的竞态测试、`go vet ./...` 和 `viva vet` 均通过。
+- **尚未验证**：真实 UAC 拒绝（本机提权未弹出同意对话框，未修改 UAC 策略）、Auto Route、Strict Route，以及系统 DNS 接管与恢复。以上结果不代表 Phase 2.4 全量通过。
 
 ## Phase 3：进阶定制、资源管理与内核运维
 

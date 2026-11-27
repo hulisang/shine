@@ -130,7 +130,7 @@ type ConnectionsSnapshot struct {
 
 // CoreTUNConfig matches the "tun" object returned by GET /configs.
 type CoreTUNConfig struct {
-	Enable      bool     `json:"enable"`
+	Enable      *bool    `json:"enable"`
 	Stack       string   `json:"stack,omitempty"`
 	Device      string   `json:"device,omitempty"`
 	MTU         int      `json:"mtu,omitempty"`
@@ -154,5 +154,5 @@ type CoreConfig struct {
 
 // TUNEnabled reports whether the running Mihomo core currently has TUN enabled.
 func (c CoreConfig) TUNEnabled() bool {
-	return c.Tun.Enable
+	return c.Tun.Enable != nil && *c.Tun.Enable
 }

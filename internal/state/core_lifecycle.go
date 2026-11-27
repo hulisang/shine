@@ -66,6 +66,8 @@ func (s *AppState) startCore(ctx context.Context) {
 
 	var cli *mihomo.Client
 	var ver mihomo.VersionInfo
+	var checkedConfig *mihomo.CoreConfig
+	var tunCheckErr error
 	wroteConfig := false
 	if err == nil && ctx.Err() == nil {
 		s.lifecycleMu.Lock()
@@ -95,6 +97,12 @@ func (s *AppState) startCore(ctx context.Context) {
 				bin := mihomo.DetectBinary(cfg.Core.BinaryPath, s.Store.CoresDir())
 				if cfg.TUN.Enable {
 					cli, ver, err = s.manager.StartSidecarElevated(startCtx, bin, s.Store.WorkDir(), path, ep)
+					if err == nil {
+						checkCtx, cancelCheck := context.WithTimeout(startCtx, 5*time.Second)
+						actual, checkErr := waitForTUNActivation(checkCtx, cli)
+						cancelCheck()
+						checkedConfig, tunCheckErr = &actual, checkErr
+					}
 				} else {
 					cli, ver, err = s.manager.StartSidecar(startCtx, bin, s.Store.WorkDir(), path, ep)
 				}
@@ -135,7 +143,7 @@ func (s *AppState) startCore(ctx context.Context) {
 			if st.State == mihomo.StateStopped {
 				st.State = mihomo.StateError
 			}
-			if cfg.TUN.Enable {
+			if cfg.TUN.Enable && s.Store.Config().TUN.Enable {
 				s.setTUNLastError(err.Error())
 			}
 		}
@@ -149,9 +157,11 @@ func (s *AppState) startCore(ctx context.Context) {
 		s.finishCoreTaskLocked(st)
 		return
 	}
+	tunSuperseded := false
 	if st.State == mihomo.StateRunning {
-		if cfg.TUN.Enable {
-			s.setTUNLastError("")
+		tunSuperseded = checkedConfig != nil && !s.Store.Config().TUN.Enable
+		if tunSuperseded {
+			s.profilePending = true
 		}
 		s.managedSession, s.managedProxyPort, s.managedEndpoint = st.Session, cfg.Core.MixedPort, ep
 		s.profileApply = appliedProfile(cfg)
@@ -159,8 +169,11 @@ func (s *AppState) startCore(ctx context.Context) {
 		s.postProfileApplyLocked()
 	}
 	s.StartStreams(cli)
-	s.RefreshAllAsync()
+	s.refreshAllAsync(checkedConfig)
 	s.PushToast("Mihomo Ready", fmt.Sprintf("Connected to %s (%s)", ver.Version, st.State), ui.ToastSuccess)
+	if checkedConfig != nil && !tunSuperseded {
+		s.reportTUNActivation(*checkedConfig, tunCheckErr)
+	}
 	s.applyRequestedProxyLocked()
 	s.finishCoreTaskLocked(s.manager.Status())
 }

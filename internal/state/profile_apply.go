@@ -154,11 +154,22 @@ func (s *AppState) applyProfiles() {
 
 		data, err := s.Store.BuildRuntimeConfig(cfg, ep.IPCPath)
 		uncertain := false
+		var checkedConfig *mihomo.CoreConfig
+		var tunCheckErr error
 		if err == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			err = cli.ReloadConfig(ctx, data)
 			cancel()
 			uncertain = err != nil && !errors.Is(err, mihomo.ErrConfigRejected)
+			if err == nil && cfg.TUN.Enable {
+				checkCtx, cancelCheck := context.WithTimeout(context.Background(), 2*time.Second)
+				actual, checkErr := cli.GetConfig(checkCtx)
+				cancelCheck()
+				if checkErr != nil {
+					actual = mihomo.CoreConfig{}
+				}
+				checkedConfig, tunCheckErr = &actual, checkErr
+			}
 		}
 
 		s.lifecycleMu.Lock()
@@ -178,10 +189,10 @@ func (s *AppState) applyProfiles() {
 				s.PushToast("Reload Failed", s.profileApply.LastError, ui.ToastError)
 			} else {
 				s.profileApply = appliedProfile(cfg)
-				if !s.profilePending {
+				s.refreshAllAsync(checkedConfig)
+				if !s.profilePending && (checkedConfig == nil || (s.Store.Config().TUN.Enable && s.reportTUNActivation(*checkedConfig, tunCheckErr))) {
 					s.PushToast("Config Reloaded", s.profileApply.Name, ui.ToastSuccess)
 				}
-				s.RefreshAllAsync()
 			}
 		}
 		s.profileApply.Pending = s.profilePending

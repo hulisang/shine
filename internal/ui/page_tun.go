@@ -23,6 +23,8 @@ func (m *Model) tunSummary(tun state.TUNStatusSnapshot) string {
 			stack = m.App.Cfg.TUN.Stack
 		}
 		return "Active · " + stack
+	case tun.Desired && !tun.ActualKnown && tun.CoreRunning:
+		return "Status unverified"
 	case tun.Desired && tun.CoreRunning:
 		return "Pending / Not active"
 	case tun.Desired:
@@ -80,6 +82,8 @@ func (m *Model) pageTUN(c ui.C) {
 				} else if status.Desired && status.LastError != "" {
 					actualLabel = "Failed"
 					actualColor = theme.Danger
+				} else if status.CoreRunning && !status.ActualKnown {
+					actualLabel = "Unverified"
 				}
 				privLabel := "Standard"
 				if status.Elevated {
