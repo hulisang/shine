@@ -1,0 +1,164 @@
+# Shine 项目计划表（Roadmap & Status）
+
+> **定位**：基于 [Viva](https://github.com/vivaui/viva)（纯 Go + 原生 GPU 渲染，无 WebView）构建的 [Mihomo](https://github.com/metacubex/mihomo) 桌面客户端，参考 [Sparkle](https://github.com/xishang0128/sparkle) 的视觉与功能体系。
+>
+> **架构基线**：Windows 优先。托管模式由 Shine 管理独立 sidecar，控制器支持 Windows Named Pipe 和 TCP HTTP/WS；外部模式通过 HTTP/WS 连接已有控制器，不负责其进程生命周期。为 macOS/Linux 保留 `internal/sys` 接口和 Unix Socket 客户端支持。
+>
+> **最后更新**：2026-11-27
+
+## 里程碑与依赖
+
+| 阶段 | 交付目标 | 状态 / 完成条件 |
+| :--- | :--- | :--- |
+| **Phase 1** | Windows MVP：导入订阅、启动内核、切换节点、接管并恢复系统代理 | **已完成（2026-11-26）**。1.2–1.4 自动化回归、Windows 原生实机验收及便携测试包闭环均已通过。 |
+| **Phase 2** | 配置合并规则、侧边栏/代理/订阅体验、DNS、Sniffer、Windows TUN | **进行中**。2.1 配置合并和 2.3 DNS/Sniffer 回环实流量验收通过；2.2 主要交互通过，剩余场景待验；2.4 TUN 尚未实机验收。 |
+| **Phase 3** | Override、资源管理、内核版本切换、连接排序、PAC | **待开始**。复用 Phase 2 的配置合并规则与 Phase 1 的进程、系统代理恢复机制。 |
+| **Phase 4** | Windows 桌面打磨、正式分发与更新、macOS/Linux、WebDAV | **待开始**。按平台分别验收，不阻塞 Windows 测试包。 |
+
+**当前优先级**：补齐 2.2 还未覆盖的原生场景；2.4 继续作为单独的 Windows 权限、转发和恢复验收，不把 2.3 的回环结果计入 TUN。
+
+## Phase 1：Windows MVP 与实机验收
+
+### 1.1 基础功能范围（不代表已验收）
+
+本节只记录已有实现；勾选只用于下方已实际通过的验证项，不把源码存在、模拟测试通过或功能部分通过记作整项完成。
+
+- 工程与配置：Viva `v0.6.8`，`config.json` 原子写盘，`profiles/`、`work/`、`cores/` 目录管理；订阅下载、流量/到期及文件名解析、YAML 解析与运行时配置生成。
+- 内核与通信：Mihomo REST/WS 客户端、Windows Named Pipe/Unix Socket 传输、Sidecar 二进制检测、Windows 隐藏控制台、控制器就绪探测、外部 HTTP/WS 控制器直连。
+- Windows 集成：WinINet 系统代理读写与刷新、开机自启、打开目录、窗口与托盘图标；非 Windows 的系统集成仍为占位。
+- 主框架：双栏布局、深浅色和 5 套强调色、出站模式切换、系统代理快捷开关、实时流量、Toast、托盘菜单与关闭到托盘；WS 状态经 `OnWake` 更新 UI。
+- 8 个页面：
+  - **代理**：搜索、排序、分组折叠、多列节点卡片、延迟着色、整组/单节点测速。
+  - **订阅**：URL 导入、空白订阅、流量进度、切换/更新/删除、YAML 弹窗编辑。
+  - **连接**：Active/Closed 切换、搜索、虚拟表格、详情、关闭单个/全部连接。
+  - **规则**：搜索与虚拟表格。
+  - **日志**：级别筛选、搜索、暂停/继续、清空、虚拟列表。
+  - **系统代理**：开关、主机、Bypass 编辑与重置。
+  - **Mihomo 内核**：状态/PID/内存、托管/外部模式、IPC、二进制检测、端口、日志级别、Allow LAN、IPv6、测速 URL。
+  - **设置**：主题、强调色、关闭到托盘、开机自启、数据目录。
+
+### 1.2 本轮自动化验证（2026-11-26）
+
+环境：Windows amd64（Build 28000）、Go `1.27.0`、Viva `v0.6.8`、Shine `41f45cf`。使用隔离 `APPDATA`/`HOME`/`SHINE_DATA_DIR` 与临时构建产物，未启动真实内核或改动真实 WinINet、自启动、浏览器、Sparkle；验证后已清理临时二进制、截图与构建产物。
+
+- [x] `go vet ./...`、`go vet -tags vivadev ./...`、`viva vet` 均以 0 退出，无告警。
+- [x] `go test -v -count=1 ./...`（69 个顶层测试、48 个子测试：`shine` 6、`config` 6、`mihomo` 15、`state` 28、`sys` 14，含[无头 UI 回归](main_test.go)覆盖默认 1080 × 700 和最小 860 × 560 尺寸）及全量 `go test -race -count=1 ./...` 均通过。
+- [x] `viva build`：重新生成 Windows amd64 Release 可执行文件，11.52 MiB（12,081,152 B，stripped）。
+- [x] `-tags vivahead`：深浅色下均导航过 8 页，16 次 `expect named` 通过；确认 5 个强调色控件（`Sky`、`Indigo`、`Emerald`、`Amber`、`Rose`）存在，切换后 `Emerald`（`0x10b981`）与 `Light` 写入隔离 `config.json`。
+- [x] `-tags vivahead` 全页布局：使用长数据目录，在 1080 × 700 逻辑像素下复跑，深浅色各 **8/8 页**通过 `expect layout clean`。核对订阅页深浅色两套截图：`Work dir` 末尾显示省略号，未挤压侧边栏或 `+ New Blank`、`Reload Core` 操作按钮。
+
+### 1.3 发布前阻断项
+
+- [x] **P0 · [系统代理恢复](internal/sys/proxy_controller.go)**：真实 WinINet/浏览器实机验收已通过。接管前持久化原始代理值并校验托管内核的本机监听；关闭代理、停核、正常退出或内核意外退出时恢复，Shine 被强制结束后在下次启动恢复。按 Sparkle 保留开启偏好，但只有验证新内核后才自动接管；发现外部改动则保留改动并撤销自动接管。关闭到托盘不释放。
+  - [x] **隔离回归**：假注册表、临时 Windows 测试键和回环监听验证快照、恢复、竞争和监听归属；子进程与应用状态测试覆盖退出、停核和恢复失败。Windows Release 构建、`go vet`、`viva vet` 和 Go 测试通过。隔离无头应用验证待接管的偏好跨重启保留、可取消，关闭到托盘不退出；深浅色各 8 页布局与控件命名通过。该轮隔离回归未写入真实 Windows 系统代理设置。
+  - [x] **实机验收（2026-11-25）**：Windows amd64（Build 28000），Shine `0.1.0` 原生 Release，官方 Mihomo `v1.19.34`（托管 TCP 控制器），Edge `158.0.4370.33` 临时配置、禁用扩展。用隔离的 Shine 数据目录和恢复日志目录，临时修改当前账号的真实 WinINet 代理。开启时同一个 Edge 会话与 WinINet `PRECONFIG` 客户端均经 Mihomo 到达本地 HTTP 测试页，关闭后均无法再到达。手动关闭、停核、正常退出、内核崩溃及强制结束 Shine 后重开均恢复原值；关闭到托盘保持接管，停核保留偏好且重启内核后重新接管。外部修改绕过列表后，Shine 保留改动、恢复其余值并关闭自动接管。撤销测试改动后独立核对代理注册表值与验收前逐字节一致；已核对截图并清理测试进程和临时文件，未操作 Sparkle 或 ZeroOmega。
+- [x] **P1 · [Sidecar 生命周期](internal/mihomo/manager.go)**：托管 HTTP/WS 与 Named Pipe 连接在发送请求前校验服务端 PID；外部控制器保持原有直连行为。进程退出会取消 client、关闭 WS 并清理旧快照；未确认退出时禁止重启。Unix 先发 `SIGTERM`、超时再强制终止；Windows 隐藏控制台的 Mihomo 明确显示 `Forced`，不伪称优雅停止。验证：Windows 真实 Mihomo `v1.19.34` 经 Named Pipe/TCP 启停、崩溃、立即重启和退出；同端口其他 Mihomo 未被接管或终止；WSL/Linux 生命周期 race 测试通过。验证期间 WinINet 代理值未改变。
+- [x] **P1 · [订阅配置应用](internal/config/profile.go)**：活动订阅文件无法读取或解析失败时明确报错，不拿空配置替代。串行执行配置生成与重载；最后一次切换成功后，较早的请求不能覆盖它。配置被拒绝时保留上一份已确认生效的配置，UI 区分已选择和已生效。Phase 2 的订阅自动更新复用同一个应用入口。
+  - [x] **真实内核联调（2026-11-25）**：Windows amd64（Build 28000），Shine `0.1.0` 原生 `-tags vivahead` 构建，官方 Mihomo `v1.19.34` Windows amd64（已校验 SHA-256），托管 TCP 控制器。切换 Alpha → Beta 后，通过 `/rules` 确认 Beta 已生效。随后切到含非法规则类型的配置，内核返回 HTTP 400；界面显示 `Invalid` 已选中、`Applied: Beta · Apply failed`，内核规则仍为 Beta，`work/config.yaml` 字节不变。
+  - [x] **自动化回归**：覆盖坏 YAML、快速切换、启动时切换、内核拒绝后保留上一份，以及结果不明确时阻止继续重载、待重启确认。Windows 全量和 WSL/Linux 的 `config`、`mihomo`、`state` 竞态测试通过。
+- [x] **P1 · [外部控制器边界](internal/state/profile_apply.go)**：MVP 支持连接、查看状态及运行时操作（如切换出站模式）；停止和退出只断开，不终止外部进程。外部模式不下发 Shine 的订阅配置或本机配置路径，不生成托管运行配置，也不接管 Windows 系统代理。
+  - [x] **真实内核联调（2026-11-25，同上环境）**：独立外部 TCP Mihomo 经 UI 从 Rule 切到 Global，控制器确认已生效。切换本地订阅并点击 `Reload Core` 后，外部规则和配置文件字节不变；执行 Stop 再退出 Shine 后，外部进程仍响应 `/version`。
+  - [x] **自动化回归**：覆盖外部会话不下发订阅、不生成或改写运行配置，并保留运行时模式切换能力。两项 P1 联调均使用隔离数据目录，禁用系统代理，未操作真实 WinINet、浏览器或 Sparkle；已核对截图并清理测试产物。这是无头界面与真实内核联调，不是原生桌面或 GPU 验收。
+
+### 1.4 Windows 实机验收与测试包
+
+- [x] **Windows 原生桌面基础检查**：启动 Release 构建，D3D11 模块已加载，150% 缩放下实际窗口渲染正常；设置页切换浅色并写入配置，窗口客户区从 1620 × 1050 缩到 1470 × 945；禁用「关闭到托盘」时正常退出。已核对原生截图。
+- [x] **真实 Mihomo 通信**：Windows 上用无头界面驱动 Mihomo `v1.19.34`（官方 Windows amd64 产物，已校验 SHA-256）。托管 Named Pipe（确认界面显示 IPC，而非 TCP 回退）、托管 HTTP/WS 和外部 HTTP/WS 均显示版本与 WS 内存数据，Rule/Global 切换由控制器状态确认。托管停止后端口关闭；断开外部模式后，外部进程继续响应 API。
+- [x] **本地订阅与代理链路**：在上述 Named Pipe 联调中，从回环 HTTP 服务导入订阅，核对元数据、YAML 落盘和内核重载；界面切换节点后核对控制器返回值；通过本机代理端口发请求并在连接页、日志页看到对应数据。此项未改 Windows 系统代理，也未使用外部订阅或浏览器。
+- [x] **订阅页长路径复测**：用隔离长路径目录启动 Windows Release，在 150% 缩放下确认路径以省略号结尾、侧边栏未被挤压，`New Blank` 和 `Reload Core` 完整可见。已核对原生截图。
+- [x] **Profiles 卡片操作行与长名称（2026-11-26）**：Windows amd64（Build 28000，150% 缩放），当前 Shine 原生 Release 配合完全本地的虚构本地档案和未激活订阅。WGC 截图确认超长档案名省略显示，`remote` 徽标及 Activate、Update、Edit、Delete 均完整可见；点击 Edit 后，弹窗固定标题与关闭按钮不重叠，档案名在正文中省略显示，点击关闭正常返回。核心保持 Stopped，系统代理显示 Off；未请求订阅、启动内核或操作系统代理、自启、浏览器、Sparkle。测试进程正常退出，截图与隔离产物已清理。长名称布局和弹窗回归覆盖默认及最小逻辑窗口尺寸，全量 Go race 测试通过。
+- [x] **自动化回归补齐**：1.3 与 1.4 故障路径回归已补齐并提交（见下方「故障与恢复」），1.2 构建与 `-tags vivahead` 基线已于 2026-11-26 在 `41f45cf` 复跑通过；继续用 [无头 UI 测试](main_test.go) 验证交互，不代替实机项。
+- [x] **中文 IME（代理页搜索框）**：Windows Release、150% 缩放下实际输入 `zhongwen`，搜索框显示拼音组字，系统候选窗显示「中文」；按空格后候选窗关闭，搜索框显示已提交的「中文」。已核对原生截图，未用粘贴代替输入法。
+- [x] **Windows 托盘**：在 Explorer 通知区域看到 Shine 图标；启用「关闭到托盘」后发送原生窗口关闭请求，确认窗口隐藏、进程仍在。通过 Explorer 图标的 UI Automation 激活恢复同一窗口；再关闭后右键图标，选择原生菜单 `Quit Shine`，确认进程以 0 退出且图标消失。
+- [x] **Windows 100% 缩放**：在系统显示设置临时切到 100%，确认 Release 窗口为 Per-Monitor V2 且 `GetDpiForWindow=96`。核对 1080 × 700 客户区下代理页和设置页的原生截图及设置页交互；测试后确认恢复原来的 150%（144 DPI）。
+- [x] **打开数据目录**：在 100% 和 150% 缩放下分别点击设置页的 `Open Folder`，确认新开的 Explorer 窗口实际路径与 `SHINE_DATA_DIR` 设置的隔离目录一致，随后关闭测试窗口。
+- [x] **开机自启验收（2026-11-26）**：Windows amd64（Build 28000，150% 缩放），Shine `017458c` 原生 Release（含空格隔离路径 `...\Shine AutoStart Test\shine.exe`），使用隔离 `SHINE_DATA_DIR`/`APPDATA`/`HOME`，已核对 WGC 原生截图。验收发现并修复了启动时未调用 `GetAutoStart()` 导致的外部修改失步（含 [TestAutoStartSyncsOnStartup](internal/state/system_proxy_test.go#L186) 回归及全量 race 通过）。复验确认：开启写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Shine` 带双引号路径（`REG_SZ`）及 `config.json`；以注册表原样命令行拉起搭配新数据目录可正常启动并自动同步开关为开启；关闭后删除注册表项；外部删除后重开自动同步为关闭。未做真实 Windows 注销/重登，当前实现也不含旧路径校验或任务管理器 `StartupApproved` 检测。测试进程正常退出，临时产物与截图已清理，独立复核 `Run\Shine` 恢复不存在且 WinINet 系统代理注册表逐字节未变。
+- [x] **Windows 完整网络验收**：真实桌面和浏览器上的系统代理即时生效已通过（见 1.3，本地 HTTP）；外部 TCP、托管 TCP 和托管 Named Pipe 的流量曲线及 WS 重连已通过真实内核无头联调。Windows 原生桌面下载流量曲线、代理测速、订阅更新/删除、YAML 保存、连接关闭和日志暂停/继续/清空均已通过。Unix Socket 实机验收留到 Phase 4 的 macOS/Linux 平台项。
+  - [x] **Windows 原生桌面关闭连接及日志暂停、继续与清空（2026-11-26）**：Windows amd64（Build 28000，150% 缩放），Shine `28fc217` 原生 Release 托管官方 Mihomo `v1.19.34`（已校验 SHA-256）。隔离数据目录，HTTP 目标、控制器和 mixed 入口仅监听回环。已核对 11 张 WGC 原生截图；测试进程正常退出、监听端口释放，截图与临时产物已清理。系统代理和自启状态未变，未操作浏览器或 Sparkle。
+    - **关闭连接**：经测试代理保持 3 条回环 HTTP 连接。详情抽屉的 `Close Connection` 只断开选中连接，另两条保持在线；`Close All` 断开余下两条。客户端套接字与 `/connections` 核对一致，界面最终 `Active` 为 0、`Closed` 为 3。
+    - **日志清空**：`Clear` 将缓冲从 14 行降到 0，显示 `No log entries yet`；后续请求仍能产生并显示日志。
+    - **日志暂停与继续**：独立回环 WebSocket 确认暂停期间内核产生两条新事件，日志面板没有变化。点击 `Resume` 后，新请求的日志正常出现，暂停期间的两条事件未补录。
+  - [x] **Windows 原生桌面订阅更新、YAML 保存与删除（2026-11-26）**：Windows amd64（Build 28000，150% 缩放），Shine `28fc217` 原生 Release 托管官方 Mihomo `v1.19.34`（已校验 SHA-256）。使用隔离数据目录和虚构档案；订阅 HTTP 服务、控制器及 mixed 入口仅监听回环。逐张核对 6 张 WGC 原生截图；测试进程正常退出、监听端口释放，截图及临时产物已清理。未请求真实订阅，系统代理和自启状态未变，未操作浏览器或 Sparkle。
+    - **更新**：回环服务只收到一次 GET。原档案 ID 保持不变，流量用量、到期日和 YAML 更新；控制器 `/rules` 和运行配置均确认新规则已生效。
+    - **保存 YAML**：在编辑器中修改规则并点击 `Save YAML`，弹窗关闭，界面显示 `Saved` 和 `Config Reloaded`；档案 YAML、运行配置及核心规则均已更新。
+    - **删除当前订阅**：远程档案卡片、记录及 YAML 文件均移除；剩余本地档案自动选中，`Applied: Fixture Local` 与核心规则一致。
+  - [x] **流量 WS 自动化回归（2026-11-25）**：[回环测试](internal/state/streams_test.go#L18)覆盖首次握手返回 HTTP 503、连接建立后断开两种情况。重连后当前速率和历史记录继续更新；停止流后关闭连接、丢弃排队样本，观察超过一个重试周期未再次拨号。Windows 和 WSL/Linux 各通过 5 轮竞态测试，Windows 全量竞态测试通过。此项不替代真实内核或原生桌面验收。
+  - [x] **真实 Mihomo 流量 WS 联调（2026-11-25）**：Windows amd64（Build 28000），Shine `0.1.0` 原生 `-tags vivahead` 构建（1080 × 700），外部 TCP 模式连接官方 Mihomo `v1.19.34` Windows amd64（已校验 SHA-256）。用回环中继仅切断 `/traffic` 并让第一次重试收到 HTTP 503；解除故障后 Shine 自动重连，同一 Mihomo 进程的 `/version` 持续可用，内存、日志和连接三个 WS 流未断。断线前后各经 Mihomo 下载 1.5 MiB 本地 HTTP 数据，截图确认侧栏速率和曲线恢复更新。点击 `Stop Core` 后所有流关闭，观察 3 秒未再拨号，外部内核仍能响应。已清理测试进程和临时文件，未操作系统代理、浏览器或 Sparkle。
+  - [x] **托管 TCP / Named Pipe 流量 WS 联调（2026-11-25，同上环境）**：使用临时 `-overlay` 无头构建和独立管道名，仅在 PID 校验和握手成功后从客户端关闭 `/traffic`，未修改拨号、校验或重连逻辑。TCP 和 Named Pipe 分别在 2.03 秒、2.04 秒后以原传输方式连回同一 Mihomo 进程；Named Pipe 未回退到 TCP，内存、日志和连接三个 WS 流未断。每种模式在断线前后各经 Mihomo 下载 1.5 MiB 本地 HTTP 数据，截图确认侧栏速率和曲线恢复。点击 `Stop Core` 后原托管子进程退出。已清理测试进程和临时产物，未操作系统代理、浏览器或 Sparkle；此项不替代原生桌面验收。
+  - [x] **Windows 原生桌面下载流量曲线（2026-11-25）**：Windows amd64（Build 28000，150% 缩放），隔离的 Shine `0.1.0` 原生 Release 托管官方 Mihomo `v1.19.34`（已校验 SHA-256）。经测试实例的 mixed 端口下载 4 MiB 回环 HTTP 数据。用 Windows Graphics Capture 仅捕获测试窗口，核对四帧：空闲时速率和累计为零、曲线平直；下载中显示 `416.0 KB/s`，累计由 `1.1 MB` 增至 `1.9 MB`，蓝色曲线抬升并延伸；结束后速率回到 `0 B/s`，保留 `4.0 MB` 累计值和历史波峰。测试进程已退出，临时产物已清理；未操作系统代理、自启动、浏览器或 Sparkle。
+  - [x] **Windows 原生桌面代理测速（2026-11-25）**：Windows amd64（Build 28000，150% 缩放），隔离的 Shine `0.1.0` 原生 Release 托管官方 Mihomo `v1.19.34`（已校验 SHA-256），使用回环 TCP 控制器和仅绑定回环的 HTTP 测速服务。核对原生截图及控制器测速历史：在 `LoadBalance` 组点击 `Local-A` 卡片后，A 显示 `241 ms`、B 保持 `66 ms`；整组测速期间显示加载指示且按钮禁用，结束后提示 `Tested 2 nodes`，两张卡片均显示 `821 ms`；让 A 的请求超时后，A 显示 `--` 并提示 `Timeout / unreachable`，B 保持 `821 ms`。全程未点 `Refresh`。测试进程已退出、监听端口已关闭、临时产物已清理；未操作系统代理、自启动、浏览器或 Sparkle。
+- [x] **故障与恢复**：系统代理恢复、强制退出后重开、外部修改保护、托管 TCP 故障恢复、快速切换订阅与内核拒绝重载均已通过原生桌面验收；其余故障路径与跨会话隔离已通过自动化回归补齐。
+  - [x] **自动化故障回归补齐（2026-11-26）**：Windows amd64（Build 28000）、Go `1.27.0`、Viva `v0.6.8`。全部使用假注册表/日志、临时目录、回环 HTTP/WS 夹具和本机 GUID 测试管道，未改真实 WinINet、自启动、浏览器或 Sparkle；自动化验证不替代实机项。各项定向 Windows 竞态测试 20 轮，以及全量 `go test -race -count=1 ./...`、`go test -count=1 ./...`、`go vet ./...` 与 `viva vet` 均通过，已全部提交至本地 `master`：
+    - **系统代理中断写入与监听校验竞争**：[TestRecoverPendingWrite](internal/sys/proxy_controller_test.go#L93) 覆盖 5 个中断/外部冲突/恢复失败重试场景；[TestSystemProxyRechecksCoreAfterListenerVerification](internal/state/system_proxy_test.go#L258) 覆盖监听校验期间核心退出或同 PID 换会话后拒绝接管（`bb32f73`）。
+    - **托管 Named Pipe 占用与重试**：[TestManagerRejectsOccupiedNamedPipeAndRetries](internal/mihomo/manager_ipc_windows_test.go#L30) 验证外进程占管时做 PID 校验、不发送 HTTP 请求、不终止占位进程，释放后原路径重试启用 IPC 会话（`65ec9c5`；不改变现有合法子进程的 TCP 回退策略）。
+    - **首次启动等待就绪时取消**：[TestCancelStartStopsCoreThatBecameReady](internal/state/system_proxy_test.go#L430) 覆盖原本无 `work/config.yaml` 时写入后取消，确认删除本次暂写文件、不留子进程或控制器会话、不标已生效且保留偏好不接管系统代理（`1e41820`）。
+    - **删除当前档案后回退被内核拒绝**：[TestDeleteActiveProfileKeepsAppliedWhenFallbackRejected](internal/state/profile_apply_test.go#L303) 及 [main_test.go](main_test.go#L206) 确认删除与回退选中正常、明确报告应用失败，并保持上次已确认生效的配置和运行文件不变（`eaab4eb`）。
+    - **订阅更新失败重试与剩余分支**：[TestSubscriptionUpdateRetriesAfterDownloadFailure](internal/state/profile_apply_test.go#L352)（HTTP 503 失败保留旧值、重试成功同 ID 重载）、[TestSubscriptionUpdateRejectsInvalidYAML](internal/state/profile_apply_test.go#L487)（HTTP 200 坏 YAML 与空映射拒绝后保留原档案与元数据且不重载，随后重试有效配置成功）、[TestSubscriptionUpdateInactiveProfileDoesNotReloadCore](internal/state/profile_apply_test.go#L593)（未选中档案失败后重试成功，仅更新该档案，不改选中项也不触发内核重载）（`41f45cf`）。
+    - **跨会话回调与 WebSocket 隔离**：[TestOldProxyDelayCompletionDoesNotAffectNewSession](internal/state/streams_test.go#L98) 以单节点测速成功/失败为代表，验证共享保护拦截旧会话迟到 REST 操作回调（共享于模式切换、选节点、单节点/组测速与关闭全部连接）；[TestWebSocketStreamsIsolateSessions](internal/state/streams_test.go#L166) 覆盖 `/traffic`、`/memory`、`/connections`、`/logs` 切换会话时清除旧流量/内存/连接缓冲、拒绝取消后的迟到回调、保留切换前已入队日志历史，且旧连接关闭后不再重连（`4d755df`）。
+  - [x] **Windows 原生桌面快速切换订阅与重载拒绝（2026-11-26）**：Windows amd64（Build 28000，150% 缩放），Shine 原生 Release 托管官方 Mihomo `v1.19.34`（已校验 SHA-256），控制器和 mixed 入口仅绑定回环。用本地虚构档案，在实际窗口以约 80 ms 间隔激活 Beta、Gamma；最终 `Selected`、`Applied` 和控制器 `/rules` 均确认 Gamma。激活含非法规则类型的 Rejected 后，Mihomo 返回 HTTP 400，界面显示 Rejected 已选中、`Applied: Profile Gamma · Apply failed`；核心规则仍为 Gamma，`work/config.yaml` 哈希不变。再次激活 Gamma 后恢复正常。原生快切核对的是最终状态；跳过过时请求由[自动化回归](internal/state/profile_apply_test.go#L217)确定性验证。已核对 WGC 原生截图，测试进程正常退出、监听端口释放，截图及临时产物已清理；未请求真实订阅，未操作系统代理、自启动、浏览器或 Sparkle。
+  - [x] **Windows 原生桌面托管 TCP 故障恢复（2026-11-25）**：Windows amd64（Build 28000，150% 缩放），隔离的 Shine `0.1.0` 原生 Release 和官方 Mihomo `v1.19.34`（已校验 SHA-256）。同一窗口内完成以下四项，核对原生截图、端口归属和进程状态。测试进程均已退出，临时产物已清理；未操作系统代理、自启动、浏览器或 Sparkle。
+    - **启动失败**：无效可执行文件触发 `Error`，界面显示启动错误且无内核 PID；换回官方内核后点击 `Start Core`，不重开 Shine 即恢复 `Running`。
+    - **控制端点占用**：独立回环监听持有控制端口，Shine 等待就绪超时并报告对端 PID 不匹配。占位监听仍由原进程持有且可接受新连接；释放端口后重试成功。
+    - **运行中内核意外退出**：仅终止测试内核并注入退出码 `42`；界面转为 `Stopped`、清除旧 PID 和版本，并显示退出告警。手动启动后，新 PID 恢复 `Running`。
+    - **停核后立即重启**：点击 `Stop Core` 后确认旧进程已退出，原生界面显示 `Stopped` 和 `Stop method: Forced`；距点击停止约 0.17 秒点击 `Start Core`，新 PID 在原端口启动，界面显示 `Running`，`/version` 响应正常。
+- [x] **验收后分发（2026-11-26）**：Windows amd64（Build 28000，150% 缩放），基于 `017458c` 以 `viva package --target windows --arch amd64 --format zip --no-sign -o build` 产出未签名 Windows 便携测试包 `build/shine-0.1.0-windows-amd64.zip`（5.01 MiB / `5,255,187 B`，SHA-256 `5ee47dadaf662e2522cf92a681b035d7bb1bac8fd09beb29cd9f1ca6b4366689`；内含单文件 `shine.exe` 11.53 MiB，PE 静态导入表仅依赖 `kernel32.dll`）。在同机隔离环境中以裁减 `PATH`（仅保留系统目录，已断言 `go`/`viva`/`mihomo` 不可达）与全新 `USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`TEMP`（不设 `SHINE_DATA_DIR`）解压首启（未在独立无 Go/Viva 的虚拟机或裸机复测）：自动创建 `%APPDATA%\shine` 及子目录，Settings 页路径一致；缺失内核时 `Auto Detect` 提示 `Not Found` 并指向 `cores` 目录、`Start Core` 进入 `Error` 且不残留 `work/config.yaml` 或子进程；手动放入官方 Mihomo `v1.19.34`（已校验 SHA-256）至 `%APPDATA%\shine\cores\mihomo.exe` 后，`Auto Detect` 检出并填回路径，改用空闲回环 `Mixed Port` 保存并启动，经 Named Pipe `\\.\pipe\shine-mihomo` 进入 `Running · v1.19.34`、经 mixed 端口访问回环 HTTP 返回 200，`Stop Core` 与窗口退出均干净收敛。已核对 6 张 WGC 原生截图，临时目录、脚本、测试内核与截图已清理，独立复核 `Run\Shine` 不存在且 WinINet 代理注册表未变，未操作浏览器或 Sparkle。正式安装包和应用更新留到 Phase 4。
+
+## Phase 2：配置基础与 Sparkle 核心体验
+
+**实机基线（2026-11-26 至 27）**：Windows amd64（150% 缩放，144 DPI），基于 `017458c` 的 Phase 2 工作树构建原生 Release（Viva `v0.6.8`，实流量复验用 Go `1.27.0`），托管官方 Mihomo `v1.19.34` Windows amd64（已校验 SHA-256），不是 Phase 1 的便携 ZIP。数据目录与测试监听隔离；配置验收核对了 19 张 WGC 原生截图，实流量复验另核对了 6 张。测试进程、监听和临时文件已清理；WinINet、自启动项、宿主 Mihomo 及原有 ZIP 未变。
+
+### 2.1 配置合并规则（DNS、Sniffer、TUN 的前置项）
+
+- [x] 托管模式优先级从低到高：**订阅原始 YAML → 全局覆写 → 当前订阅绑定的覆写 → 用户显式设置 → Shine 托管字段**。同层按指定顺序应用，重复绑定去重；未显式设置的 UI 字段继承下层值。实机修正了继承状态显示，确认继承 `Global` 后能切回 `Rule`。覆写管理界面留到 Phase 3。
+- [x] 映射递归合并，列表和标量默认整体替换，显式 `null` 删除非保留字段，支持覆写替换、前置和追加。自动化与隔离实机确认托管控制器地址、IPC 路径、密钥及入口端口不被覆写。
+- [x] 复用 1.3 的串行应用和失败回退。自动化覆盖冲突优先级、列表替换、字段删除、坏 YAML 和连续切换；实机分别触发坏覆写 YAML 和 Mihomo HTTP 400，确认核心仍使用上次生效的规则，运行配置字节不变。
+
+### 2.2 高频交互
+
+- [x] **侧边栏**：原生拖拽排序、右键隐藏、设置页恢复显隐与重置通过；自动化覆盖旧配置迁移、持久化重读及新增 TUN 卡片不打乱旧顺序。
+- [x] **代理页**：原生选择节点、单节点测速、定位选中节点、全部展开/折叠和过滤不可用节点通过。
+- [x] **订阅页**：原生打开与另存对话框均验证取消、重开、确认只执行一次；导出与源文件字节一致。验证右键复制链接、YAML 查找替换、计划设置及后台更新；1 分钟计划触发刷新后内容更新，但计划不被订阅响应覆盖。自动化覆盖下载去重、失败保留旧档案及手动保存的刷新间隔（含 `Off`）。
+- [x] **通知遮挡修复**：原生窗口两条通知同时显示时，档案菜单仍可打开并点击 `Edit YAML`。合法 YAML 可保存，非法 YAML 的 `Save Failed` 不遮住 `Cancel` 或 `Save YAML`，可点击关闭通知。排程校验通知、自动消失和最小尺寸布局由自动化覆盖，未做原生复验。
+- [ ] **剩余原生验收**：拖放导入（`OnFileDrop`）、打开 `HomeURL`、重启后侧边栏显隐与排序、大文件编辑压力。
+
+### 2.3 DNS 与 Sniffer（配置规则通过后）
+
+- [x] **DNS 配置与实流量（2026-11-27，托管回环 TCP 控制器）**：DNS 字段和顶层 Hosts 按合并规则应用。向 Mihomo 发送实际 UDP A 查询：`redir-host` 从回环上游返回 `192.0.2.41`；Hosts 从继承到覆盖再恢复为 `192.0.2.17 → 192.0.2.18 → 192.0.2.17`，均未查询上游。`fake-ip` 返回 `198.18.0.4`，未查询上游；过滤名单域名仍从上游返回 `192.0.2.43`。恢复 `redir-host` 后，原 Fake-IP 域名从上游返回 `192.0.2.42`。
+- [x] **Fake-IP 清理操作**：真实内核支持 `POST /cache/fakeip/flush`（HTTP 204），原生界面报告成功；这只验证了接口与反馈，未验证清理前后缓存映射的变化。
+- [x] **Sniffer 实流量（2026-11-27，同上环境）**：配置支持总开关、HTTP/TLS/QUIC 和 `force-domain` / `skip-domain`。SOCKS5 只提供目标 IPv4 地址；托管开启和恢复继承后，核心从 HTTP Host、TLS SNI 和 QUIC ClientHello 得到域名，连接命中 `DOMAIN → SNIFF-ROUTE`。托管关闭后 `sniffHost` 为空，相同流量命中 `IP-CIDR → DIRECT`。四轮共 12 次连接均得到回环源站响应，QUIC 验证了实际握手和回显（非 HTTP/3）。未启用 TUN。
+
+### 2.4 Windows TUN（单独验收）
+
+- [ ] **先验证权限方案**：首版仅覆盖 Windows 托管内核。优先验证 UAC 提权内核能否可靠跟踪状态、建立 IPC 和停止，不提升整个 UI；若不满足，再评估 Windows Service，不并行实现两套方案。
+- [ ] **TUN 页面及侧边栏快捷开关**：启用、`stack`（`system` / `gvisor` / `mixed`）、`device`、MTU、`auto-route`、`strict-route`、`dns-hijack`。`tun.enable` 由 Shine 托管，默认关闭，不因导入订阅或覆写自动启用；UI 区分期望值与实际启用状态。
+- [ ] **发布条件**：真机验证实际转发和 DNS 解析、拒绝提权、启用失败、关闭、停核和进程异常退出；验证路由与 DNS 能恢复，不因 TUN 失败留下断网状态。
+
+## Phase 3：进阶定制、资源管理与内核运维
+
+- [ ] **Override**：新建/导入 YAML 覆写，可全局生效或绑定订阅，支持排序；直接复用 2.1 规则。显示实际送给内核的生效配置与差异（Viva `ui/codeeditor.DiffView`），默认遮盖控制器密钥和代理凭据。
+- [ ] **Resources**：展示 Proxy Providers 与 Rule Providers、节点/规则数和更新时间，支持单项刷新（`/providers/proxies`、`/providers/rules`）。GeoIP / GeoSite / GeoLite / ASN 的状态单独获取和展示；`POST /configs/geo` 只触发更新，不能当作状态查询。
+- [ ] **内核下载与切换**：先支持 GitHub Release，Alpha 显式选择。按平台与架构匹配产物，从上游发布元数据获取 SHA-256，缺失或不匹配时不启用。下载与生效分开；新内核通过真实控制器就绪检查后才提交切换，失败时保留或回退旧内核及配置。验收覆盖校验失败、下载中断和新内核起不来。
+- [ ] **内核运维**：补独立 HTTP / SOCKS / Redir / TProxy 端口、`bind-address`、认证凭据、定时内存回收、可选崩溃自动重启。重启复用 Phase 1 的进程状态与代理恢复逻辑，避免持续失败时反复接管系统代理。
+- [ ] **连接与系统代理**：连接表头按下载量、上传量、实时速率、连接时长、主机名排序，显示单连接实时速率；PAC 脚本模式与本地 PAC HTTP 服务复用 Phase 1 的系统代理恢复逻辑，验收手动/PAC 模式切换与服务停止后的恢复。
+
+## Phase 4：桌面打磨、分平台发布与备份
+
+### 4.1 Windows 桌面体验
+
+- [ ] 跟随系统深浅色（`ThemeSystem` + Viva `PageConfig.FollowSystemTheme`），可选 Windows 11 Mica / Acrylic（`Config.WindowBackdrop`），静默启动到托盘（`StartMinimized`）。
+- [ ] 全局快捷键使用 Viva `app.RegisterGlobalShortcut`，支持代理开关、出站模式切换和唤起/隐藏窗口；能提示注册冲突。
+- [ ] 简体中文 / English 双语，可手动切换，默认跟随系统语言。
+
+### 4.2 正式打包与应用更新（与平台移植分开验收）
+
+- [ ] Windows：在便携测试包基础上完善 zip 与 NSIS，补齐 `viva package`、`makensis` 和 GitHub Actions 构建；在干净环境验证首次安装、覆盖升级保留用户数据、卸载后不残留系统代理。
+- [ ] Shine 应用更新（区别于 Phase 3 的 Mihomo 更新）：GitHub Releases 存放产物，`viva/update` 检查 Ed25519 签名清单；明确清单生成和签名、应用内置公钥、CI 私钥管理、产物大小与 SHA-256，以及安装版和便携版各自的更新流程。先验证拒绝错误签名及坏包，再开放更新入口。
+
+### 4.3 macOS 与 Linux 移植
+
+- [ ] macOS：`networksetup` 系统代理、`LaunchAgent` 开机自启、Unix Socket IPC、`.app` / `.dmg`；验证系统代理恢复与安装，分发前落实签名与公证。
+- [ ] Linux：按 GNOME/KDE 和 X11/Wayland 列环境矩阵，按环境验证系统代理（`gsettings` / KDE / 环境变量的实际作用范围）、XDG Autostart、Unix Socket IPC 及发行包；快捷键按 Viva 实测支持范围标注，不以可编译视为完整适配。
+
+### 4.4 备份与恢复
+
+- [ ] WebDAV 备份/恢复配置与订阅：明确纳入的文件和敏感字段；验证新安装恢复及错误备份不覆盖可用数据。
