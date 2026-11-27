@@ -15,20 +15,31 @@ var proxySortOptions = []string{"Default", "Latency", "Name"}
 
 func (m *Model) pageProxies(c ui.C) {
 	theme := c.Theme()
-	subtitle := fmt.Sprintf("Mode: %s · %d groups", modeDisplayName(m.App.Cfg.Core.Mode), len(m.App.ProxyGroups))
+	subtitle := fmt.Sprintf("Mode: %s · %d groups", modeDisplayName(m.App.EffectiveCoreMode()), len(m.App.ProxyGroups))
 
 	pageHeader(c, "Proxies", subtitle, func() {
+		if ui.Button(c, "Expand All").Outline().Small().Clicked() {
+			for _, grp := range m.App.ProxyGroups {
+				m.CollapsedGroups[grp.Name] = false
+			}
+		}
+		if ui.Button(c, "Collapse All").Outline().Small().Clicked() {
+			for _, grp := range m.App.ProxyGroups {
+				m.CollapsedGroups[grp.Name] = true
+			}
+		}
 		if ui.Button(c, "Refresh").Icon(IconRefresh).Outline().Small().Clicked() {
 			m.App.RefreshAllAsync()
 		}
 	})
 
 	ui.Column(c).Grow(1).FillWidth().Pad(16).Gap(12).Children(func() {
-		// Search and sort toolbar
-		ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
+		// Search, sort, and unavailable filter toolbar
+		ui.Row(c).FillWidth().Gap(12).Items(ui.Center).Children(func() {
 			ui.TextField(c, &m.ProxySearch, "Search proxies", "Filter proxy nodes or groups...").
-				Icon(IconSearch).Grow(1)
-			ui.Choice(c, &m.ProxySort, proxySortOptions, nil)
+				Icon(IconSearch).Grow(1).Basis(0)
+			ui.Switch(c, &m.ProxyHideUnavailable, "Hide Unavailable").Small().Shrink(0)
+			ui.Choice(c, &m.ProxySort, proxySortOptions, nil).Shrink(0)
 		})
 
 		if len(m.App.ProxyGroups) == 0 {
@@ -36,9 +47,16 @@ func (m *Model) pageProxies(c ui.C) {
 			return
 		}
 
-		ui.Scroll(c).Grow(1).FillWidth().Gap(12).Scrollbars().Children(func() {
+		area := ui.Scroll(c).Grow(1).FillWidth().Gap(12).Scrollbars()
+		scrollState := area.ScrollState()
+		if m.proxyScrollPending {
+			scrollState.ScrollTo(m.proxyScrollTarget)
+			m.proxyScrollPending = false
+		}
+		areaWidth := max(c.Bounds().Width-348, float32(360))
+		area.Children(func() {
 			for _, grp := range m.App.ProxyGroups {
-				m.proxyGroupCard(c, grp)
+				m.proxyGroupCard(c, grp, areaWidth)
 			}
 		})
 	})
@@ -66,10 +84,10 @@ func (m *Model) proxiesEmptyState(c ui.C) {
 	})
 }
 
-func (m *Model) proxyGroupCard(c ui.C, grp state.ProxyGroupView) {
+func (m *Model) proxyGroupCard(c ui.C, grp state.ProxyGroupView, areaWidth float32) {
 	theme := c.Theme()
 	collapsed := m.CollapsedGroups[grp.Name]
-	members := m.filteredSortedMembers(grp.Members)
+	members := m.filteredSortedMembers(grp)
 	if m.ProxySearch != "" && len(members) == 0 && !state.MatchQuery(m.ProxySearch, grp.Name) {
 		return
 	}
@@ -95,6 +113,11 @@ func (m *Model) proxyGroupCard(c ui.C, grp state.ProxyGroupView) {
 				}
 				ui.Spacer(c)
 				ui.Text(c, fmt.Sprintf("%d", len(members))).FontSize(11).Muted()
+				if grp.Now != "" {
+					if ui.Button(c, "Locate "+grp.Name).Icon(IconLocate).Ghost().XSmall().IconOnly().Clicked() {
+						m.locateSelectedProxy(grp, areaWidth)
+					}
+				}
 				if m.App.TestingGroup == grp.Name {
 					ui.Spinner(c)
 				}
@@ -118,9 +141,73 @@ func (m *Model) proxyGroupCard(c ui.C, grp state.ProxyGroupView) {
 		})
 }
 
+func (m *Model) locateSelectedProxy(target state.ProxyGroupView, areaWidth float32) {
+	if target.Now == "" {
+		return
+	}
+	m.CollapsedGroups[target.Name] = false
+	// If active search hides the currently selected node, clear search so locate always lands on it.
+	if m.ProxySearch != "" {
+		found := false
+		for _, n := range m.filteredSortedMembers(target) {
+			if n.Name == target.Now {
+				found = true
+				break
+			}
+		}
+		if !found {
+			m.ProxySearch = ""
+		}
+	}
+	m.ProxyLocateGroup = target.Name
+	m.ProxyLocateNode = target.Now
+
+	const (
+		groupHeaderH float32 = 52
+		groupGap     float32 = 12
+		gridGap      float32 = 8
+		cardH        float32 = 64
+	)
+	gridW := max(areaWidth-24, float32(195))
+	cols := max(int((gridW+gridGap)/(195+gridGap)), 1)
+
+	var y float32
+	for _, grp := range m.App.ProxyGroups {
+		members := m.filteredSortedMembers(grp)
+		if m.ProxySearch != "" && len(members) == 0 && !state.MatchQuery(m.ProxySearch, grp.Name) {
+			continue
+		}
+		if grp.Name == target.Name {
+			nodeIdx := 0
+			for i, n := range members {
+				if n.Name == target.Now {
+					nodeIdx = i
+					break
+				}
+			}
+			row := nodeIdx / cols
+			y += groupHeaderH + float32(row)*(cardH+gridGap)
+			m.proxyScrollTarget = max(y-24, 0)
+			m.proxyScrollPending = true
+			return
+		}
+		if m.CollapsedGroups[grp.Name] {
+			y += groupHeaderH + groupGap
+		} else {
+			rows := (len(members) + cols - 1) / cols
+			if rows < 1 {
+				rows = 1
+			}
+			y += groupHeaderH + float32(rows)*(cardH+gridGap) + groupGap
+		}
+	}
+}
+
 func (m *Model) proxyNodeCard(c ui.C, grp state.ProxyGroupView, node mihomo.Proxy) {
 	theme := c.Theme()
 	selected := grp.Now == node.Name
+	located := m.ProxyLocateGroup == grp.Name && m.ProxyLocateNode == node.Name
+	testing := m.App.TestingProxy == node.Name
 	delay := node.LastDelay()
 	delayText := "--"
 	if delay > 0 {
@@ -133,31 +220,54 @@ func (m *Model) proxyNodeCard(c ui.C, grp state.ProxyGroupView, node mihomo.Prox
 		bg = theme.Primary.Mix(theme.Card, 0.85)
 		borderCol = theme.Primary
 	}
+	if located {
+		bg = theme.Primary.Mix(theme.Card, 0.72)
+		borderCol = theme.Primary
+	}
 
 	nodeKey := grp.Name + "/" + node.Name
-	card := ui.Column(c.Key("node-"+nodeKey)).
-		Pad(10).
+	var selectArea ui.Box
+	ui.Row(c.Key("node-"+nodeKey)).
+		Height(64).
+		PadSides(8, 8, 8, 10).
 		Gap(6).
+		Items(ui.Center).
 		Radius(10).
 		Background(bg).
 		Border(1, borderCol).
 		Hover(ui.Look{}.Border(theme.Primary.WithAlpha(0.75))).
 		Transition().
-		Hit(ui.ID(c.Key("node-hit-"+nodeKey)), grp.Name+" "+node.Name).
 		Children(func() {
-			ui.Text(c, node.Name).FontSize(12).Bold().Ellipsis()
-			ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
-				ui.Text(c, node.Type).FontSize(10).Muted().Ellipsis()
-				if node.UDP {
-					ui.Text(c, "UDP").FontSize(9).Color(theme.Primary).
-						PadSides(1, 4, 1, 4).Radius(4).Background(theme.Primary.WithAlpha(0.12))
-				}
-				ui.Spacer(c)
-				ui.Text(c, delayText).FontSize(11).Bold().Color(DelayColor(*theme, delay)).Mono()
-			})
+			selectArea = ui.Column(c.Key("node-body-"+nodeKey)).
+				Grow(1).
+				Basis(0).
+				Gap(6).
+				Hit(ui.ID(c.Key("node-hit-"+nodeKey)), grp.Name+" "+node.Name).
+				Children(func() {
+					ui.Text(c, node.Name).FontSize(12).Bold().Ellipsis()
+					ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+						ui.Text(c, node.Type).FontSize(10).Muted().Ellipsis()
+						if node.UDP {
+							ui.Text(c, "UDP").FontSize(9).Color(theme.Primary).
+								PadSides(1, 4, 1, 4).Radius(4).Background(theme.Primary.WithAlpha(0.12))
+						}
+						ui.Spacer(c)
+						if testing {
+							ui.Spinner(c)
+						} else {
+							ui.Text(c, delayText).FontSize(11).Bold().Color(DelayColor(*theme, delay)).Mono()
+						}
+					})
+				})
+			if ui.Button(c, "Test node "+grp.Name+" "+node.Name).Ghost().XSmall().Icon(IconZap).IconOnly().
+				Disabled(m.App.TestingProxy != "").
+				Clicked() {
+				m.App.TestProxyDelayAsync(node.Name)
+			}
 		})
 
-	if card.Clicked() {
+	if selectArea.Clicked() {
+		m.ProxyLocateGroup, m.ProxyLocateNode = "", ""
 		if grp.Type == "Selector" || grp.Type == "Fallback" {
 			m.App.SelectProxyAsync(grp.Name, node.Name)
 		} else {
@@ -166,9 +276,12 @@ func (m *Model) proxyNodeCard(c ui.C, grp state.ProxyGroupView, node mihomo.Prox
 	}
 }
 
-func (m *Model) filteredSortedMembers(members []mihomo.Proxy) []mihomo.Proxy {
-	out := make([]mihomo.Proxy, 0, len(members))
-	for _, n := range members {
+func (m *Model) filteredSortedMembers(grp state.ProxyGroupView) []mihomo.Proxy {
+	out := make([]mihomo.Proxy, 0, len(grp.Members))
+	for _, n := range grp.Members {
+		if m.ProxyHideUnavailable && n.IsUnavailable() && n.Name != grp.Now {
+			continue
+		}
 		if state.MatchQuery(m.ProxySearch, n.Name, n.Type) {
 			out = append(out, n)
 		}

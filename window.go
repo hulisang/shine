@@ -32,6 +32,7 @@ func buildWindowConfig(m *shineui.Model) app.Config {
 		TitlebarHeight: 40,
 		Invalidator:    m.App.Inv,
 		OnWake:         m.OnWake,
+		OnFileDrop:     m.OnFileDrop,
 		WindowBorderColor: func() app.Color {
 			c := m.Theme.Border
 			return app.Color{Red: float64(c.Red), Green: float64(c.Green), Blue: float64(c.Blue), Alpha: float64(c.Alpha)}

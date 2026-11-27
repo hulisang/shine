@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -66,57 +67,66 @@ type AppState struct {
 	proxySuppressed  bool
 
 	// --- UI-thread-only fields (mutated ONLY in Drain or UI event handlers) ---
-	Cfg           config.AppConfig
-	CoreStatus    mihomo.StatusSnapshot
-	CoreConfig    mihomo.CoreConfig
-	ProfileApply  ProfileApplySnapshot
-	TrafficUp     int64
-	TrafficDown   int64
-	UpHistory     []float32
-	DownHistory   []float32
-	TrafficVer    uint32
-	MemoryInuse   int64
-	TotalUp       int64
-	TotalDown     int64
-	Proxies       map[string]mihomo.Proxy
-	ProxyGroups   []ProxyGroupView
-	Rules         []mihomo.Rule
-	ActiveConns   []mihomo.Connection
-	ClosedConns   []mihomo.Connection
-	Logs          []mihomo.LogEntry
-	LogsPaused    bool
-	TestingGroup  string
-	TestingProxy  string
-	BusyProfileID string
-	BusyCore      bool
+	Cfg            config.AppConfig
+	CoreStatus     mihomo.StatusSnapshot
+	CoreConfig     mihomo.CoreConfig
+	ProfileApply   ProfileApplySnapshot
+	TrafficUp      int64
+	TrafficDown    int64
+	UpHistory      []float32
+	DownHistory    []float32
+	TrafficVer     uint32
+	MemoryInuse    int64
+	TotalUp        int64
+	TotalDown      int64
+	Proxies        map[string]mihomo.Proxy
+	ProxyGroups    []ProxyGroupView
+	Rules          []mihomo.Rule
+	ActiveConns    []mihomo.Connection
+	ClosedConns    []mihomo.Connection
+	Logs           []mihomo.LogEntry
+	LogsPaused     bool
+	TestingGroup   string
+	TestingProxy   string
+	FlushingFakeIP bool
+	BusyProfileID  string
+	BusyProfiles   map[string]bool
+	BusyCore       bool
 
-	testingGroupSession context.Context
-	testingProxySession context.Context
+	testingGroupSession   context.Context
+	testingProxySession   context.Context
+	flushingFakeIPSession context.Context
 
 	// --- Background-to-UI inbox (protected by mu) ---
-	mu             sync.Mutex
-	proxyStatus    SysProxyStatus
-	streamCancel   context.CancelFunc
-	streamCtx      context.Context
-	streamClient   *mihomo.Client
-	refreshCancel  context.CancelFunc
-	inResetCore    bool
-	dirtyCfg       bool
-	inCoreStatus   *mihomo.StatusSnapshot
-	inCoreConfig   *mihomo.CoreConfig
-	inProfileApply *ProfileApplySnapshot
-	inTraffic      []mihomo.TrafficSample
-	inMemory       *mihomo.MemorySample
-	inProxies      map[string]mihomo.Proxy
-	inRules        []mihomo.Rule
-	inConns        *mihomo.ConnectionsSnapshot
-	inLogs         []mihomo.LogEntry
-	inToasts       []ToastMsg
-	inClearBusy    bool
-	inClearCore    bool
-	inTestingGrp   bool
-	inTestingPrx   bool
-	onStatusReady  func()
+	mu                 sync.Mutex
+	proxyStatus        SysProxyStatus
+	tunLastError       string
+	inFlightProfiles   map[string]struct{}
+	schedulerStop      chan struct{}
+	schedulerDone      chan struct{}
+	streamCancel       context.CancelFunc
+	streamCtx          context.Context
+	streamClient       *mihomo.Client
+	refreshCancel      context.CancelFunc
+	inResetCore        bool
+	dirtyCfg           bool
+	inCoreStatus       *mihomo.StatusSnapshot
+	inCoreConfig       *mihomo.CoreConfig
+	inProfileApply     *ProfileApplySnapshot
+	inTraffic          []mihomo.TrafficSample
+	inMemory           *mihomo.MemorySample
+	inProxies          map[string]mihomo.Proxy
+	inRules            []mihomo.Rule
+	inConns            *mihomo.ConnectionsSnapshot
+	inLogs             []mihomo.LogEntry
+	inToasts           []ToastMsg
+	inClearBusy        bool
+	inDirtyBusy        bool
+	inClearCore        bool
+	inTestingGrp       bool
+	inTestingPrx       bool
+	inClearFlushFakeIP bool
+	onStatusReady      func()
 }
 
 // New creates an AppState wired to the given Store, Platform, and Invalidator.
@@ -138,14 +148,16 @@ func newAppState(store *config.Store, platform sys.Platform, inv *app.Invalidato
 	downHist := make([]float32, TrafficHistoryLen)
 
 	s := &AppState{
-		Store:       store,
-		Platform:    platform,
-		Inv:         inv,
-		preview:     preview,
-		Cfg:         cfg,
-		UpHistory:   upHist,
-		DownHistory: downHist,
-		Proxies:     map[string]mihomo.Proxy{},
+		Store:            store,
+		Platform:         platform,
+		Inv:              inv,
+		preview:          preview,
+		Cfg:              cfg,
+		UpHistory:        upHist,
+		DownHistory:      downHist,
+		Proxies:          map[string]mihomo.Proxy{},
+		BusyProfiles:     map[string]bool{},
+		inFlightProfiles: map[string]struct{}{},
 	}
 	s.manager = mihomo.NewManager(func(line string) {
 		s.pushLog(mihomo.LogEntry{
@@ -237,18 +249,38 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	s.inToasts = nil
 	clearBusy := s.inClearBusy
 	s.inClearBusy = false
+	dirtyBusy := s.inDirtyBusy
+	s.inDirtyBusy = false
 	clearCore := s.inClearCore
 	s.inClearCore = false
 	clearGroupDelay, clearProxyDelay := s.inTestingGrp, s.inTestingPrx
 	s.inTestingGrp, s.inTestingPrx = false, false
+	clearFlushFakeIP := s.inClearFlushFakeIP
+	s.inClearFlushFakeIP = false
+	var busySnapshot map[string]bool
+	if dirtyBusy || clearBusy {
+		busySnapshot = make(map[string]bool, len(s.inFlightProfiles))
+		for id := range s.inFlightProfiles {
+			busySnapshot[id] = true
+		}
+	}
 	streamCtx := s.streamCtx
 	s.mu.Unlock()
 
+	if busySnapshot != nil {
+		s.BusyProfiles = busySnapshot
+	}
 	if dirtyCfg {
 		s.Cfg = s.Store.Config()
 	}
 	if clearBusy {
 		s.BusyProfileID = ""
+	} else if dirtyBusy && s.BusyProfileID != "" && !s.BusyProfiles[s.BusyProfileID] {
+		s.BusyProfileID = ""
+		for id := range s.BusyProfiles {
+			s.BusyProfileID = id
+			break
+		}
 	}
 	if clearCore {
 		s.BusyCore = false
@@ -258,6 +290,9 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	}
 	if clearProxyDelay || s.testingProxySession != streamCtx {
 		s.TestingProxy, s.testingProxySession = "", nil
+	}
+	if clearFlushFakeIP || s.flushingFakeIPSession != streamCtx {
+		s.FlushingFakeIP, s.flushingFakeIPSession = false, nil
 	}
 	if coreStatus != nil {
 		s.CoreStatus = *coreStatus
@@ -350,7 +385,7 @@ func (s *AppState) StopStreams() {
 		s.streamCancel, s.streamCtx, s.streamClient, s.refreshCancel = nil, nil, nil, nil
 	}
 	s.inResetCore = true
-	s.inTestingGrp, s.inTestingPrx = false, false
+	s.inTestingGrp, s.inTestingPrx, s.inClearFlushFakeIP = false, false, false
 	s.inCoreConfig, s.inTraffic, s.inMemory, s.inProxies, s.inRules, s.inConns = nil, nil, nil, nil, nil, nil
 }
 
@@ -510,7 +545,7 @@ func (s *AppState) finishControllerOperation(session context.Context, toast Toas
 // SetOutboundMode updates config + patches Mihomo's mode ("rule", "global", "direct").
 func (s *AppState) SetOutboundMode(mode string) {
 	_ = s.Store.Update(func(c *config.AppConfig) {
-		c.Core.Mode = mode
+		c.Core.SetMode(mode)
 	})
 	s.Cfg = s.Store.Config()
 
@@ -597,16 +632,55 @@ func (s *AppState) TestGroupDelayAsync(group string) {
 	}()
 }
 
-// DownloadProfileAsync imports or refreshes a remote subscription URL.
-func (s *AppState) DownloadProfileAsync(rawURL, name, existingID string) {
-	s.BusyProfileID = existingID
-	if s.BusyProfileID == "" {
-		s.BusyProfileID = "__import__"
+// IsProfileBusy reports whether a profile (or "__import__") currently has an in-flight download.
+func (s *AppState) IsProfileBusy(id string) bool {
+	if s.BusyProfileID == id {
+		return true
 	}
+	return s.BusyProfiles[id]
+}
+
+// DownloadProfileAsync imports or refreshes a remote subscription URL.
+// Concurrent requests for the same profile ID (or import slot) are deduplicated.
+func (s *AppState) DownloadProfileAsync(rawURL, name, existingID string) {
+	s.downloadProfileAsync(rawURL, name, existingID, false)
+}
+
+func (s *AppState) downloadProfileAsync(rawURL, name, existingID string, scheduled bool) bool {
+	key := existingID
+	if key == "" {
+		key = "__import__"
+	}
+	s.mu.Lock()
+	if s.inFlightProfiles == nil {
+		s.inFlightProfiles = make(map[string]struct{})
+	}
+	if _, busy := s.inFlightProfiles[key]; busy {
+		s.mu.Unlock()
+		return false
+	}
+	s.inFlightProfiles[key] = struct{}{}
+	s.inDirtyBusy = true
+	s.mu.Unlock()
+
+	if !scheduled {
+		s.BusyProfileID = key
+		if s.BusyProfiles == nil {
+			s.BusyProfiles = make(map[string]bool)
+		}
+		s.BusyProfiles[key] = true
+	} else {
+		s.wake()
+	}
+
 	go func() {
 		defer func() {
 			s.mu.Lock()
-			s.inClearBusy = true
+			delete(s.inFlightProfiles, key)
+			s.inDirtyBusy = true
+			if len(s.inFlightProfiles) == 0 {
+				s.inClearBusy = true
+			}
 			s.dirtyCfg = true
 			s.mu.Unlock()
 			s.wake()
@@ -615,14 +689,59 @@ func (s *AppState) DownloadProfileAsync(rawURL, name, existingID string) {
 		defer cancel()
 		meta, err := s.Store.DownloadProfile(ctx, rawURL, name, existingID)
 		if err != nil {
-			s.PushToast("Subscription Failed", err.Error(), ui.ToastError)
+			title := "Subscription Failed"
+			if scheduled {
+				title = "Scheduled Update Failed"
+			}
+			s.PushToast(title, err.Error(), ui.ToastError)
 			return
 		}
-		s.PushToast("Profile Updated", meta.Name, ui.ToastSuccess)
+		title := "Profile Updated"
+		if scheduled {
+			title = "Profile Auto-Updated"
+		}
+		s.PushToast(title, meta.Name, ui.ToastSuccess)
 		if s.Store.Config().ActiveProfile == meta.ID {
 			s.queueProfileApply(false)
 		}
 	}()
+	return true
+}
+
+// FlushFakeIPAsync calls POST /cache/fakeip/flush on the active Mihomo controller.
+func (s *AppState) FlushFakeIPAsync() {
+	session, cli := s.controllerSession()
+	if cli == nil {
+		s.PushToast("Core Offline", "Start or connect Mihomo first", ui.ToastWarning)
+		return
+	}
+	s.FlushingFakeIP, s.flushingFakeIPSession = true, session
+	go s.flushFakeIP(session, cli)
+}
+
+func (s *AppState) flushFakeIP(session context.Context, cli *mihomo.Client) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := cli.FlushFakeIP(ctx)
+	toast := ToastMsg{
+		Title: "Fake-IP Cache Flushed",
+		Body:  "Cleared Mihomo fake-IP DNS mappings.",
+		Kind:  ui.ToastSuccess,
+	}
+	if errors.Is(err, mihomo.ErrUnsupported) {
+		toast = ToastMsg{
+			Title: "Fake-IP Flush Unsupported",
+			Body:  "Active Mihomo core does not support POST /cache/fakeip/flush.",
+			Kind:  ui.ToastWarning,
+		}
+	} else if err != nil {
+		toast = ToastMsg{
+			Title: "Fake-IP Flush Failed",
+			Body:  err.Error(),
+			Kind:  ui.ToastError,
+		}
+	}
+	s.finishControllerOperation(session, toast, false, &s.inClearFlushFakeIP)
 }
 
 // CloseConnectionAsync closes a single active connection.
@@ -663,6 +782,64 @@ func (s *AppState) ActiveProfileMeta() (config.ProfileMeta, bool) {
 		}
 	}
 	return config.ProfileMeta{}, false
+}
+
+func (s *AppState) hasLiveCoreConfig() bool {
+	return (s.CoreStatus.State == mihomo.StateRunning || s.CoreStatus.State == mihomo.StateExternal) &&
+		s.CoreConfig.Mode != ""
+}
+
+// EffectiveCoreMode returns the active outbound mode, reflecting Mihomo's runtime mode
+// when the user has not explicitly overridden mode in Shine's UI.
+func (s *AppState) EffectiveCoreMode() string {
+	if s.Cfg.Core.Explicit.Mode != nil && *s.Cfg.Core.Explicit.Mode != "" {
+		return *s.Cfg.Core.Explicit.Mode
+	}
+	if s.hasLiveCoreConfig() {
+		switch m := strings.ToLower(strings.TrimSpace(s.CoreConfig.Mode)); m {
+		case "rule", "global", "direct":
+			return m
+		}
+	}
+	return s.Cfg.Core.Mode
+}
+
+// EffectiveAllowLAN returns the active allow-lan setting, reflecting Mihomo's runtime
+// config when not explicitly overridden in Shine's UI.
+func (s *AppState) EffectiveAllowLAN() bool {
+	if s.Cfg.Core.Explicit.AllowLAN != nil {
+		return *s.Cfg.Core.Explicit.AllowLAN
+	}
+	if s.hasLiveCoreConfig() {
+		return s.CoreConfig.AllowLAN
+	}
+	return s.Cfg.Core.AllowLAN
+}
+
+// EffectiveIPv6 returns the active ipv6 setting, reflecting Mihomo's runtime config
+// when not explicitly overridden in Shine's UI.
+func (s *AppState) EffectiveIPv6() bool {
+	if s.Cfg.Core.Explicit.IPv6 != nil {
+		return *s.Cfg.Core.Explicit.IPv6
+	}
+	if s.hasLiveCoreConfig() {
+		return s.CoreConfig.IPv6
+	}
+	return s.Cfg.Core.IPv6
+}
+
+// EffectiveLogLevel returns the active log-level setting, reflecting Mihomo's runtime
+// config when not explicitly overridden in Shine's UI.
+func (s *AppState) EffectiveLogLevel() string {
+	if s.Cfg.Core.Explicit.LogLevel != nil && *s.Cfg.Core.Explicit.LogLevel != "" {
+		return *s.Cfg.Core.Explicit.LogLevel
+	}
+	if s.hasLiveCoreConfig() {
+		if lvl := strings.ToLower(strings.TrimSpace(s.CoreConfig.LogLevel)); lvl != "" {
+			return lvl
+		}
+	}
+	return s.Cfg.Core.LogLevel
 }
 
 // buildProxyGroups orders proxy groups cleanly (following GLOBAL.All order when present).

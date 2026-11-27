@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -23,7 +24,10 @@ const (
 	PageRules       PageID = "rules"
 	PageLogs        PageID = "logs"
 	PageSysProxy    PageID = "sysproxy"
+	PageTUN         PageID = "tun"
 	PageMihomo      PageID = "mihomo"
+	PageDNS         PageID = "dns"
+	PageSniffer     PageID = "sniffer"
 	PageSettings    PageID = "settings"
 )
 
@@ -40,15 +44,21 @@ const (
 func DefaultSiderCards() []PageID {
 	return []PageID{
 		PageSysProxy,
+		PageTUN,
 		PageMihomo,
 		PageProfiles,
 		PageProxies,
 		PageRules,
 		PageConnections,
 		PageLogs,
+		PageDNS,
+		PageSniffer,
 		PageSettings,
 	}
 }
+
+// CurrentConfigVersion tracks config.json schema migrations.
+const CurrentConfigVersion = 1
 
 // ProfileMeta describes one saved Mihomo subscription or local YAML profile.
 type ProfileMeta struct {
@@ -63,6 +73,15 @@ type ProfileMeta struct {
 	Expire        int64     `json:"expire,omitempty"` // unix seconds
 	HomeURL       string    `json:"home_url,omitempty"`
 	UpdateMinutes int       `json:"update_minutes,omitempty"`
+	Overrides     []string  `json:"overrides,omitempty"`
+}
+
+// OverrideMeta describes one saved YAML override file.
+type OverrideMeta struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Enabled   bool      `json:"enabled"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // SysProxyConfig holds OS system proxy settings.
@@ -70,6 +89,36 @@ type SysProxyConfig struct {
 	Enabled bool     `json:"enabled"`
 	Host    string   `json:"host"`
 	Bypass  []string `json:"bypass"`
+}
+
+// CoreExplicitSettings tracks Mihomo fields explicitly set by the user in Shine's UI.
+// Nil fields inherit values from lower layers (profile and overrides).
+type CoreExplicitSettings struct {
+	AllowLAN *bool   `json:"allow_lan,omitempty"`
+	IPv6     *bool   `json:"ipv6,omitempty"`
+	Mode     *string `json:"mode,omitempty"`
+	LogLevel *string `json:"log_level,omitempty"`
+}
+
+func (e CoreExplicitSettings) clone() CoreExplicitSettings {
+	var out CoreExplicitSettings
+	if e.AllowLAN != nil {
+		v := *e.AllowLAN
+		out.AllowLAN = &v
+	}
+	if e.IPv6 != nil {
+		v := *e.IPv6
+		out.IPv6 = &v
+	}
+	if e.Mode != nil {
+		v := *e.Mode
+		out.Mode = &v
+	}
+	if e.LogLevel != nil {
+		v := *e.LogLevel
+		out.LogLevel = &v
+	}
+	return out
 }
 
 // CoreSettings holds Mihomo sidecar & external controller preferences.
@@ -98,20 +147,395 @@ type CoreSettings struct {
 	DelayTestURL string `json:"delay_test_url"`
 	// DelayTimeoutMs is the timeout per latency test in milliseconds.
 	DelayTimeoutMs int `json:"delay_timeout_ms"`
+	// Explicit records which UI-editable Mihomo fields were explicitly chosen by the user.
+	Explicit CoreExplicitSettings `json:"explicit,omitempty"`
+}
+
+func (c *CoreSettings) SetAllowLAN(v bool) {
+	c.AllowLAN = v
+	c.Explicit.AllowLAN = boolPtr(v)
+}
+
+func (c *CoreSettings) SetIPv6(v bool) {
+	c.IPv6 = v
+	c.Explicit.IPv6 = boolPtr(v)
+}
+
+func (c *CoreSettings) SetMode(mode string) {
+	c.Mode = mode
+	c.Explicit.Mode = strPtr(mode)
+}
+
+func (c *CoreSettings) SetLogLevel(level string) {
+	c.LogLevel = level
+	c.Explicit.LogLevel = strPtr(level)
+}
+
+// ExplicitPatchMap returns only the Mihomo YAML keys explicitly configured by the user.
+func (c CoreSettings) ExplicitPatchMap() map[string]any {
+	out := make(map[string]any)
+	if c.Explicit.AllowLAN != nil {
+		out["allow-lan"] = *c.Explicit.AllowLAN
+	}
+	if c.Explicit.IPv6 != nil {
+		out["ipv6"] = *c.Explicit.IPv6
+	}
+	if c.Explicit.Mode != nil && *c.Explicit.Mode != "" {
+		out["mode"] = *c.Explicit.Mode
+	}
+	if c.Explicit.LogLevel != nil && *c.Explicit.LogLevel != "" {
+		out["log-level"] = *c.Explicit.LogLevel
+	}
+	return out
+}
+
+func boolPtr(v bool) *bool    { return &v }
+func strPtr(v string) *string { return &v }
+
+// DNSSettings holds Sparkle-style managed Mihomo DNS and top-level hosts settings.
+// When Control is false, Shine does not emit dns/hosts in Layer 4 and inherits lower layers.
+type DNSSettings struct {
+	Control           bool              `json:"control,omitempty"`
+	Enable            bool              `json:"enable"`
+	EnhancedMode      string            `json:"enhanced_mode"`
+	Nameserver        []string          `json:"nameserver,omitempty"`
+	Fallback          []string          `json:"fallback,omitempty"`
+	DefaultNameserver []string          `json:"default_nameserver,omitempty"`
+	FakeIPFilter      []string          `json:"fake_ip_filter,omitempty"`
+	UseHosts          bool              `json:"use_hosts,omitempty"`
+	Hosts             map[string]string `json:"hosts,omitempty"`
+}
+
+// DefaultDNSSettings returns Sparkle-aligned initial DNS defaults (uncontrolled until opted in).
+func DefaultDNSSettings() DNSSettings {
+	return DNSSettings{
+		Control:           false,
+		Enable:            true,
+		EnhancedMode:      "fake-ip",
+		DefaultNameserver: []string{"223.5.5.5", "119.29.29.29"},
+		Nameserver:        []string{"https://doh.pub/dns-query", "https://dns.alidns.com/dns-query"},
+		FakeIPFilter:      []string{"*.lan", "*.local", "localhost.ptlogin2.qq.com"},
+		UseHosts:          false,
+	}
+}
+
+func (d DNSSettings) clone() DNSSettings {
+	d.Nameserver = append([]string(nil), d.Nameserver...)
+	d.Fallback = append([]string(nil), d.Fallback...)
+	d.DefaultNameserver = append([]string(nil), d.DefaultNameserver...)
+	d.FakeIPFilter = append([]string(nil), d.FakeIPFilter...)
+	if len(d.Hosts) > 0 {
+		hosts := make(map[string]string, len(d.Hosts))
+		for k, v := range d.Hosts {
+			hosts[k] = v
+		}
+		d.Hosts = hosts
+	} else {
+		d.Hosts = nil
+	}
+	return d
+}
+
+// PatchMap converts controlled DNS settings into a Layer 4 merge patch.
+func (d DNSSettings) PatchMap() map[string]any {
+	if !d.Control {
+		return nil
+	}
+	mode := d.EnhancedMode
+	if mode != "fake-ip" && mode != "redir-host" {
+		mode = "fake-ip"
+	}
+	dnsMap := map[string]any{
+		"enable":        d.Enable,
+		"enhanced-mode": mode,
+		"use-hosts":     d.UseHosts,
+	}
+	setOrDeleteList := func(m map[string]any, key string, items []string) {
+		cleaned := cleanStringLines(items)
+		if len(cleaned) == 0 {
+			m[key] = nil
+			return
+		}
+		arr := make([]any, len(cleaned))
+		for i, s := range cleaned {
+			arr[i] = s
+		}
+		m[key] = arr
+	}
+	setOrDeleteList(dnsMap, "default-nameserver", d.DefaultNameserver)
+	setOrDeleteList(dnsMap, "nameserver", d.Nameserver)
+	setOrDeleteList(dnsMap, "fallback", d.Fallback)
+	setOrDeleteList(dnsMap, "fake-ip-filter", d.FakeIPFilter)
+
+	out := map[string]any{"dns": dnsMap}
+	if len(d.Hosts) > 0 {
+		hosts := make(map[string]any, len(d.Hosts))
+		for k, v := range d.Hosts {
+			k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+			if k != "" && v != "" {
+				hosts[k] = v
+			}
+		}
+		if len(hosts) > 0 {
+			out["hosts"] = hosts
+		} else {
+			out["hosts"] = nil
+		}
+	} else {
+		out["hosts"] = nil
+	}
+	return out
+}
+
+// SnifferSettings holds Sparkle-style managed Mihomo domain sniffer settings.
+// When Control is false, Shine does not emit sniffer in Layer 4 and inherits lower layers.
+type SnifferSettings struct {
+	Control     bool     `json:"control,omitempty"`
+	Enable      bool     `json:"enable"`
+	HTTP        bool     `json:"http"`
+	TLS         bool     `json:"tls"`
+	QUIC        bool     `json:"quic"`
+	ForceDomain []string `json:"force_domain,omitempty"`
+	SkipDomain  []string `json:"skip_domain,omitempty"`
+}
+
+// DefaultSnifferSettings returns Sparkle-aligned initial sniffer defaults (uncontrolled until opted in).
+func DefaultSnifferSettings() SnifferSettings {
+	return SnifferSettings{
+		Control:    false,
+		Enable:     true,
+		HTTP:       true,
+		TLS:        true,
+		QUIC:       true,
+		SkipDomain: []string{"Mijia Cloud", "+.push.apple.com"},
+	}
+}
+
+func (s SnifferSettings) clone() SnifferSettings {
+	s.ForceDomain = append([]string(nil), s.ForceDomain...)
+	s.SkipDomain = append([]string(nil), s.SkipDomain...)
+	return s
+}
+
+// PatchMap converts controlled Sniffer settings into a Layer 4 merge patch.
+func (s SnifferSettings) PatchMap() map[string]any {
+	if !s.Control {
+		return nil
+	}
+	sniff := map[string]any{
+		"HTTP": nil,
+		"TLS":  nil,
+		"QUIC": nil,
+	}
+	if s.HTTP {
+		sniff["HTTP"] = map[string]any{
+			"ports":                []any{80, "8080-8880"},
+			"override-destination": true,
+		}
+	}
+	if s.TLS {
+		sniff["TLS"] = map[string]any{
+			"ports": []any{443, 8443},
+		}
+	}
+	if s.QUIC {
+		sniff["QUIC"] = map[string]any{
+			"ports": []any{443, 8443},
+		}
+	}
+	snifferMap := map[string]any{
+		"enable": s.Enable,
+		"sniff":  sniff,
+	}
+	if force := cleanStringLines(s.ForceDomain); len(force) > 0 {
+		arr := make([]any, len(force))
+		for i, item := range force {
+			arr[i] = item
+		}
+		snifferMap["force-domain"] = arr
+	} else {
+		snifferMap["force-domain"] = nil
+	}
+	if skip := cleanStringLines(s.SkipDomain); len(skip) > 0 {
+		arr := make([]any, len(skip))
+		for i, item := range skip {
+			arr[i] = item
+		}
+		snifferMap["skip-domain"] = arr
+	} else {
+		snifferMap["skip-domain"] = nil
+	}
+	return map[string]any{"sniffer": snifferMap}
+}
+
+func cleanStringLines(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// TUNSettings holds Shine-managed Mihomo TUN configuration.
+// Enable is managed in Layer 5, defaults to false, and is never auto-enabled by profiles or overrides.
+type TUNSettings struct {
+	Enable      bool     `json:"enable"`
+	Stack       string   `json:"stack"`
+	Device      string   `json:"device"`
+	MTU         int      `json:"mtu"`
+	AutoRoute   bool     `json:"auto_route"`
+	StrictRoute bool     `json:"strict_route"`
+	DNSHijack   []string `json:"dns_hijack,omitempty"`
+}
+
+// DefaultTUNSettings returns Sparkle-aligned initial TUN defaults (disabled by default).
+func DefaultTUNSettings() TUNSettings {
+	return TUNSettings{
+		Enable:      false,
+		Stack:       "mixed",
+		Device:      "Mihomo",
+		MTU:         9000,
+		AutoRoute:   true,
+		StrictRoute: false,
+		DNSHijack:   []string{"any:53"},
+	}
+}
+
+func (t TUNSettings) clone() TUNSettings {
+	t.DNSHijack = append([]string(nil), t.DNSHijack...)
+	return t
+}
+
+// ManagedFields converts TUNSettings into Layer 5 ManagedTUNFields.
+func (t TUNSettings) ManagedFields() ManagedTUNFields {
+	stack := t.Stack
+	if stack != "system" && stack != "gvisor" && stack != "mixed" {
+		stack = "mixed"
+	}
+	device := strings.TrimSpace(t.Device)
+	if device == "" {
+		device = "Mihomo"
+	}
+	mtu := t.MTU
+	if mtu <= 0 {
+		mtu = 9000
+	}
+	return ManagedTUNFields{
+		Enable:      t.Enable,
+		Stack:       stack,
+		Device:      device,
+		MTU:         mtu,
+		AutoRoute:   t.AutoRoute,
+		StrictRoute: t.StrictRoute,
+		DNSHijack:   cleanStringLines(t.DNSHijack),
+	}
 }
 
 // AppConfig is persisted as config.json in the Shine data directory.
 type AppConfig struct {
-	Theme          ThemeMode      `json:"theme"`
-	AccentHex      uint32         `json:"accent_hex"`
-	CloseToTray    bool           `json:"close_to_tray"`
-	StartMinimized bool           `json:"start_minimized"`
-	AutoStart      bool           `json:"auto_start"`
-	SiderOrder     []PageID       `json:"sider_order"`
-	ActiveProfile  string         `json:"active_profile"`
-	Profiles       []ProfileMeta  `json:"profiles"`
-	SysProxy       SysProxyConfig `json:"sys_proxy"`
-	Core           CoreSettings   `json:"core"`
+	ConfigVersion    int             `json:"config_version,omitempty"`
+	Theme            ThemeMode       `json:"theme"`
+	AccentHex        uint32          `json:"accent_hex"`
+	CloseToTray      bool            `json:"close_to_tray"`
+	StartMinimized   bool            `json:"start_minimized"`
+	AutoStart        bool            `json:"auto_start"`
+	SiderOrder       []PageID        `json:"sider_order"`
+	HiddenSiderCards []PageID        `json:"hidden_sider_cards,omitempty"`
+	ActiveProfile    string          `json:"active_profile"`
+	Profiles         []ProfileMeta   `json:"profiles"`
+	Overrides        []OverrideMeta  `json:"overrides,omitempty"`
+	GlobalOverrides  []string        `json:"global_overrides,omitempty"`
+	SysProxy         SysProxyConfig  `json:"sys_proxy"`
+	Core             CoreSettings    `json:"core"`
+	DNS              DNSSettings     `json:"dns"`
+	Sniffer          SnifferSettings `json:"sniffer"`
+	TUN              TUNSettings     `json:"tun"`
+}
+
+// UserPatchMap builds the combined Layer 4 sparse patch from explicit Core, DNS, and Sniffer settings.
+func (c AppConfig) UserPatchMap() map[string]any {
+	out := c.Core.ExplicitPatchMap()
+	for k, v := range c.DNS.PatchMap() {
+		out[k] = v
+	}
+	for k, v := range c.Sniffer.PatchMap() {
+		out[k] = v
+	}
+	return out
+}
+
+// IsSiderCardHidden reports whether a sidebar card is currently hidden.
+func (c AppConfig) IsSiderCardHidden(id PageID) bool {
+	if id == PageSettings {
+		return false
+	}
+	for _, h := range c.HiddenSiderCards {
+		if h == id {
+			return true
+		}
+	}
+	return false
+}
+
+// VisibleSiderCards returns sidebar cards in user order with hidden cards excluded.
+func (c AppConfig) VisibleSiderCards() []PageID {
+	out := make([]PageID, 0, len(c.SiderOrder))
+	for _, id := range c.SiderOrder {
+		if !c.IsSiderCardHidden(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// SetSiderCardHidden shows or hides one sidebar card without altering SiderOrder.
+func (c *AppConfig) SetSiderCardHidden(id PageID, hidden bool) {
+	if id == PageSettings {
+		return
+	}
+	out := make([]PageID, 0, len(c.HiddenSiderCards)+1)
+	for _, existing := range c.HiddenSiderCards {
+		if existing != id {
+			out = append(out, existing)
+		}
+	}
+	if hidden {
+		out = append(out, id)
+	}
+	c.HiddenSiderCards = out
+}
+
+// MoveSiderCard moves fromID to the slot currently occupied by toID in SiderOrder.
+func (c *AppConfig) MoveSiderCard(fromID, toID PageID) bool {
+	if fromID == toID {
+		return false
+	}
+	fromIdx, toIdx := -1, -1
+	for i, id := range c.SiderOrder {
+		if id == fromID {
+			fromIdx = i
+		}
+		if id == toID {
+			toIdx = i
+		}
+	}
+	if fromIdx < 0 || toIdx < 0 {
+		return false
+	}
+	order := append([]PageID(nil), c.SiderOrder...)
+	moved := order[fromIdx]
+	order = append(order[:fromIdx], order[fromIdx+1:]...)
+	order = append(order[:toIdx], append([]PageID{moved}, order[toIdx:]...)...)
+	c.SiderOrder = order
+	return true
+}
+
+// ResetSiderCards restores the default sidebar order and shows all hidden cards.
+func (c *AppConfig) ResetSiderCards() {
+	c.SiderOrder = DefaultSiderCards()
+	c.HiddenSiderCards = nil
 }
 
 // DefaultBypass returns sensible default proxy bypass rules per OS.
@@ -147,10 +571,11 @@ func DefaultBypass() []string {
 // DefaultConfig returns a ready-to-use initial configuration.
 func DefaultConfig() AppConfig {
 	return AppConfig{
-		Theme:       ThemeDark,
-		AccentHex:   0x0EA5E9, // Sparkle sky-blue accent
-		CloseToTray: true,
-		SiderOrder:  DefaultSiderCards(),
+		ConfigVersion: CurrentConfigVersion,
+		Theme:         ThemeDark,
+		AccentHex:     0x0EA5E9, // Sparkle sky-blue accent
+		CloseToTray:   true,
+		SiderOrder:    DefaultSiderCards(),
 		SysProxy: SysProxyConfig{
 			Enabled: false,
 			Host:    "127.0.0.1",
@@ -167,6 +592,9 @@ func DefaultConfig() AppConfig {
 			DelayTestURL:   "https://www.gstatic.com/generate_204",
 			DelayTimeoutMs: 5000,
 		},
+		DNS:     DefaultDNSSettings(),
+		Sniffer: DefaultSnifferSettings(),
+		TUN:     DefaultTUNSettings(),
 	}
 }
 
@@ -202,7 +630,7 @@ func OpenStore(dataDir string) (*Store, error) {
 			return nil, err
 		}
 	}
-	for _, sub := range []string{"", "profiles", "work", "cores"} {
+	for _, sub := range []string{"", "profiles", "overrides", "work", "cores"} {
 		if err := os.MkdirAll(filepath.Join(dataDir, sub), 0o755); err != nil {
 			return nil, fmt.Errorf("create dir %q: %w", sub, err)
 		}
@@ -218,16 +646,21 @@ func OpenStore(dataDir string) (*Store, error) {
 	return s, nil
 }
 
-func (s *Store) DataDir() string    { return s.dataDir }
-func (s *Store) WorkDir() string    { return filepath.Join(s.dataDir, "work") }
-func (s *Store) CoresDir() string   { return filepath.Join(s.dataDir, "cores") }
-func (s *Store) ProfileDir() string { return filepath.Join(s.dataDir, "profiles") }
+func (s *Store) DataDir() string     { return s.dataDir }
+func (s *Store) WorkDir() string     { return filepath.Join(s.dataDir, "work") }
+func (s *Store) CoresDir() string    { return filepath.Join(s.dataDir, "cores") }
+func (s *Store) ProfileDir() string  { return filepath.Join(s.dataDir, "profiles") }
+func (s *Store) OverrideDir() string { return filepath.Join(s.dataDir, "overrides") }
 func (s *Store) RuntimeConfigPath() string {
 	return filepath.Join(s.WorkDir(), "config.yaml")
 }
 
 func (s *Store) ProfilePath(id string) string {
 	return filepath.Join(s.ProfileDir(), id+".yaml")
+}
+
+func (s *Store) OverridePath(id string) string {
+	return filepath.Join(s.OverrideDir(), id+".yaml")
 }
 
 func (s *Store) configPath() string {
@@ -243,6 +676,7 @@ func (s *Store) load() error {
 		return fmt.Errorf("read config: %w", err)
 	}
 	cfg := DefaultConfig()
+	cfg.ConfigVersion = 0 // Detect legacy configs without config_version during migration.
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return fmt.Errorf("parse config: %w", err)
 	}
@@ -252,6 +686,23 @@ func (s *Store) load() error {
 }
 
 func (c *AppConfig) normalize() {
+	if c.ConfigVersion < 1 {
+		// Migrate Phase 1 non-default UI settings into explicit overrides while allowing
+		// untouched defaults to inherit from profiles and overrides.
+		if c.Core.Explicit.AllowLAN == nil && c.Core.AllowLAN {
+			c.Core.Explicit.AllowLAN = boolPtr(true)
+		}
+		if c.Core.Explicit.IPv6 == nil && c.Core.IPv6 {
+			c.Core.Explicit.IPv6 = boolPtr(true)
+		}
+		if c.Core.Explicit.Mode == nil && (c.Core.Mode == "global" || c.Core.Mode == "direct") {
+			c.Core.Explicit.Mode = strPtr(c.Core.Mode)
+		}
+		if c.Core.Explicit.LogLevel == nil && c.Core.LogLevel != "" && c.Core.LogLevel != "info" {
+			c.Core.Explicit.LogLevel = strPtr(c.Core.LogLevel)
+		}
+		c.ConfigVersion = CurrentConfigVersion
+	}
 	if c.Theme != ThemeLight && c.Theme != ThemeDark && c.Theme != ThemeSystem {
 		c.Theme = ThemeDark
 	}
@@ -264,11 +715,33 @@ func (c *AppConfig) normalize() {
 	if c.Core.MixedPort <= 0 || c.Core.MixedPort > 65535 {
 		c.Core.MixedPort = 7890
 	}
+	if c.Core.Explicit.Mode != nil {
+		m := *c.Core.Explicit.Mode
+		if m != "rule" && m != "global" && m != "direct" {
+			c.Core.Explicit.Mode = nil
+		} else {
+			c.Core.Mode = m
+		}
+	}
 	if c.Core.Mode != "rule" && c.Core.Mode != "global" && c.Core.Mode != "direct" {
 		c.Core.Mode = "rule"
 	}
+	if c.Core.Explicit.LogLevel != nil {
+		lvl := *c.Core.Explicit.LogLevel
+		if lvl == "" {
+			c.Core.Explicit.LogLevel = nil
+		} else {
+			c.Core.LogLevel = lvl
+		}
+	}
 	if c.Core.LogLevel == "" {
 		c.Core.LogLevel = "info"
+	}
+	if c.Core.Explicit.AllowLAN != nil {
+		c.Core.AllowLAN = *c.Core.Explicit.AllowLAN
+	}
+	if c.Core.Explicit.IPv6 != nil {
+		c.Core.IPv6 = *c.Core.Explicit.IPv6
 	}
 	if c.Core.DelayTestURL == "" {
 		c.Core.DelayTestURL = "https://www.gstatic.com/generate_204"
@@ -282,15 +755,37 @@ func (c *AppConfig) normalize() {
 	if len(c.SysProxy.Bypass) == 0 {
 		c.SysProxy.Bypass = DefaultBypass()
 	}
-	// Ensure SiderOrder contains every valid card exactly once.
+	if c.DNS.EnhancedMode != "fake-ip" && c.DNS.EnhancedMode != "redir-host" {
+		c.DNS.EnhancedMode = "fake-ip"
+	}
+	if c.TUN.Stack != "system" && c.TUN.Stack != "gvisor" && c.TUN.Stack != "mixed" {
+		c.TUN.Stack = "mixed"
+	}
+	if strings.TrimSpace(c.TUN.Device) == "" {
+		c.TUN.Device = "Mihomo"
+	}
+	if c.TUN.MTU <= 0 {
+		c.TUN.MTU = 9000
+	}
+	c.GlobalOverrides = dedupeStrings(c.GlobalOverrides)
+	for i := range c.Profiles {
+		c.Profiles[i].Overrides = dedupeStrings(c.Profiles[i].Overrides)
+	}
 	defaults := DefaultSiderCards()
+	c.SiderOrder = NormalizeSiderOrder(c.SiderOrder, defaults)
+	c.HiddenSiderCards = NormalizeHiddenSiderCards(c.HiddenSiderCards, defaults)
+}
+
+// NormalizeSiderOrder preserves existing valid card order and appends any newly introduced
+// default cards (such as DNS, Sniffer, or future TUN) at the end without disturbing prior order.
+func NormalizeSiderOrder(saved, defaults []PageID) []PageID {
 	valid := make(map[PageID]bool, len(defaults))
 	for _, id := range defaults {
 		valid[id] = true
 	}
 	seen := make(map[PageID]bool, len(defaults))
 	cleaned := make([]PageID, 0, len(defaults))
-	for _, id := range c.SiderOrder {
+	for _, id := range saved {
 		if valid[id] && !seen[id] {
 			seen[id] = true
 			cleaned = append(cleaned, id)
@@ -301,7 +796,53 @@ func (c *AppConfig) normalize() {
 			cleaned = append(cleaned, id)
 		}
 	}
-	c.SiderOrder = cleaned
+	return cleaned
+}
+
+// NormalizeHiddenSiderCards deduplicates hidden card IDs, drops unknown IDs, and keeps Settings visible.
+func NormalizeHiddenSiderCards(hidden, defaults []PageID) []PageID {
+	if len(hidden) == 0 {
+		return nil
+	}
+	valid := make(map[PageID]bool, len(defaults))
+	for _, id := range defaults {
+		valid[id] = true
+	}
+	seen := make(map[PageID]bool, len(hidden))
+	out := make([]PageID, 0, len(hidden))
+	for _, id := range hidden {
+		if id == PageSettings || !valid[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func dedupeStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // Config returns a deep-enough copy of the current configuration.
@@ -313,8 +854,24 @@ func (s *Store) Config() AppConfig {
 
 func (c AppConfig) clone() AppConfig {
 	c.SiderOrder = append([]PageID(nil), c.SiderOrder...)
-	c.Profiles = append([]ProfileMeta(nil), c.Profiles...)
+	c.HiddenSiderCards = append([]PageID(nil), c.HiddenSiderCards...)
+	if len(c.Profiles) > 0 {
+		profiles := make([]ProfileMeta, len(c.Profiles))
+		for i, p := range c.Profiles {
+			p.Overrides = append([]string(nil), p.Overrides...)
+			profiles[i] = p
+		}
+		c.Profiles = profiles
+	} else {
+		c.Profiles = nil
+	}
+	c.Overrides = append([]OverrideMeta(nil), c.Overrides...)
+	c.GlobalOverrides = append([]string(nil), c.GlobalOverrides...)
 	c.SysProxy.Bypass = append([]string(nil), c.SysProxy.Bypass...)
+	c.Core.Explicit = c.Core.Explicit.clone()
+	c.DNS = c.DNS.clone()
+	c.Sniffer = c.Sniffer.clone()
+	c.TUN = c.TUN.clone()
 	return c
 }
 

@@ -116,7 +116,7 @@ func TestManagerExitAndStop(t *testing.T) {
 		t.Fatalf("running: %+v", running)
 	}
 	m.mu.Lock()
-	p := m.child.process
+	p := m.child.proc
 	m.mu.Unlock()
 	if err := p.Kill(); err != nil {
 		t.Fatal(err)

@@ -35,6 +35,11 @@ func (p Proxy) LastDelay() int {
 	return p.History[len(p.History)-1].Delay
 }
 
+// IsUnavailable reports whether the proxy was tested and failed/timed out.
+func (p Proxy) IsUnavailable() bool {
+	return len(p.History) > 0 && (p.LastDelay() <= 0 || !p.Alive)
+}
+
 // IsGroup reports whether the proxy is a selectable/group node.
 func (p Proxy) IsGroup() bool {
 	return len(p.All) > 0
@@ -123,15 +128,31 @@ type ConnectionsSnapshot struct {
 	Memory        int64        `json:"memory"`
 }
 
+// CoreTUNConfig matches the "tun" object returned by GET /configs.
+type CoreTUNConfig struct {
+	Enable      bool     `json:"enable"`
+	Stack       string   `json:"stack,omitempty"`
+	Device      string   `json:"device,omitempty"`
+	MTU         int      `json:"mtu,omitempty"`
+	AutoRoute   bool     `json:"auto-route,omitempty"`
+	StrictRoute bool     `json:"strict-route,omitempty"`
+	DNSHijack   []string `json:"dns-hijack,omitempty"`
+}
+
 // CoreConfig matches GET /configs.
 type CoreConfig struct {
-	Port       int    `json:"port"`
-	SocksPort  int    `json:"socks-port"`
-	MixedPort  int    `json:"mixed-port"`
-	AllowLAN   bool   `json:"allow-lan"`
-	BindAddr   string `json:"bind-address"`
-	Mode       string `json:"mode"`
-	LogLevel   string `json:"log-level"`
-	IPv6       bool   `json:"ipv6"`
-	TunEnabled bool   `json:"-"`
+	Port      int           `json:"port"`
+	SocksPort int           `json:"socks-port"`
+	MixedPort int           `json:"mixed-port"`
+	AllowLAN  bool          `json:"allow-lan"`
+	BindAddr  string        `json:"bind-address"`
+	Mode      string        `json:"mode"`
+	LogLevel  string        `json:"log-level"`
+	IPv6      bool          `json:"ipv6"`
+	Tun       CoreTUNConfig `json:"tun"`
+}
+
+// TUNEnabled reports whether the running Mihomo core currently has TUN enabled.
+func (c CoreConfig) TUNEnabled() bool {
+	return c.Tun.Enable
 }

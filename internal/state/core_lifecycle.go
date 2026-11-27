@@ -17,6 +17,7 @@ type coreManager interface {
 	Status() mihomo.StatusSnapshot
 	Client() *mihomo.Client
 	StartSidecar(context.Context, string, string, string, mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error)
+	StartSidecarElevated(context.Context, string, string, string, mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error)
 	ConnectExternal(context.Context, mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error)
 	Stop() error
 }
@@ -92,7 +93,11 @@ func (s *AppState) startCore(ctx context.Context) {
 			} else if err = s.Store.WriteRuntimeConfig(data); err == nil {
 				wroteConfig = true
 				bin := mihomo.DetectBinary(cfg.Core.BinaryPath, s.Store.CoresDir())
-				cli, ver, err = s.manager.StartSidecar(startCtx, bin, s.Store.WorkDir(), path, ep)
+				if cfg.TUN.Enable {
+					cli, ver, err = s.manager.StartSidecarElevated(startCtx, bin, s.Store.WorkDir(), path, ep)
+				} else {
+					cli, ver, err = s.manager.StartSidecar(startCtx, bin, s.Store.WorkDir(), path, ep)
+				}
 			}
 			cancel()
 		}
@@ -130,14 +135,24 @@ func (s *AppState) startCore(ctx context.Context) {
 			if st.State == mihomo.StateStopped {
 				st.State = mihomo.StateError
 			}
+			if cfg.TUN.Enable {
+				s.setTUNLastError(err.Error())
+			}
 		}
 		if st.LastError != "" {
-			s.PushToast("Mihomo Core", st.LastError, ui.ToastError)
+			toastTitle := "Mihomo Core"
+			if errors.Is(err, mihomo.ErrElevationDenied) {
+				toastTitle = "TUN Elevation Canceled"
+			}
+			s.PushToast(toastTitle, st.LastError, ui.ToastError)
 		}
 		s.finishCoreTaskLocked(st)
 		return
 	}
 	if st.State == mihomo.StateRunning {
+		if cfg.TUN.Enable {
+			s.setTUNLastError("")
+		}
 		s.managedSession, s.managedProxyPort, s.managedEndpoint = st.Session, cfg.Core.MixedPort, ep
 		s.profileApply = appliedProfile(cfg)
 		s.profileApply.Pending = s.profilePending
@@ -231,6 +246,7 @@ func (s *AppState) detachCoreLocked() error {
 
 // Shutdown fences queued starts and restores the OS proxy without changing the user's preference.
 func (s *AppState) Shutdown() {
+	s.stopProfileScheduler()
 	s.lifecycleMu.Lock()
 	if done := s.shutdownDone; done != nil {
 		s.lifecycleMu.Unlock()

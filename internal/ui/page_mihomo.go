@@ -146,9 +146,9 @@ func (m *Model) pageMihomo(c ui.C) {
 					ui.Text(c, "Mixed Port").FontSize(13).Width(130)
 					ui.TextField(c, &m.CoreMixedPort, "Mixed Port", "7890").Width(120)
 					ui.Text(c, "Log Level").FontSize(13).Width(70)
-					lvl := m.App.Cfg.Core.LogLevel
+					lvl := m.App.EffectiveLogLevel()
 					if ui.Select(c, &lvl, logLevelSettings, nil).Placeholder("Log Level").Label("Log Level").Width(130).Changed() {
-						_ = m.App.Store.Update(func(cfg *config.AppConfig) { cfg.Core.LogLevel = lvl })
+						_ = m.App.Store.Update(func(cfg *config.AppConfig) { cfg.Core.SetLogLevel(lvl) })
 						m.App.Cfg = m.App.Store.Config()
 					}
 				})
@@ -159,14 +159,14 @@ func (m *Model) pageMihomo(c ui.C) {
 				})
 
 				ui.Row(c).FillWidth().Gap(24).Items(ui.Center).Children(func() {
-					allowLAN := m.App.Cfg.Core.AllowLAN
+					allowLAN := m.App.EffectiveAllowLAN()
 					if ui.Switch(c, &allowLAN, "Allow LAN").Changed() {
-						_ = m.App.Store.Update(func(cfg *config.AppConfig) { cfg.Core.AllowLAN = allowLAN })
+						_ = m.App.Store.Update(func(cfg *config.AppConfig) { cfg.Core.SetAllowLAN(allowLAN) })
 						m.App.Cfg = m.App.Store.Config()
 					}
-					ipv6 := m.App.Cfg.Core.IPv6
+					ipv6 := m.App.EffectiveIPv6()
 					if ui.Switch(c, &ipv6, "IPv6").Changed() {
-						_ = m.App.Store.Update(func(cfg *config.AppConfig) { cfg.Core.IPv6 = ipv6 })
+						_ = m.App.Store.Update(func(cfg *config.AppConfig) { cfg.Core.SetIPv6(ipv6) })
 						m.App.Cfg = m.App.Store.Config()
 					}
 				})

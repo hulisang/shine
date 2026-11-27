@@ -1,0 +1,321 @@
+package state
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/vivaui/viva/ui"
+
+	"shine/internal/config"
+	"shine/internal/mihomo"
+)
+
+func TestProfileSchedulerAndDownloadDeduplication(t *testing.T) {
+	s, _, srv := newApplyTest(t)
+	startApplyCore(t, s)
+
+	var gets atomic.Int32
+	gate := make(chan struct{})
+	firstEntered := make(chan struct{}, 1)
+	var failFirst atomic.Bool
+	failFirst.Store(true)
+
+	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := gets.Add(1)
+		if n == 1 {
+			_, _ = w.Write([]byte("rules:\n  - MATCH,DIRECT\n"))
+			return
+		}
+		if n == 2 {
+			select {
+			case firstEntered <- struct{}{}:
+			default:
+			}
+			<-gate
+			if failFirst.Load() {
+				http.Error(w, "upstream temporary error", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		_, _ = w.Write([]byte("rules:\n  - MATCH,REJECT\n"))
+	}))
+	defer sub.Close()
+
+	// Seed initial remote profile with 60-minute update schedule.
+	meta, err := s.Store.DownloadProfile(context.Background(), sub.URL+"/sub.yaml", "SchedSub", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateProfileSchedule(meta.ID, meta.Name, 60); err != nil {
+		t.Fatal(err)
+	}
+	// Backdate UpdatedAt so it is due for scheduled update.
+	oldTime := time.Now().Add(-2 * time.Hour)
+	if err := s.Store.Update(func(c *config.AppConfig) {
+		c.Profiles[0].UpdatedAt = oldTime
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Cfg = s.Store.Config()
+
+	// Trigger concurrent manual + scheduled updates for the same profile ID.
+	s.DownloadProfileAsync(meta.URL, meta.Name, meta.ID)
+	select {
+	case <-firstEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first download did not reach server")
+	}
+	// Second manual trigger and scheduler trigger must be deduplicated while in flight.
+	s.DownloadProfileAsync(meta.URL, meta.Name, meta.ID)
+	if started := s.CheckDueProfileUpdates(time.Now()); started != 0 {
+		t.Fatalf("scheduler started %d duplicate downloads while profile was busy", started)
+	}
+
+	// Release first download to fail with 503; old YAML must be preserved.
+	close(gate)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		inFlight := len(s.inFlightProfiles)
+		s.mu.Unlock()
+		if inFlight == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.Drain(nil)
+	if gets.Load() != 2 {
+		t.Fatalf("server saw %d GETs (1 seed + 1 deduped failure), want 2", gets.Load())
+	}
+	raw, err := s.Store.ReadProfileYAML(meta.ID)
+	if err != nil || !strings.Contains(raw, "MATCH,DIRECT") {
+		t.Fatalf("failed update altered saved YAML: %q (err=%v)", raw, err)
+	}
+
+	// Next scheduler check succeeds and reloads active core.
+	failFirst.Store(false)
+	if started := s.CheckDueProfileUpdates(time.Now()); started != 1 {
+		t.Fatalf("scheduler started %d updates after previous failure cleared, want 1", started)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		inFlight := len(s.inFlightProfiles)
+		s.mu.Unlock()
+		if inFlight == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	waitApply(t, s)
+	s.Drain(nil)
+
+	raw, err = s.Store.ReadProfileYAML(meta.ID)
+	if err != nil || !strings.Contains(raw, "MATCH,REJECT") {
+		t.Fatalf("scheduled retry did not update YAML: %q (err=%v)", raw, err)
+	}
+	if len(srv.puts()) == 0 {
+		t.Fatal("expected active profile reload after scheduled update")
+	}
+	// Immediately checking again before 60 minutes elapse must not trigger another download.
+	if started := s.CheckDueProfileUpdates(time.Now()); started != 0 {
+		t.Fatalf("scheduler re-triggered non-due profile: %d", started)
+	}
+}
+
+func TestFlushFakeIPStatusHandling(t *testing.T) {
+	tests := []struct {
+		name      string
+		status    int
+		wantTitle string
+		wantKind  ui.ToastKind
+	}{
+		{name: "Success", status: http.StatusNoContent, wantTitle: "Fake-IP Cache Flushed", wantKind: ui.ToastSuccess},
+		{name: "Unsupported404", status: http.StatusNotFound, wantTitle: "Fake-IP Flush Unsupported", wantKind: ui.ToastWarning},
+		{name: "Unsupported501", status: http.StatusNotImplemented, wantTitle: "Fake-IP Flush Unsupported", wantKind: ui.ToastWarning},
+		{name: "ServerError", status: http.StatusInternalServerError, wantTitle: "Fake-IP Flush Failed", wantKind: ui.ToastError},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := config.OpenStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := New(store, &proxyTestPlatform{calls: &proxyTestLog{}}, nil)
+			t.Cleanup(s.Shutdown)
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.URL.Path == "/cache/fakeip/flush" {
+					w.WriteHeader(tc.status)
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			defer srv.Close()
+
+			cli := mihomo.NewClient(mihomo.Endpoint{Addr: strings.TrimPrefix(srv.URL, "http://")})
+			s.StartStreams(cli)
+			defer s.StopStreams()
+
+			session, gotCli := s.controllerSession()
+			s.FlushingFakeIP, s.flushingFakeIPSession = true, session
+			s.flushFakeIP(session, gotCli)
+
+			s.mu.Lock()
+			toasts := append([]ToastMsg(nil), s.inToasts...)
+			s.mu.Unlock()
+			s.Drain(nil)
+
+			if s.FlushingFakeIP {
+				t.Fatal("FlushingFakeIP should clear after completion")
+			}
+			if len(toasts) != 1 || toasts[0].Title != tc.wantTitle || toasts[0].Kind != tc.wantKind {
+				t.Fatalf("toasts = %+v, want title %q kind %v", toasts, tc.wantTitle, tc.wantKind)
+			}
+		})
+	}
+}
+
+func TestSaveDNSAndSnifferAppliesAndRollsBackOnRejection(t *testing.T) {
+	s, _, srv := newApplyTest(t)
+	if _, err := s.CreateLocalProfile("Base"); err != nil {
+		t.Fatal(err)
+	}
+	startApplyCore(t, s)
+
+	// Save controlled DNS settings -> core reload receives dns & hosts.
+	if err := s.SaveDNSSettings(config.DNSSettings{
+		Control:           true,
+		Enable:            true,
+		EnhancedMode:      "fake-ip",
+		DefaultNameserver: []string{"223.5.5.5"},
+		Nameserver:        []string{"https://doh.pub/dns-query"},
+		UseHosts:          true,
+		Hosts:             map[string]string{"app.local": "127.0.0.1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitApply(t, s)
+	applyDrain(s)
+
+	runtimeYAML := readRuntime(t, s)
+	if !strings.Contains(runtimeYAML, "enhanced-mode: fake-ip") || !strings.Contains(runtimeYAML, "app.local: 127.0.0.1") {
+		t.Fatalf("runtime YAML missing DNS settings:\n%s", runtimeYAML)
+	}
+
+	// Reject next reload (e.g. bad sniffer option rejected by core) -> previous runtime YAML preserved.
+	srv.setStatus(http.StatusBadRequest)
+	if err := s.SaveSnifferSettings(config.SnifferSettings{
+		Control:     true,
+		Enable:      true,
+		HTTP:        true,
+		TLS:         true,
+		ForceDomain: []string{"bad.example"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitApply(t, s)
+	applyDrain(s)
+
+	if s.ProfileApply.LastError == "" {
+		t.Fatal("expected ProfileApply.LastError when core rejected Sniffer reload")
+	}
+	if got := readRuntime(t, s); got != runtimeYAML {
+		t.Fatalf("rejected Sniffer reload overwrote confirmed runtime config:\ngot:\n%s\nwant:\n%s", got, runtimeYAML)
+	}
+}
+
+func TestTUNElevationAndDesiredVsActualStatus(t *testing.T) {
+	s, core, srv := newApplyTest(t)
+	if _, err := s.CreateLocalProfile("TUNProfile"); err != nil {
+		t.Fatal(err)
+	}
+	startApplyCore(t, s)
+
+	if st := s.TUNStatus(); st.Desired || st.Active || st.Elevated {
+		t.Fatalf("unexpected initial TUN status: %+v", st)
+	}
+
+	// Enabling TUN on an unprivileged managed core must restart via StartSidecarElevated.
+	s.SetTUNEnabled(true)
+	waitCoreTask(t, s)
+	applyDrain(s)
+	if !core.Status().Elevated {
+		t.Fatal("expected managed core to restart elevated when TUN was enabled")
+	}
+	if rt := readRuntime(t, s); !strings.Contains(rt, "enable: true") || !strings.Contains(rt, "stack: mixed") {
+		t.Fatalf("runtime config missing enabled TUN:\n%s", rt)
+	}
+
+	// Disabling TUN while already elevated reloads in place with tun.enable: false.
+	reloadsBefore := len(srv.puts())
+	s.SetTUNEnabled(false)
+	waitApply(t, s)
+	applyDrain(s)
+	if len(srv.puts()) != reloadsBefore+1 {
+		t.Fatalf("disabling TUN on elevated core should reload in place; reloads=%d", len(srv.puts()))
+	}
+	if rt := readRuntime(t, s); !strings.Contains(rt, "enable: false") {
+		t.Fatalf("runtime config missing tun.enable=false:\n%s", rt)
+	}
+
+	// Simulate UAC denial when elevating: Desired=true, Active=false, LastError populated.
+	s.StopCoreAsync()
+	waitCoreTask(t, s)
+	applyDrain(s)
+
+	core.startErr = mihomo.ErrElevationDenied
+	s.SetTUNEnabled(true)
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	applyDrain(s)
+
+	st := s.TUNStatus()
+	if !st.Desired || st.Active || !strings.Contains(st.LastError, "elevation") {
+		t.Fatalf("expected Desired=true, Active=false, elevation error after UAC denial; got %+v", st)
+	}
+}
+
+func TestEffectiveCoreSettingsReflectInheritedLiveCoreConfig(t *testing.T) {
+	store, err := config.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(store, &proxyTestPlatform{calls: &proxyTestLog{}}, nil)
+	t.Cleanup(s.Shutdown)
+
+	s.CoreStatus = mihomo.StatusSnapshot{State: mihomo.StateRunning, Version: "v1.19.34"}
+	s.CoreConfig = mihomo.CoreConfig{
+		Mode:     "global",
+		AllowLAN: true,
+		IPv6:     true,
+		LogLevel: "warning",
+	}
+	if s.EffectiveCoreMode() != "global" || !s.EffectiveAllowLAN() || !s.EffectiveIPv6() || s.EffectiveLogLevel() != "warning" {
+		t.Fatalf("expected inherited live values, got mode=%q allowLAN=%v ipv6=%v logLevel=%q",
+			s.EffectiveCoreMode(), s.EffectiveAllowLAN(), s.EffectiveIPv6(), s.EffectiveLogLevel())
+	}
+
+	s.SetOutboundMode("rule")
+	if s.EffectiveCoreMode() != "rule" {
+		t.Fatalf("expected explicit mode rule, got %q", s.EffectiveCoreMode())
+	}
+	if err := s.Store.Update(func(c *config.AppConfig) {
+		c.Core.SetAllowLAN(false)
+		c.Core.SetIPv6(false)
+		c.Core.SetLogLevel("debug")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Cfg = s.Store.Config()
+	if s.EffectiveAllowLAN() || s.EffectiveIPv6() || s.EffectiveLogLevel() != "debug" {
+		t.Fatalf("expected explicit UI overrides to win, got allowLAN=%v ipv6=%v logLevel=%q",
+			s.EffectiveAllowLAN(), s.EffectiveIPv6(), s.EffectiveLogLevel())
+	}
+}

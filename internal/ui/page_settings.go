@@ -86,6 +86,49 @@ func (m *Model) pageSettings(c ui.C) {
 				})
 			})
 
+		// Sidebar cards visibility & order card
+		ui.Column(c).FillWidth().Pad(14).Gap(10).Radius(12).
+			Background(theme.Card).Border(1, theme.Border).
+			Children(func() {
+				ui.Row(c).FillWidth().Gap(12).Items(ui.Center).Children(func() {
+					ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+						ui.Text(c, "Sidebar Cards").FontSize(14).Bold()
+						ui.Wrap(c, "Drag cards in the sidebar to reorder. Toggle visibility without changing saved order.").FontSize(11).Muted().FillWidth()
+					})
+					if ui.Button(c, "Reset Sidebar").Outline().Small().Clicked() {
+						if err := m.App.Store.Update(func(cfg *config.AppConfig) {
+							cfg.ResetSiderCards()
+						}); err != nil {
+							m.Toaster.Show("Reset Sidebar Failed", err.Error(), ui.ToastError)
+						} else {
+							m.App.Cfg = m.App.Store.Config()
+							m.Toaster.Show("Sidebar Reset", "Default card order and visibility restored", ui.ToastSuccess)
+						}
+					}
+				})
+
+				ui.Grid(c, 220).FillWidth().Gap(8).Children(func() {
+					for _, id := range m.App.Cfg.SiderOrder {
+						cardID := id
+						title, _, _, _ := m.siderCardInfo(cardID)
+						visible := !m.App.Cfg.IsSiderCardHidden(cardID)
+						locked := cardID == config.PageSettings
+						ui.Row(c.Key("sider-vis-"+string(cardID))).PadSides(6, 10, 6, 10).Gap(8).Radius(8).
+							Items(ui.Center).Background(theme.Background).Border(1, theme.Border).
+							Children(func() {
+								ui.Text(c, title).FontSize(12).Bold().Grow(1)
+								if ui.Switch(c, &visible, "").Small().Label("Show " + title).Disabled(locked).Changed() {
+									if err := m.App.Store.Update(func(cfg *config.AppConfig) {
+										cfg.SetSiderCardHidden(cardID, !visible)
+									}); err == nil {
+										m.App.Cfg = m.App.Store.Config()
+									}
+								}
+							})
+					}
+				})
+			})
+
 		// Storage & About card
 		ui.Column(c).FillWidth().Pad(14).Gap(10).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).

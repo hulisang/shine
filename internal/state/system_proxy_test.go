@@ -47,6 +47,7 @@ type proxyTestPlatform struct {
 }
 
 func (p *proxyTestPlatform) DefaultIPCPath() string { return "" }
+func (p *proxyTestPlatform) IsElevated() bool       { return false }
 
 func (p *proxyTestPlatform) GetAutoStart() (bool, error) {
 	p.autoStartQueried = true
@@ -101,6 +102,19 @@ func (m *proxyTestCore) StartSidecar(ctx context.Context, _, _, _ string, _ miho
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.st = mihomo.StatusSnapshot{State: mihomo.StateRunning, PID: 1024, Session: m.st.Session + 1}
+	return nil, mihomo.VersionInfo{}, nil
+}
+
+func (m *proxyTestCore) StartSidecarElevated(ctx context.Context, _, _, _ string, _ mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error) {
+	m.calls.add("start-elevated")
+	if m.beforeStart != nil {
+		if err := m.beforeStart(ctx); err != nil {
+			return nil, mihomo.VersionInfo{}, err
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.st = mihomo.StatusSnapshot{State: mihomo.StateRunning, PID: 1024, Elevated: true, Session: m.st.Session + 1}
 	return nil, mihomo.VersionInfo{}, nil
 }
 

@@ -2,13 +2,17 @@ package ui
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/text"
+	"github.com/vivaui/viva/text/find"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/chart"
+	"github.com/vivaui/viva/ui/codeeditor"
 
 	"shine/internal/config"
 	"shine/internal/mihomo"
@@ -22,14 +26,20 @@ type Model struct {
 	Page    config.PageID
 	Toaster ui.Toaster
 
-	// Sidebar traffic sparkline chart view
+	// Sidebar traffic sparkline chart view & card drag state
 	TrafficChart chart.AreaChartView
 	SiderDrag    ui.DragState
+	siderCardIDs map[gfx.ID]config.PageID
 
 	// Proxies page state
-	ProxySearch     string
-	ProxySort       string // "Default", "Latency", "Name"
-	CollapsedGroups map[string]bool
+	ProxySearch          string
+	ProxySort            string // "Default", "Latency", "Name"
+	ProxyHideUnavailable bool
+	CollapsedGroups      map[string]bool
+	ProxyLocateGroup     string
+	ProxyLocateNode      string
+	proxyScrollTarget    float32
+	proxyScrollPending   bool
 
 	// Profiles page state
 	SubURL          string
@@ -38,6 +48,20 @@ type Model struct {
 	EditProfileID   string
 	EditProfileName string
 	EditYAML        string
+	EditDoc         *text.Editor
+	EditCode        codeeditor.Editor
+	EditFindOpen    bool
+	EditFind        codeeditor.FindBar
+	EditFindSession find.Session
+	editFindFocus   gfx.ID
+	editCodeDrag    bool
+	fileDialogOpen  bool
+
+	// Profile schedule edit modal state
+	ScheduleModalOpen  bool
+	ScheduleProfileID  string
+	ScheduleName       string
+	ScheduleMinutesStr string
 
 	// Connections page state
 	ConnTab          string // "Active" or "Closed"
@@ -67,6 +91,35 @@ type Model struct {
 	CoreSecret     string
 	CoreMixedPort  string
 	CoreDelayURL   string
+
+	// DNS page draft fields
+	DNSControl           bool
+	DNSEnable            bool
+	DNSEnhancedMode      string
+	DNSDefaultNameserver string
+	DNSNameserver        string
+	DNSFallback          string
+	DNSFakeIPFilter      string
+	DNSUseHosts          bool
+	DNSHosts             string
+
+	// Sniffer page draft fields
+	SnifferControl     bool
+	SnifferEnable      bool
+	SnifferHTTP        bool
+	SnifferTLS         bool
+	SnifferQUIC        bool
+	SnifferForceDomain string
+	SnifferSkipDomain  string
+
+	// TUN page draft fields
+	TUNEnable      bool
+	TUNStack       string
+	TUNDevice      string
+	TUNMTU         string
+	TUNAutoRoute   bool
+	TUNStrictRoute bool
+	TUNDNSHijack   string
 }
 
 // NewModel builds an initialized Model synced with AppState.
@@ -76,6 +129,7 @@ func NewModel(appState *state.AppState) *Model {
 		App:             appState,
 		Theme:           BuildTheme(cfg.Theme, cfg.AccentHex),
 		Page:            config.PageProxies,
+		siderCardIDs:    map[gfx.ID]config.PageID{},
 		ProxySort:       "Default",
 		CollapsedGroups: map[string]bool{},
 		ConnTab:         "Active",
@@ -88,8 +142,97 @@ func NewModel(appState *state.AppState) *Model {
 		CoreMixedPort:   strconv.Itoa(cfg.Core.MixedPort),
 		CoreDelayURL:    cfg.Core.DelayTestURL,
 	}
+	m.initProfileEditor()
+	m.syncDNSDraft(cfg.DNS)
+	m.syncSnifferDraft(cfg.Sniffer)
+	m.syncTUNDraft(cfg.TUN)
 	m.syncTrafficChart()
 	return m
+}
+
+func (m *Model) syncDNSDraft(dns config.DNSSettings) {
+	m.DNSControl = dns.Control
+	m.DNSEnable = dns.Enable
+	m.DNSEnhancedMode = dns.EnhancedMode
+	if m.DNSEnhancedMode != "fake-ip" && m.DNSEnhancedMode != "redir-host" {
+		m.DNSEnhancedMode = "fake-ip"
+	}
+	m.DNSDefaultNameserver = strings.Join(dns.DefaultNameserver, "\n")
+	m.DNSNameserver = strings.Join(dns.Nameserver, "\n")
+	m.DNSFallback = strings.Join(dns.Fallback, "\n")
+	m.DNSFakeIPFilter = strings.Join(dns.FakeIPFilter, "\n")
+	m.DNSUseHosts = dns.UseHosts
+	m.DNSHosts = formatHostsMap(dns.Hosts)
+}
+
+func (m *Model) syncSnifferDraft(s config.SnifferSettings) {
+	m.SnifferControl = s.Control
+	m.SnifferEnable = s.Enable
+	m.SnifferHTTP = s.HTTP
+	m.SnifferTLS = s.TLS
+	m.SnifferQUIC = s.QUIC
+	m.SnifferForceDomain = strings.Join(s.ForceDomain, "\n")
+	m.SnifferSkipDomain = strings.Join(s.SkipDomain, "\n")
+}
+
+func (m *Model) syncTUNDraft(t config.TUNSettings) {
+	m.TUNEnable = t.Enable
+	m.TUNStack = t.Stack
+	if m.TUNStack != "system" && m.TUNStack != "gvisor" && m.TUNStack != "mixed" {
+		m.TUNStack = "mixed"
+	}
+	m.TUNDevice = t.Device
+	if m.TUNDevice == "" {
+		m.TUNDevice = "Mihomo"
+	}
+	mtu := t.MTU
+	if mtu <= 0 {
+		mtu = 9000
+	}
+	m.TUNMTU = strconv.Itoa(mtu)
+	m.TUNAutoRoute = t.AutoRoute
+	m.TUNStrictRoute = t.StrictRoute
+	m.TUNDNSHijack = strings.Join(t.DNSHijack, "\n")
+}
+
+func formatHostsMap(hosts map[string]string) string {
+	if len(hosts) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(hosts))
+	for k := range hosts {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	lines := make([]string, 0, len(keys))
+	for _, k := range keys {
+		lines = append(lines, fmt.Sprintf("%s=%s", k, hosts[k]))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func parseHostsMap(raw string) map[string]string {
+	out := make(map[string]string)
+	for _, line := range parseLines(raw) {
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		var k, v string
+		if idx := strings.IndexByte(line, '='); idx > 0 {
+			k, v = strings.TrimSpace(line[:idx]), strings.TrimSpace(line[idx+1:])
+		} else if idx := strings.IndexByte(line, ':'); idx > 0 {
+			k, v = strings.TrimSpace(line[:idx]), strings.TrimSpace(line[idx+1:])
+		} else if parts := strings.Fields(line); len(parts) >= 2 {
+			k, v = parts[0], parts[1]
+		}
+		if k != "" && v != "" {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // OnWake drains background AppState inbox updates on the window thread before repaint.

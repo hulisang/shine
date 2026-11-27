@@ -19,6 +19,9 @@ import (
 // ErrConfigRejected indicates that Mihomo rejected a reload request with HTTP 400.
 var ErrConfigRejected = errors.New("mihomo config rejected")
 
+// ErrUnsupported indicates that the connected Mihomo core does not support the requested endpoint.
+var ErrUnsupported = errors.New("mihomo operation unsupported")
+
 // Endpoint describes how to reach a Mihomo External Controller.
 type Endpoint struct {
 	// Addr is the HTTP host:port (e.g. "127.0.0.1:9090").
@@ -166,6 +169,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, d
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		if method == http.MethodPut && path == "/configs?force=true" && resp.StatusCode == http.StatusBadRequest {
 			return fmt.Errorf("%w: mihomo %s %s: HTTP %d: %s", ErrConfigRejected, method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
+		}
+		if method == http.MethodPost && path == "/cache/fakeip/flush" && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented) {
+			return fmt.Errorf("%w: mihomo %s %s: HTTP %d: %s", ErrUnsupported, method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
 		}
 		return fmt.Errorf("mihomo %s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
 	}

@@ -33,7 +33,29 @@ const (
 	StopForcedAfterTimeout StopMethod = "Forced after timeout"
 )
 
-var errGracefulStopUnsupported = errors.New("graceful sidecar stop is unsupported")
+var (
+	errGracefulStopUnsupported = errors.New("graceful sidecar stop is unsupported")
+	// ErrElevationDenied reports that the user declined the OS elevation prompt (UAC).
+	ErrElevationDenied = errors.New("elevation canceled by user")
+	// ErrElevationUnsupported reports that elevated sidecar launch is unsupported on this OS.
+	ErrElevationUnsupported = errors.New("elevated sidecar launch is unsupported on this OS")
+)
+
+type sidecarProcess interface {
+	Pid() int
+	Wait() error
+	SignalStop() error
+	Kill() error
+}
+
+type execSidecarProc struct {
+	cmd *exec.Cmd
+}
+
+func (p *execSidecarProc) Pid() int          { return p.cmd.Process.Pid }
+func (p *execSidecarProc) Wait() error       { return p.cmd.Wait() }
+func (p *execSidecarProc) SignalStop() error { return requestSidecarStop(p.cmd.Process) }
+func (p *execSidecarProc) Kill() error       { return p.cmd.Process.Kill() }
 
 // StatusSnapshot summarizes the current state of the managed or external Mihomo core.
 type StatusSnapshot struct {
@@ -43,6 +65,7 @@ type StatusSnapshot struct {
 	Version    string
 	LastError  string
 	PID        int
+	Elevated   bool
 	StopMethod StopMethod
 	// Session identifies a manager lifecycle; zero means no lifecycle has started.
 	Session uint64
@@ -60,7 +83,8 @@ type Manager struct {
 }
 
 type sidecar struct {
-	process    *os.Process
+	proc       sidecarProcess
+	elevated   bool
 	done       chan struct{}
 	probeErr   error // published by closing done
 	stopFailed bool  // protected by Manager.mu
@@ -168,6 +192,16 @@ func (m *Manager) ConnectExternal(ctx context.Context, ep Endpoint) (*Client, Ve
 
 // StartSidecar spawns mihomo with workDir and configPath, waits until its API responds, and returns the Client.
 func (m *Manager) StartSidecar(ctx context.Context, binaryPath, workDir, configPath string, ep Endpoint) (*Client, VersionInfo, error) {
+	return m.startSidecar(ctx, binaryPath, workDir, configPath, ep, false)
+}
+
+// StartSidecarElevated spawns an elevated mihomo sidecar (via Windows UAC when not already elevated)
+// without elevating the Shine UI process itself.
+func (m *Manager) StartSidecarElevated(ctx context.Context, binaryPath, workDir, configPath string, ep Endpoint) (*Client, VersionInfo, error) {
+	return m.startSidecar(ctx, binaryPath, workDir, configPath, ep, true)
+}
+
+func (m *Manager) startSidecar(ctx context.Context, binaryPath, workDir, configPath string, ep Endpoint, elevate bool) (*Client, VersionInfo, error) {
 	m.ops.Lock()
 	defer m.ops.Unlock()
 	if err := m.stop(); err != nil {
@@ -176,50 +210,75 @@ func (m *Manager) StartSidecar(ctx context.Context, binaryPath, workDir, configP
 	if err := ctx.Err(); err != nil {
 		return nil, VersionInfo{}, err
 	}
+	alreadyElevated := isCurrentProcessElevated()
+	useRunAs := elevate && !alreadyElevated
 	m.mu.Lock()
-	st := StatusSnapshot{State: StateStarting, Session: m.status.Session + 1, BinaryPath: binaryPath, Endpoint: ep}
+	st := StatusSnapshot{
+		State:      StateStarting,
+		Session:    m.status.Session + 1,
+		BinaryPath: binaryPath,
+		Endpoint:   ep,
+		Elevated:   elevate || alreadyElevated,
+	}
 	m.status = st
 	m.mu.Unlock()
 
 	if binaryPath == "" {
 		err := errors.New("mihomo binary not found; place mihomo.exe in the cores folder or set Binary Path")
 		m.mu.Lock()
-		st.State, st.LastError = StateError, err.Error()
+		st.State, st.LastError, st.Elevated = StateError, err.Error(), false
 		m.status = st
 		m.mu.Unlock()
 		return nil, VersionInfo{}, err
 	}
 
-	cmd := exec.Command(binaryPath, "-d", workDir, "-f", configPath)
-	configureSidecarProcess(cmd)
-	output := &sidecarOutput{onOutput: m.onOutput}
-	cmd.Stdout, cmd.Stderr = output, output
-	// Descendants can inherit the output handle. Do not wait indefinitely for them.
-	cmd.WaitDelay = 500 * time.Millisecond
+	var (
+		proc   sidecarProcess
+		output *sidecarOutput
+	)
+	if useRunAs {
+		var err error
+		proc, err = startElevatedSidecarProcess(binaryPath, workDir, configPath)
+		if err != nil {
+			m.mu.Lock()
+			st.State, st.LastError, st.Elevated = StateError, err.Error(), false
+			m.status = st
+			m.mu.Unlock()
+			return nil, VersionInfo{}, err
+		}
+	} else {
+		cmd := exec.Command(binaryPath, "-d", workDir, "-f", configPath)
+		configureSidecarProcess(cmd)
+		output = &sidecarOutput{onOutput: m.onOutput}
+		cmd.Stdout, cmd.Stderr = output, output
+		// Descendants can inherit the output handle. Do not wait indefinitely for them.
+		cmd.WaitDelay = 500 * time.Millisecond
 
-	if err := cmd.Start(); err != nil {
-		err = fmt.Errorf("start mihomo: %w", err)
-		m.mu.Lock()
-		st.State, st.LastError = StateError, err.Error()
-		m.status = st
-		m.mu.Unlock()
-		return nil, VersionInfo{}, err
+		if err := cmd.Start(); err != nil {
+			err = fmt.Errorf("start mihomo: %w", err)
+			m.mu.Lock()
+			st.State, st.LastError, st.Elevated = StateError, err.Error(), false
+			m.status = st
+			m.mu.Unlock()
+			return nil, VersionInfo{}, err
+		}
+		proc = &execSidecarProc{cmd: cmd}
 	}
 
-	child := &sidecar{process: cmd.Process, done: make(chan struct{})}
+	child := &sidecar{proc: proc, elevated: elevate || alreadyElevated, done: make(chan struct{})}
 	readyCtx, cancelReady := context.WithTimeout(ctx, 8*time.Second)
 	defer cancelReady()
 	m.mu.Lock()
 	m.child = child
-	m.status.PID = cmd.Process.Pid
+	m.status.PID = proc.Pid()
 	m.mu.Unlock()
-	go m.wait(child, cmd, output, cancelReady)
+	go m.wait(child, output, cancelReady)
 
-	clients := []*Client{newClient(ep, cmd.Process.Pid)}
+	clients := []*Client{newClient(ep, proc.Pid())}
 	if ep.IPCPath != "" && ep.Addr != "" {
 		tcpFallback := ep
 		tcpFallback.IPCPath = ""
-		clients = append(clients, newClient(tcpFallback, cmd.Process.Pid))
+		clients = append(clients, newClient(tcpFallback, proc.Pid()))
 	}
 	var active *Client
 	defer func() {
@@ -286,9 +345,11 @@ func (m *Manager) StartSidecar(ctx context.Context, binaryPath, workDir, configP
 	return nil, VersionInfo{}, errors.Join(err, stopErr)
 }
 
-func (m *Manager) wait(child *sidecar, cmd *exec.Cmd, output *sidecarOutput, cancelReady context.CancelFunc) {
-	err := cmd.Wait()
-	output.flush()
+func (m *Manager) wait(child *sidecar, output *sidecarOutput, cancelReady context.CancelFunc) {
+	err := child.proc.Wait()
+	if output != nil {
+		output.flush()
+	}
 	m.mu.Lock()
 	notify := m.status.State != StateStopping || child.stopFailed
 	switch m.status.State {
@@ -297,7 +358,7 @@ func (m *Manager) wait(child *sidecar, cmd *exec.Cmd, output *sidecarOutput, can
 		if err != nil {
 			msg += ": " + err.Error()
 		}
-		if len(output.lines) != 0 {
+		if output != nil && len(output.lines) != 0 {
 			msg += " (" + strings.Join(output.lines, " | ") + ")"
 		}
 		child.probeErr = errors.New(msg)
@@ -313,6 +374,7 @@ func (m *Manager) wait(child *sidecar, cmd *exec.Cmd, output *sidecarOutput, can
 	m.dropClient()
 	m.child = nil
 	m.status.PID = 0
+	m.status.Elevated = false
 	m.status.Version = ""
 	st := m.status
 	close(child.done)
@@ -339,10 +401,20 @@ func (m *Manager) Stop() error {
 
 func (m *Manager) stop() error {
 	m.mu.Lock()
-	m.dropClient()
+	cli := m.client
 	child := m.child
+	if child != nil && child.elevated && cli != nil {
+		// Release client after disabling TUN outside the lock so OS routes/DNS restore cleanly.
+		m.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		_ = cli.PatchConfig(ctx, map[string]any{"tun": map[string]any{"enable": false}})
+		cancel()
+		m.mu.Lock()
+	}
+	m.dropClient()
+	child = m.child
 	if child == nil {
-		m.status.State, m.status.LastError, m.status.Version = StateStopped, "", ""
+		m.status.State, m.status.LastError, m.status.Version, m.status.Elevated = StateStopped, "", "", false
 		m.mu.Unlock()
 		return nil
 	}
@@ -355,7 +427,7 @@ func (m *Manager) stop() error {
 
 	method := StopForced
 	if first {
-		err := requestSidecarStop(child.process)
+		err := child.proc.SignalStop()
 		if err == nil || errors.Is(err, os.ErrProcessDone) {
 			if waitForExit(child.done, 2*time.Second) {
 				return nil
@@ -372,7 +444,7 @@ func (m *Manager) stop() error {
 		m.status.StopMethod = method
 	}
 	m.mu.Unlock()
-	err := child.process.Kill()
+	err := child.proc.Kill()
 	if err == nil || errors.Is(err, os.ErrProcessDone) {
 		if waitForExit(child.done, 2*time.Second) {
 			return nil
@@ -384,7 +456,7 @@ func (m *Manager) stop() error {
 	if m.child != child {
 		return nil
 	}
-	err = fmt.Errorf("stop mihomo (PID %d): %w", child.process.Pid, err)
+	err = fmt.Errorf("stop mihomo (PID %d): %w", child.proc.Pid(), err)
 	child.stopFailed = true
 	m.status.LastError = err.Error()
 	return err

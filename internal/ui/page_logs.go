@@ -14,7 +14,7 @@ var logLevelChoices = []string{"All", "Info", "Warning", "Error", "Debug"}
 
 func (m *Model) pageLogs(c ui.C) {
 	theme := c.Theme()
-	subtitle := fmt.Sprintf("%d buffered lines · Streaming %s", len(m.App.Logs), m.App.Cfg.Core.LogLevel)
+	subtitle := fmt.Sprintf("%d buffered lines · Streaming %s", len(m.App.Logs), m.App.EffectiveLogLevel())
 
 	pageHeader(c, "Logs", subtitle, func() {
 		pauseLabel := "Pause"

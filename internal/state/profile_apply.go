@@ -44,6 +44,28 @@ func (s *AppState) CreateLocalProfile(name string) (config.ProfileMeta, error) {
 	return meta, nil
 }
 
+// ImportLocalProfile imports an external local YAML file as a new local profile.
+func (s *AppState) ImportLocalProfile(name string, content []byte) (config.ProfileMeta, error) {
+	meta, err := s.Store.ImportLocalProfile(name, content)
+	if err != nil {
+		return config.ProfileMeta{}, err
+	}
+	s.Cfg = s.Store.Config()
+	if s.Cfg.ActiveProfile == meta.ID {
+		s.queueProfileApply(false)
+	}
+	return meta, nil
+}
+
+// UpdateProfileSchedule updates a profile's display name and scheduled auto-update interval.
+func (s *AppState) UpdateProfileSchedule(id, name string, updateMinutes int) error {
+	if err := s.Store.UpdateProfileSchedule(id, name, updateMinutes); err != nil {
+		return err
+	}
+	s.Cfg = s.Store.Config()
+	return nil
+}
+
 func (s *AppState) SaveProfileYAML(id, content string) error {
 	if err := s.Store.SaveProfileYAML(id, content); err != nil {
 		return err

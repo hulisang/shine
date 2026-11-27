@@ -76,3 +76,7 @@ func (*windowsPlatform) GetAutoStart() (bool, error) {
 func (*windowsPlatform) OpenFolder(path string) error {
 	return exec.Command("explorer.exe", path).Start()
 }
+
+func (*windowsPlatform) IsElevated() bool {
+	return windows.GetCurrentProcessToken().IsElevated()
+}

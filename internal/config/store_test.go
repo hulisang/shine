@@ -101,10 +101,10 @@ func TestRuntimeConfigOverlayIPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Core.MixedPort = 12345
-	cfg.Core.AllowLAN = true
-	cfg.Core.IPv6 = true
-	cfg.Core.Mode = "global"
-	cfg.Core.LogLevel = "debug"
+	cfg.Core.SetAllowLAN(true)
+	cfg.Core.SetIPv6(true)
+	cfg.Core.SetMode("global")
+	cfg.Core.SetLogLevel("debug")
 	cfg.Core.ControllerAddr = "127.0.0.1:1234"
 	for _, tc := range []struct {
 		name, ipc, key string

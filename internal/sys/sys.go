@@ -25,6 +25,7 @@ type Platform interface {
 	GetAutoStart() (bool, error)
 	OpenFolder(path string) error
 	DefaultIPCPath() string
+	IsElevated() bool
 }
 
 // Default returns the native Platform implementation for the current OS.

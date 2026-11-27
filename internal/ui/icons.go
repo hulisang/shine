@@ -160,4 +160,52 @@ var (
 	IconChevronRight = strokeIcon(
 		gfx.MoveTo(9, 6), gfx.LineTo(15, 12), gfx.LineTo(9, 18),
 	)
+
+	IconShield = strokeIcon(
+		gfx.MoveTo(12, 3),
+		gfx.LineTo(19, 6),
+		gfx.LineTo(19, 11.5),
+		gfx.CubicTo(19, 16, 16, 19.5, 12, 21),
+		gfx.CubicTo(8, 19.5, 5, 16, 5, 11.5),
+		gfx.LineTo(5, 6),
+		gfx.ClosePath(),
+	)
+
+	IconDNS = strokeIcon(
+		gfx.MoveTo(4, 5), gfx.LineTo(20, 5), gfx.LineTo(20, 10), gfx.LineTo(4, 10), gfx.ClosePath(),
+		gfx.MoveTo(4, 14), gfx.LineTo(20, 14), gfx.LineTo(20, 19), gfx.LineTo(4, 19), gfx.ClosePath(),
+		gfx.MoveTo(8, 7.5), gfx.LineTo(8.5, 7.5),
+		gfx.MoveTo(8, 16.5), gfx.LineTo(8.5, 16.5),
+	)
+
+	IconSniffer = strokeIcon(
+		gfx.MoveTo(2, 12),
+		gfx.CubicTo(5, 6.5, 8.5, 5, 12, 5),
+		gfx.CubicTo(15.5, 5, 19, 6.5, 22, 12),
+		gfx.CubicTo(19, 17.5, 15.5, 19, 12, 19),
+		gfx.CubicTo(8.5, 19, 5, 17.5, 2, 12),
+		gfx.MoveTo(12, 9),
+		gfx.CubicTo(13.66, 9, 15, 10.34, 15, 12),
+		gfx.CubicTo(15, 13.66, 13.66, 15, 12, 15),
+		gfx.CubicTo(10.34, 15, 9, 13.66, 9, 12),
+		gfx.CubicTo(9, 10.34, 10.34, 9, 12, 9),
+	)
+
+	IconLocate = strokeIcon(
+		gfx.MoveTo(12, 5),
+		gfx.CubicTo(15.87, 5, 19, 8.13, 19, 12),
+		gfx.CubicTo(19, 15.87, 15.87, 19, 12, 19),
+		gfx.CubicTo(8.13, 19, 5, 15.87, 5, 12),
+		gfx.CubicTo(5, 8.13, 8.13, 5, 12, 5),
+		gfx.MoveTo(12, 2), gfx.LineTo(12, 5),
+		gfx.MoveTo(12, 19), gfx.LineTo(12, 22),
+		gfx.MoveTo(2, 12), gfx.LineTo(5, 12),
+		gfx.MoveTo(19, 12), gfx.LineTo(22, 12),
+	)
+
+	IconUpload = strokeIcon(
+		gfx.MoveTo(12, 16), gfx.LineTo(12, 4),
+		gfx.MoveTo(7, 9), gfx.LineTo(12, 4), gfx.LineTo(17, 9),
+		gfx.MoveTo(4, 17), gfx.LineTo(4, 20), gfx.LineTo(20, 20), gfx.LineTo(20, 17),
+	)
 )

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -111,6 +112,12 @@ func (m *applyCore) Client() *mihomo.Client {
 	return nil
 }
 func (m *applyCore) StartSidecar(ctx context.Context, _, _, _ string, _ mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error) {
+	return m.startSidecar(ctx, false)
+}
+func (m *applyCore) StartSidecarElevated(ctx context.Context, _, _, _ string, _ mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error) {
+	return m.startSidecar(ctx, true)
+}
+func (m *applyCore) startSidecar(ctx context.Context, elevated bool) (*mihomo.Client, mihomo.VersionInfo, error) {
 	if m.startEntered != nil {
 		close(m.startEntered)
 		select {
@@ -124,7 +131,7 @@ func (m *applyCore) StartSidecar(ctx context.Context, _, _, _ string, _ mihomo.E
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.status = mihomo.StatusSnapshot{State: mihomo.StateRunning, PID: 1024, Session: m.status.Session + 1}
+	m.status = mihomo.StatusSnapshot{State: mihomo.StateRunning, PID: 1024, Elevated: elevated, Session: m.status.Session + 1}
 	return m.client, mihomo.VersionInfo{}, nil
 }
 func (m *applyCore) ConnectExternal(context.Context, mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error) {
@@ -422,7 +429,7 @@ func TestSubscriptionUpdateRetriesAfterDownloadFailure(t *testing.T) {
 
 	update(ToastMsg{Title: "Subscription Failed", Body: "subscription returned HTTP 503", Kind: ui.ToastError}, 2)
 	checkYAML(oldYAML)
-	if cfg := s.Store.Config(); cfg.ActiveProfile != p.ID || !slices.Equal(cfg.Profiles, []config.ProfileMeta{p}) {
+	if cfg := s.Store.Config(); cfg.ActiveProfile != p.ID || !reflect.DeepEqual(cfg.Profiles, []config.ProfileMeta{p}) {
 		t.Fatalf("failed update changed saved profile: active=%q profiles=%+v", cfg.ActiveProfile, cfg.Profiles)
 	}
 	if n := len(h.puts()); n != putsBefore || s.ProfileApply != applied || readRuntime(t, s) != before {
@@ -435,7 +442,7 @@ func TestSubscriptionUpdateRetriesAfterDownloadFailure(t *testing.T) {
 	want := p
 	want.UpdatedAt = got.UpdatedAt
 	want.Upload, want.Download, want.Total, want.Expire = 30, 40, 200, 1950000000
-	if !ok || got != want || len(s.Cfg.Profiles) != 1 {
+	if !ok || !reflect.DeepEqual(got, want) || len(s.Cfg.Profiles) != 1 {
 		t.Fatalf("retry did not update the same active profile: %+v, want %+v", s.Cfg.Profiles, want)
 	}
 	assertApplied(t, s, want)
@@ -548,7 +555,7 @@ func TestSubscriptionUpdateRejectsInvalidYAML(t *testing.T) {
 			t.Fatalf("toasts = %+v, want Subscription Failed containing %q", toasts, wantErrPart)
 		}
 		checkYAML(oldYAML)
-		if cfg := s.Store.Config(); cfg.ActiveProfile != p.ID || !slices.Equal(cfg.Profiles, []config.ProfileMeta{p}) {
+		if cfg := s.Store.Config(); cfg.ActiveProfile != p.ID || !reflect.DeepEqual(cfg.Profiles, []config.ProfileMeta{p}) {
 			t.Fatalf("invalid YAML changed saved profile: active=%q profiles=%+v", cfg.ActiveProfile, cfg.Profiles)
 		}
 		if n := len(h.puts()); n != putsBefore || s.ProfileApply != applied || readRuntime(t, s) != before {
@@ -572,7 +579,7 @@ func TestSubscriptionUpdateRejectsInvalidYAML(t *testing.T) {
 	want := p
 	want.UpdatedAt = got.UpdatedAt
 	want.Upload, want.Download, want.Total, want.Expire = 30, 40, 200, 1950000000
-	if !ok || got != want || len(s.Cfg.Profiles) != 1 {
+	if !ok || !reflect.DeepEqual(got, want) || len(s.Cfg.Profiles) != 1 {
 		t.Fatalf("retry did not update the active profile: %+v, want %+v", s.Cfg.Profiles, want)
 	}
 	assertApplied(t, s, want)
@@ -650,7 +657,7 @@ func TestSubscriptionUpdateInactiveProfileDoesNotReloadCore(t *testing.T) {
 		t.Fatalf("failed update toasts = %+v, want %+v", failToasts, wantFail)
 	}
 	checkInactiveYAML(oldInactiveYAML)
-	if cfg := s.Store.Config(); cfg.ActiveProfile != active.ID || !slices.Equal(cfg.Profiles, []config.ProfileMeta{active, inactive}) {
+	if cfg := s.Store.Config(); cfg.ActiveProfile != active.ID || !reflect.DeepEqual(cfg.Profiles, []config.ProfileMeta{active, inactive}) {
 		t.Fatalf("failed inactive update changed profiles: active=%q profiles=%+v", cfg.ActiveProfile, cfg.Profiles)
 	}
 	if n := len(h.puts()); n != putsBefore || s.ProfileApply != applied || readRuntime(t, s) != before {
@@ -673,14 +680,14 @@ func TestSubscriptionUpdateInactiveProfileDoesNotReloadCore(t *testing.T) {
 	if cfg.ActiveProfile != active.ID || s.Cfg.ActiveProfile != active.ID || len(cfg.Profiles) != 2 || len(s.Cfg.Profiles) != 2 {
 		t.Fatalf("inactive retry changed selection or profile count: store=(%q,%d) ui=(%q,%d)", cfg.ActiveProfile, len(cfg.Profiles), s.Cfg.ActiveProfile, len(s.Cfg.Profiles))
 	}
-	if cfg.Profiles[0] != active || s.Cfg.Profiles[0] != active {
+	if !reflect.DeepEqual(cfg.Profiles[0], active) || !reflect.DeepEqual(s.Cfg.Profiles[0], active) {
 		t.Fatalf("active metadata changed: store=%+v ui=%+v want=%+v", cfg.Profiles[0], s.Cfg.Profiles[0], active)
 	}
 	gotInactive := cfg.Profiles[1]
 	wantInactive := inactive
 	wantInactive.UpdatedAt = gotInactive.UpdatedAt
 	wantInactive.Upload, wantInactive.Download, wantInactive.Total, wantInactive.Expire = 30, 40, 200, 1950000000
-	if gotInactive != wantInactive || s.Cfg.Profiles[1] != wantInactive || gotInactive.UpdatedAt.Before(inactive.UpdatedAt) {
+	if !reflect.DeepEqual(gotInactive, wantInactive) || !reflect.DeepEqual(s.Cfg.Profiles[1], wantInactive) || gotInactive.UpdatedAt.Before(inactive.UpdatedAt) {
 		t.Fatalf("inactive metadata = store:%+v ui:%+v, want %+v", gotInactive, s.Cfg.Profiles[1], wantInactive)
 	}
 	if n := len(h.puts()); n != putsBefore || s.ProfileApply != applied || readRuntime(t, s) != before {
@@ -885,5 +892,127 @@ func TestProfileApplyFailedStartupKeepsRuntime(t *testing.T) {
 	}
 	if string(b) != "old runtime\n" {
 		t.Fatalf("failed startup replaced runtime: %q", b)
+	}
+}
+
+func TestOverrideMergedConfigRejectedKeepsPreviousApplied(t *testing.T) {
+	s, _, h := newApplyTest(t)
+	a := makeProfile(t, s, "alpha")
+	b := makeProfile(t, s, "bravo")
+	ov, err := s.Store.CreateOverride("RejectRule", []byte("+rules:\n  - INVALID_RULE,reject.example,PROXY\n"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.SetProfileOverrides(b.ID, []string{ov.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	startApplyCore(t, s)
+	assertApplied(t, s, a)
+	beforeRuntime := readRuntime(t, s)
+
+	h.setStatus(http.StatusBadRequest)
+	s.ActivateProfile(b.ID)
+	waitApply(t, s)
+	applyDrain(s)
+
+	if s.Cfg.ActiveProfile != b.ID {
+		t.Fatalf("selected = %q, want %q", s.Cfg.ActiveProfile, b.ID)
+	}
+	if !s.ProfileApply.Applied || s.ProfileApply.ID != a.ID || s.ProfileApply.LastError == "" {
+		t.Fatalf("expected previous applied %q with LastError, got %+v", a.ID, s.ProfileApply)
+	}
+	if got := readRuntime(t, s); got != beforeRuntime {
+		t.Fatalf("rejected merged config overwrote runtime:\ngot:\n%s\nwant:\n%s", got, beforeRuntime)
+	}
+	puts := h.puts()
+	payload, _ := puts[0].body["payload"].(string)
+	if len(puts) != 1 || !strings.Contains(payload, "INVALID_RULE,reject.example,PROXY") {
+		t.Fatalf("expected merged override payload sent to core, got %+v", puts)
+	}
+}
+
+func TestFastSwitchProfilesAppliesBoundOverridesForFinalSelection(t *testing.T) {
+	s, _, h := newApplyTest(t)
+	a := makeProfile(t, s, "alpha")
+	b := makeProfile(t, s, "bravo")
+	c := makeProfile(t, s, "charlie")
+
+	globalOv, err := s.Store.CreateOverride("Global", []byte("rules+:\n  - DOMAIN,global.example,DIRECT\n"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ovB, err := s.Store.CreateOverride("OvB", []byte("+rules:\n  - DOMAIN,bravo-ov.example,PROXY\n"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ovC, err := s.Store.CreateOverride("OvC", []byte("+rules:\n  - DOMAIN,charlie-ov.example,PROXY\nlog-level: debug\n"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.SetProfileOverrides(b.ID, []string{ovB.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.SetProfileOverrides(c.ID, []string{ovC.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.Update(func(cfg *config.AppConfig) {
+		cfg.Core.SetMode("global")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = globalOv
+
+	startApplyCore(t, s)
+	assertApplied(t, s, a)
+
+	entered, release := h.blockNext()
+	s.ActivateProfile(b.ID)
+	waitSignal(t, entered)
+	// Switch rapidly while B is in flight; final applied config must reflect C + global + OvC + explicit mode.
+	s.ActivateProfile(c.ID)
+	close(release)
+	waitApply(t, s)
+	assertApplied(t, s, c)
+
+	runtimeText := readRuntime(t, s)
+	for _, want := range []string{"MATCH,charlie", "charlie-ov.example", "global.example", "mode: global", "log-level: debug"} {
+		if !strings.Contains(runtimeText, want) {
+			t.Fatalf("final runtime missing %q:\n%s", want, runtimeText)
+		}
+	}
+	if strings.Contains(runtimeText, "bravo-ov.example") || strings.Contains(runtimeText, "MATCH,bravo") {
+		t.Fatalf("final runtime contains stale bravo override/profile:\n%s", runtimeText)
+	}
+}
+
+func TestBadOverrideBlocksReloadAndKeepsPreviousApplied(t *testing.T) {
+	s, _, h := newApplyTest(t)
+	a := makeProfile(t, s, "alpha")
+	ov, err := s.Store.CreateOverride("Corrupt", []byte("ipv6: true\n"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	startApplyCore(t, s)
+	assertApplied(t, s, a)
+	beforeRuntime := readRuntime(t, s)
+
+	// Corrupt the global override on disk, then trigger manual reload.
+	if err := os.WriteFile(s.Store.OverridePath(ov.ID), []byte("dns: ["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.ReloadActiveProfileAsync()
+	waitApply(t, s)
+	applyDrain(s)
+
+	if len(h.puts()) != 0 {
+		t.Fatalf("expected no PUT when override YAML is invalid, got %d", len(h.puts()))
+	}
+	if !s.ProfileApply.Applied || s.ProfileApply.ID != a.ID || s.ProfileApply.LastError == "" {
+		t.Fatalf("expected previous applied %q with LastError, got %+v", a.ID, s.ProfileApply)
+	}
+	if got := readRuntime(t, s); got != beforeRuntime {
+		t.Fatalf("bad override modified runtime config")
 	}
 }

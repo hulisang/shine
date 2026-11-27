@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
@@ -27,47 +28,107 @@ func (m *Model) View(c ui.C) {
 			ui.Column(c).Width(1).FillHeight().Background(theme.Border)
 			m.mainContent(c)
 		})
+		if !m.EditModalOpen && !m.ScheduleModalOpen {
+			m.paintToasts(c, components.ToastQueueLimit)
+		}
 	})
 
-	// Modals & Drawers
 	m.profileEditModal(c)
+	m.profileScheduleModal(c)
 	m.connectionDetailDrawer(c)
-
-	// Toasts must be declared last so they render above everything.
-	m.paintToasts(c)
 }
 
-func (m *Model) paintToasts(c ui.C) {
-	toasts := m.Toaster.GetToasts()
+// paintToasts keeps Viva's timing and deduplication, but declares regular layout
+// rows rather than painting a stack over the page and its popups.
+func (m *Model) paintToasts(c ui.C, limit int) {
+	t := &m.Toaster
+	if t.Len() == 0 {
+		return
+	}
+	canvas, theme := c.Canvas(), c.Theme()
+	now := time.Unix(0, 0).Add(canvas.Now())
+	// These identities are only used by this toaster's private lifetime queue.
+	t.SetScope(gfx.Item(1).Scope())
+	queue := t.QueuePtr()
+	for id, ok := queue.Expire(now); ok; id, ok = queue.Expire(now) {
+		n, _ := id.In(t.GetScope())
+		t.Close(ui.ToastID(n / 3))
+	}
+	for t.Len() > components.ToastQueueLimit {
+		t.Close(ui.ToastID(t.GetToasts()[0].GetN()))
+	}
+	toasts := t.GetToasts()
 	if len(toasts) == 0 {
 		return
 	}
-	// Use Viva's expanded stack spacing and keep the newest cards that fit.
-	const inset, gap = 16, 12
-	viewport, theme := c.Bounds(), c.Theme()
-	remaining := viewport.Height - 2*inset
-	first := len(toasts)
-	for first > 0 && len(toasts)-first < components.ToastQueueLimit {
-		item := &toasts[first-1]
-		height := components.ToastHeight(c.Canvas(), *theme, viewport, components.ToastSnapshot{
-			Description: item.GetDescription(), Type: item.Kind,
-		}, components.ToastOptions{})
-		if first < len(toasts) && height > remaining {
-			break
+	for i := range toasts {
+		item := &toasts[i]
+		if !item.GetShown() {
+			queue.Add(t.ID(item.GetN()), now, item.Kind == ui.ToastLoading)
+			item.SetShown(true)
 		}
-		remaining -= height + gap
-		first--
 	}
-	for i := first - 1; i >= 0; i-- {
-		m.Toaster.Close(ui.ToastID(toasts[i].GetN()))
+	var held bool
+	notices := ui.Row(c).Gap(8)
+	height := float32(40)
+	if limit == 1 {
+		// The dialog footer shares its single line with Cancel and Save.
+		notices.Grow(1).Basis(0)
+		height = 32
+	} else {
+		notices.FillWidth().PadSides(4, 12, 4, 12)
 	}
-	m.Toaster.Expanded = true
-	// Viva slides each toast by its own height, which can put simultaneous
-	// notifications out of bounds on entry and over one another on exit.
-	motion := theme.Transition
-	theme.Transition.Duration = 0
-	ui.Toasts(c, &m.Toaster)
-	theme.Transition = motion
+	notices.Children(func() {
+		for _, item := range toasts[max(0, len(toasts)-limit):] {
+			id := ui.ToastID(item.GetN())
+			title, description := item.GetTitle(), item.GetDescription()
+			color := theme.Primary
+			switch item.Kind {
+			case ui.ToastSuccess:
+				color = theme.Success
+			case ui.ToastWarning:
+				color = gfx.RGB24(0xD97706)
+			case ui.ToastError:
+				color = theme.Danger
+			}
+			rowID := ui.ID(c.Key(fmt.Sprintf("toast-hit-%d", id)))
+			row := ui.Row(c.KeyInt(int(id))).Grow(1).Basis(0).Height(height).Radius(6).
+				PadX(8).Gap(8).Items(ui.Center).Background(theme.Popover).Border(1, theme.Border).
+				Hit(rowID, title).TabStop(false)
+			if description != "" {
+				row.Tooltip(description)
+			}
+			row.Children(func() {
+				ui.Row(c).Size(3, 16).Radius(2).Background(color)
+				if limit == 1 || description == "" {
+					message := title
+					if description != "" {
+						message += " · " + description
+					}
+					ui.Text(c, message).Grow(1).Basis(0).FontSize(11).Bold().Ellipsis()
+				} else {
+					ui.Column(c).Grow(1).Basis(0).Children(func() {
+						ui.Text(c, title).FontSize(11).Bold().Ellipsis()
+						ui.Text(c, description).FontSize(11).Muted().Ellipsis()
+					})
+				}
+				closeButton := ui.Button(c, "Close toast").Ghost().XSmall().Icon(IconClose).IconOnly()
+				closeID := closeButton.N().ID
+				held = held || canvas.Hovered() == rowID || canvas.Hovered() == closeID || canvas.Focused() == closeID
+				if closeButton.Clicked() {
+					c.After(func() { t.Close(id) })
+				}
+			})
+		}
+	})
+	if held {
+		queue.PauseAll(now)
+	} else {
+		queue.ResumeAll(now)
+	}
+	if deadline, ok := queue.NextDeadline(); ok {
+		canvas.RequestFrameIn(max(deadline.Sub(now), time.Millisecond))
+	}
 }
 
 func (m *Model) titlebar(c ui.C) {
@@ -132,14 +193,15 @@ func (m *Model) sidebar(c ui.C) {
 
 	ui.Column(c).Width(284).FillHeight().Pad(12).Gap(10).Background(theme.Background).Children(func() {
 		// Sparkle's iconic Outbound Mode Switcher (Rule / Global / Direct)
-		curMode := modeDisplayName(m.App.Cfg.Core.Mode)
+		curMode := modeDisplayName(m.App.EffectiveCoreMode())
 		if ui.Choice(c, &curMode, outboundModeLabels, nil).FillWidth().Changed() {
 			m.App.SetOutboundMode(modeFromDisplay(curMode))
 		}
 
-		// Scrollable 2-column Sparkle feature card grid
+		// Scrollable 2-column Sparkle feature card grid (drag cards to reorder)
+		clear(m.siderCardIDs)
 		ui.Scroll(c).Grow(1).FillWidth().Gap(8).Scrollbars().Children(func() {
-			order := m.App.Cfg.SiderOrder
+			order := m.App.Cfg.VisibleSiderCards()
 			for i := 0; i < len(order); i += 2 {
 				rowKey := fmt.Sprintf("sider-row-%d", i)
 				ui.Row(c.Key(rowKey)).FillWidth().Gap(8).Children(func() {
@@ -158,10 +220,31 @@ func (m *Model) sidebar(c ui.C) {
 	})
 }
 
+func (m *Model) acceptSiderDrop(source, target gfx.ID) bool {
+	fromID, okFrom := m.siderCardIDs[source]
+	toID, okTo := m.siderCardIDs[target]
+	return okFrom && okTo && fromID != toID
+}
+
+func (m *Model) handleSiderDrop(source, target gfx.ID) {
+	fromID, okFrom := m.siderCardIDs[source]
+	toID, okTo := m.siderCardIDs[target]
+	if !okFrom || !okTo || fromID == toID {
+		return
+	}
+	if err := m.App.Store.Update(func(cfg *config.AppConfig) {
+		cfg.MoveSiderCard(fromID, toID)
+	}); err == nil {
+		m.App.Cfg = m.App.Store.Config()
+	}
+}
+
 func (m *Model) siderCard(c ui.C, id config.PageID) {
 	theme := c.Theme()
 	active := m.Page == id
 	title, sub, icon, accentOn := m.siderCardInfo(id)
+	hitID := ui.ID(c.Key("hit-" + string(id)))
+	m.siderCardIDs[hitID] = id
 
 	bg := theme.Card
 	borderCol := theme.Border
@@ -179,6 +262,10 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 		iconBg = theme.Primary.WithAlpha(0.18)
 		iconCol = theme.Primary
 	}
+	if m.SiderDrag.Dragging() && m.SiderDrag.Target() == hitID {
+		borderCol = theme.Primary
+		bg = theme.Primary.Mix(theme.Card, 0.78)
+	}
 
 	card := ui.Column(c.Key("card-"+string(id))).
 		Grow(1).
@@ -191,7 +278,9 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 		Border(1, borderCol).
 		Hover(ui.Look{}.Border(theme.Primary.WithAlpha(0.6))).
 		Transition().
-		Hit(ui.ID(c.Key("hit-"+string(id))), title).
+		Hit(hitID, title).
+		DragSource(&m.SiderDrag).
+		DropTarget(&m.SiderDrag, m.acceptSiderDrop, m.handleSiderDrop).
 		Children(func() {
 			ui.Row(c).FillWidth().Height(26).Items(ui.Center).Children(func() {
 				ui.Row(c).Size(26, 26).Radius(7).Background(iconBg).Center().Children(func() {
@@ -202,6 +291,12 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 					enabled := m.App.Cfg.SysProxy.Enabled
 					if ui.Switch(c, &enabled, "").Small().Label("Toggle system proxy").Changed() {
 						m.App.ToggleSysProxy()
+					}
+				} else if id == config.PageTUN {
+					enabled := m.App.Cfg.TUN.Enable
+					if ui.Switch(c, &enabled, "").Small().Label("Toggle TUN mode").Changed() {
+						m.TUNEnable = enabled
+						m.App.SetTUNEnabled(enabled)
 					}
 				} else if id == config.PageMihomo {
 					dotCol := theme.MutedForeground
@@ -222,6 +317,26 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 	if card.Clicked() {
 		m.Page = id
 	}
+	if id != config.PageSettings {
+		ui.ContextMenu(c, card, func(items *ui.MenuItems) {
+			if items.Item("Hide Card").Clicked() {
+				cardID := id
+				c.After(func() {
+					if err := m.App.Store.Update(func(cfg *config.AppConfig) {
+						cfg.SetSiderCardHidden(cardID, true)
+					}); err == nil {
+						m.App.Cfg = m.App.Store.Config()
+						if m.Page == cardID {
+							m.Page = config.PageSettings
+						}
+					}
+				})
+			}
+			if items.Item("Customize Sidebar...").Clicked() {
+				c.After(func() { m.Page = config.PageSettings })
+			}
+		})
+	}
 }
 
 func (m *Model) siderCardInfo(id config.PageID) (title, sub string, icon gfx.Icon, accentOn bool) {
@@ -229,6 +344,9 @@ func (m *Model) siderCardInfo(id config.PageID) (title, sub string, icon gfx.Ico
 	case config.PageSysProxy:
 		proxy := m.App.SystemProxyStatus()
 		return "SysProxy", m.sysProxySummary(proxy), IconGlobe, proxy.Port != 0
+	case config.PageTUN:
+		tun := m.App.TUNStatus()
+		return "TUN", m.tunSummary(tun), IconShield, tun.Active
 	case config.PageMihomo:
 		sub = coreStateLabel(m.App.CoreStatus.State)
 		if m.App.MemoryInuse > 0 {
@@ -256,6 +374,10 @@ func (m *Model) siderCardInfo(id config.PageID) (title, sub string, icon gfx.Ico
 		return "Connections", fmt.Sprintf("%d active", len(m.App.ActiveConns)), IconActivity, len(m.App.ActiveConns) > 0
 	case config.PageLogs:
 		return "Logs", fmt.Sprintf("%d lines", len(m.App.Logs)), IconLogs, false
+	case config.PageDNS:
+		return "DNS", m.dnsSummary(), IconDNS, m.App.Cfg.DNS.Control && m.App.Cfg.DNS.Enable
+	case config.PageSniffer:
+		return "Sniffer", m.snifferSummary(), IconSniffer, m.App.Cfg.Sniffer.Control && m.App.Cfg.Sniffer.Enable
 	case config.PageSettings:
 		return "Settings", string(m.App.Cfg.Theme), IconSettings, false
 	default:
@@ -298,8 +420,14 @@ func (m *Model) mainContent(c ui.C) {
 			m.pageLogs(c)
 		case config.PageSysProxy:
 			m.pageSysProxy(c)
+		case config.PageTUN:
+			m.pageTUN(c)
 		case config.PageMihomo:
 			m.pageMihomo(c)
+		case config.PageDNS:
+			m.pageDNS(c)
+		case config.PageSniffer:
+			m.pageSniffer(c)
 		case config.PageSettings:
 			m.pageSettings(c)
 		default:

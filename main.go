@@ -90,13 +90,22 @@ func main() {
 						OnSelect: appState.ToggleSysProxy,
 					},
 					{
+						ID:      "tun",
+						Title:   "TUN Mode",
+						Checked: appState.TUNStatus().Active,
+						OnSelect: func() {
+							appState.SetTUNEnabled(!cfg.TUN.Enable)
+							inv.Invalidate()
+						},
+					},
+					{
 						ID:    "mode",
 						Title: "Outbound Mode",
 						Submenu: []app.MenuItem{
 							{
 								ID:      "mode-rule",
 								Title:   "Rule",
-								Checked: cfg.Core.Mode == "rule",
+								Checked: appState.EffectiveCoreMode() == "rule",
 								OnSelect: func() {
 									appState.SetOutboundMode("rule")
 									inv.Invalidate()
@@ -105,7 +114,7 @@ func main() {
 							{
 								ID:      "mode-global",
 								Title:   "Global",
-								Checked: cfg.Core.Mode == "global",
+								Checked: appState.EffectiveCoreMode() == "global",
 								OnSelect: func() {
 									appState.SetOutboundMode("global")
 									inv.Invalidate()
@@ -114,7 +123,7 @@ func main() {
 							{
 								ID:      "mode-direct",
 								Title:   "Direct",
-								Checked: cfg.Core.Mode == "direct",
+								Checked: appState.EffectiveCoreMode() == "direct",
 								OnSelect: func() {
 									appState.SetOutboundMode("direct")
 									inv.Invalidate()
@@ -139,6 +148,7 @@ func main() {
 		if appState.Cfg.Core.ExternalMode || appState.Cfg.Core.BinaryPath != "" {
 			appState.StartCoreAsync()
 		}
+		appState.StartProfileScheduler()
 
 		return nil
 	})

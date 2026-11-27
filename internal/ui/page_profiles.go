@@ -1,11 +1,16 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
+	"path/filepath"
+	"strconv"
 	"strings"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/ui/codeeditor"
 
 	"shine/internal/config"
 	"shine/internal/mihomo"
@@ -17,6 +22,10 @@ func (m *Model) pageProfiles(c ui.C) {
 	subtitle := fmt.Sprintf("%d saved profiles · Work dir: %s", len(m.App.Cfg.Profiles), m.App.Store.DataDir())
 
 	pageHeader(c, "Profiles", subtitle, func() {
+		if ui.Button(c, "Import File").Icon(IconUpload).Outline().Small().Clicked() {
+			// Native file dialogs pump messages; finish the click pass first.
+			c.After(m.openImportYAMLDialog)
+		}
 		if ui.Button(c, "New Blank").Icon(IconPlus).Outline().Small().Clicked() {
 			meta, err := m.App.CreateLocalProfile(fmt.Sprintf("Profile %d", len(m.App.Cfg.Profiles)+1))
 			if err != nil {
@@ -37,7 +46,7 @@ func (m *Model) pageProfiles(c ui.C) {
 			Children(func() {
 				urlField := ui.TextField(c, &m.SubURL, "Subscription URL", "https://example.com/subscribe?token=...").Grow(2)
 				ui.TextField(c, &m.SubName, "Profile Name", "Optional name").Grow(1)
-				busy := m.App.BusyProfileID == "__import__"
+				busy := m.App.IsProfileBusy("__import__")
 				if busy {
 					ui.Spinner(c)
 				}
@@ -59,8 +68,8 @@ func (m *Model) pageProfiles(c ui.C) {
 					ui.Icon(c, IconProfiles).Size(26, 26).Color(theme.Primary)
 				})
 				ui.Text(c, "No Profiles Yet").FontSize(16).Bold()
-				ui.Paragraph(c, "Paste a Mihomo/Clash subscription URL above or click New Blank to create a local YAML profile.", 3).
-					Muted().TextCenter().MaxWidth(420)
+				ui.Paragraph(c, "Paste a Mihomo/Clash subscription URL above, drop a local .yaml file into the window, or click New Blank.", 3).
+					Muted().TextCenter().MaxWidth(440)
 			})
 			return
 		}
@@ -73,6 +82,114 @@ func (m *Model) pageProfiles(c ui.C) {
 			})
 		})
 	})
+}
+
+func (m *Model) openImportYAMLDialog() {
+	if m.fileDialogOpen {
+		return
+	}
+	m.fileDialogOpen = true
+	err := app.OpenFilesAsync(app.OpenFileOptions{
+		Title:         "Import Local Mihomo YAML Profile",
+		AllowMultiple: true,
+		Filters: []app.FileFilter{
+			{Name: "YAML Profiles", Pattern: "*.yaml;*.yml"},
+		},
+	}, func(files []app.FileRef, err error) {
+		m.fileDialogOpen = false
+		if errors.Is(err, app.ErrCanceled) {
+			return
+		}
+		if err != nil {
+			m.App.PushToast("Import Failed", err.Error(), ui.ToastError)
+			return
+		}
+		for _, f := range files {
+			if f.IsDir() {
+				continue
+			}
+			file := f
+			_ = file.ReadAll(func(data []byte, readErr error) {
+				if readErr != nil {
+					m.App.PushToast("Import Failed", readErr.Error(), ui.ToastError)
+					return
+				}
+				name := strings.TrimSuffix(filepath.Base(file.Name()), filepath.Ext(file.Name()))
+				m.App.Inv.Post(func() {
+					meta, importErr := m.App.ImportLocalProfile(name, data)
+					if importErr != nil {
+						m.Toaster.Show("Import Failed", importErr.Error(), ui.ToastError)
+						return
+					}
+					m.Toaster.Show("Profile Imported", meta.Name, ui.ToastSuccess)
+				})
+			})
+		}
+	})
+	if err != nil {
+		m.fileDialogOpen = false
+		m.Toaster.Show("Import Unavailable", err.Error(), ui.ToastWarning)
+	}
+}
+
+func (m *Model) exportProfileYAML(p config.ProfileMeta) {
+	if m.fileDialogOpen {
+		return
+	}
+	raw, err := m.App.Store.ReadProfileYAML(p.ID)
+	if err != nil {
+		m.Toaster.Show("Export Failed", err.Error(), ui.ToastError)
+		return
+	}
+	suggested := sanitizeFilename(p.Name) + ".yaml"
+	m.fileDialogOpen = true
+	err = app.SaveFileAsync(app.SaveFileOptions{
+		Title:            "Export Profile YAML",
+		SuggestedName:    suggested,
+		DefaultExtension: "yaml",
+		Filters: []app.FileFilter{
+			{Name: "YAML Profile", Pattern: "*.yaml;*.yml"},
+		},
+	}, func(sink *app.FileSink, err error) {
+		m.fileDialogOpen = false
+		if errors.Is(err, app.ErrCanceled) {
+			return
+		}
+		if err != nil {
+			m.App.PushToast("Export Failed", err.Error(), ui.ToastError)
+			return
+		}
+		if sink == nil {
+			return
+		}
+		_ = sink.Write([]byte(raw), func(writeErr error) {
+			if writeErr != nil {
+				m.App.PushToast("Export Failed", writeErr.Error(), ui.ToastError)
+				_ = sink.Close(nil)
+				return
+			}
+			_ = sink.Close(func(closeErr error) {
+				if closeErr != nil {
+					m.App.PushToast("Export Failed", closeErr.Error(), ui.ToastError)
+					return
+				}
+				m.App.PushToast("Profile Exported", sink.Name(), ui.ToastSuccess)
+			})
+		})
+	})
+	if err != nil {
+		m.fileDialogOpen = false
+		m.Toaster.Show("Export Unavailable", err.Error(), ui.ToastWarning)
+	}
+}
+
+func sanitizeFilename(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "profile"
+	}
+	replacer := strings.NewReplacer("/", "-", "\\", "-", ":", "-", "*", "-", "?", "-", `"`, "-", "<", "-", ">", "-", "|", "-")
+	return replacer.Replace(name)
 }
 
 func (m *Model) profileApplyStatus() string {
@@ -108,6 +225,7 @@ func (m *Model) profileApplyStatus() string {
 func (m *Model) profileCard(c ui.C, p config.ProfileMeta) {
 	theme := c.Theme()
 	active := m.App.Cfg.ActiveProfile == p.ID
+	busy := m.App.IsProfileBusy(p.ID)
 	bg := theme.Card
 	borderCol := theme.Border
 	if active {
@@ -116,8 +234,9 @@ func (m *Model) profileCard(c ui.C, p config.ProfileMeta) {
 	}
 	frac, usageText := formatUsageFraction(p)
 
-	ui.Column(c.Key("prof-"+p.ID)).Pad(14).Gap(10).Radius(12).
+	card := ui.Column(c.Key("prof-"+p.ID)).Pad(14).Gap(10).Radius(12).
 		Background(bg).Border(1, borderCol).
+		Hit(ui.ID(c.Key("prof-hit-"+p.ID)), "Profile "+p.Name).
 		Children(func() {
 			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 				ui.Text(c, p.Name).FontSize(14).Bold().Ellipsis().Grow(1).Basis(0)
@@ -139,7 +258,11 @@ func (m *Model) profileCard(c ui.C, p config.ProfileMeta) {
 				if p.Total > 0 {
 					ui.Progress(c, frac).FillWidth().Height(6)
 				}
-				ui.Text(c, "Updated "+state.FormatRelativeTime(p.UpdatedAt)).FontSize(11).Muted()
+				metaLine := "Updated " + state.FormatRelativeTime(p.UpdatedAt)
+				if p.Type == "remote" && p.UpdateMinutes > 0 {
+					metaLine += " · Auto " + formatUpdateInterval(p.UpdateMinutes)
+				}
+				ui.Text(c, metaLine).FontSize(11).Muted().Ellipsis()
 			})
 
 			ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
@@ -157,7 +280,7 @@ func (m *Model) profileCard(c ui.C, p config.ProfileMeta) {
 				}
 				if p.Type == "remote" && p.URL != "" {
 					if compact(ui.Button(c, "Update "+p.Name).Outline(), "Update").
-						Disabled(m.App.BusyProfileID == p.ID).
+						Disabled(busy).
 						Clicked() {
 						urlStr, name, id := p.URL, p.Name, p.ID
 						c.After(func() { m.App.DownloadProfileAsync(urlStr, name, id) })
@@ -171,10 +294,7 @@ func (m *Model) profileCard(c ui.C, p config.ProfileMeta) {
 							m.Toaster.Show("Read Failed", err.Error(), ui.ToastError)
 							return
 						}
-						m.EditProfileID = id
-						m.EditProfileName = name
-						m.EditYAML = raw
-						m.EditModalOpen = true
+						m.openProfileEditor(id, name, raw)
 					})
 				}
 				ui.Spacer(c)
@@ -190,34 +310,191 @@ func (m *Model) profileCard(c ui.C, p config.ProfileMeta) {
 				}
 			})
 		})
+
+	prof := p
+	ui.ContextMenu(c, card, func(items *ui.MenuItems) {
+		if !active {
+			if items.Item("Activate").Clicked() {
+				c.After(func() { m.App.ActivateProfile(prof.ID) })
+			}
+		}
+		if prof.Type == "remote" && prof.URL != "" {
+			if items.Item("Update Now").Clicked() {
+				c.After(func() { m.App.DownloadProfileAsync(prof.URL, prof.Name, prof.ID) })
+			}
+			if items.Item("Copy Subscription URL").Clicked() {
+				c.After(func() {
+					if err := app.SetClipboardText(prof.URL); err != nil {
+						m.Toaster.Show("Copy Failed", err.Error(), ui.ToastError)
+					} else {
+						m.Toaster.Show("Copied", "Subscription URL copied to clipboard", ui.ToastSuccess)
+					}
+				})
+			}
+			if prof.HomeURL != "" {
+				if items.Item("Open Home Page").Clicked() {
+					c.After(func() {
+						if err := app.OpenURL(prof.HomeURL); err != nil {
+							m.Toaster.Show("Open URL Failed", err.Error(), ui.ToastError)
+						}
+					})
+				}
+			}
+			if items.Item("Auto-Update Schedule...").Clicked() {
+				c.After(func() {
+					m.ScheduleProfileID = prof.ID
+					m.ScheduleName = prof.Name
+					m.ScheduleMinutesStr = strconv.Itoa(prof.UpdateMinutes)
+					m.ScheduleModalOpen = true
+				})
+			}
+			items.Separator()
+		}
+		if items.Item("Edit YAML").Clicked() {
+			c.After(func() {
+				raw, err := m.App.Store.ReadProfileYAML(prof.ID)
+				if err != nil {
+					m.Toaster.Show("Read Failed", err.Error(), ui.ToastError)
+					return
+				}
+				m.openProfileEditor(prof.ID, prof.Name, raw)
+			})
+		}
+		if items.Item("Export / Save As...").Clicked() {
+			c.After(func() { m.exportProfileYAML(prof) })
+		}
+		items.Separator()
+		if items.Item("Delete").Clicked() {
+			c.After(func() {
+				if err := m.App.DeleteProfile(prof.ID); err != nil {
+					m.Toaster.Show("Delete Failed", err.Error(), ui.ToastError)
+					return
+				}
+				m.Toaster.Show("Profile Deleted", prof.Name, ui.ToastInfo)
+			})
+		}
+	})
+}
+
+func formatUpdateInterval(minutes int) string {
+	if minutes <= 0 {
+		return "Off"
+	}
+	if minutes%1440 == 0 {
+		return fmt.Sprintf("%dd", minutes/1440)
+	}
+	if minutes%60 == 0 {
+		return fmt.Sprintf("%dh", minutes/60)
+	}
+	return fmt.Sprintf("%dm", minutes)
 }
 
 func (m *Model) profileEditModal(c ui.C) {
 	if !m.EditModalOpen {
 		return
 	}
+	m.syncProfileEditorSnapshots()
 	ui.ModalWith(c, &m.EditModalOpen, "Edit Profile YAML", ui.ModalSpec{
-		Description: "Changes are validated as YAML before saving.",
-		Width:       640,
+		Description: "Line numbers, YAML syntax highlighting, and Find & Replace (Ctrl+F / Ctrl+H). Validated before saving.",
+		Width:       780,
 	}, func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			if m.EditProfileName != "" {
-				ui.Text(c, m.EditProfileName).FillWidth().FontSize(13).Bold().Ellipsis()
+			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				if m.EditProfileName != "" {
+					ui.Text(c, m.EditProfileName).FontSize(13).Bold().Ellipsis().Grow(1)
+				} else {
+					ui.Spacer(c)
+				}
+				lines := strings.Count(m.EditYAML, "\n") + 1
+				ui.Text(c, fmt.Sprintf("%d lines", lines)).FontSize(11).Muted().Mono()
+				if ui.Button(c, "Find").Icon(IconSearch).Outline().XSmall().Clicked() {
+					m.openFindBar(false)
+				}
+				if ui.Button(c, "Replace").Outline().XSmall().Clicked() {
+					m.openFindBar(true)
+				}
+			})
+			if m.EditFindOpen {
+				codeeditor.FindBarView(c, "Find and Replace", &m.EditFind).FillWidth()
 			}
-			ui.TextArea(c, &m.EditYAML, "Profile YAML", "").FillWidth().Height(320)
+			codeeditor.View(c, "Profile YAML", &m.EditCode).FillWidth().Height(400)
 		})
 	}, func() {
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Justify(ui.End).Children(func() {
+			m.paintToasts(c, 1)
 			if ui.Button(c, "Cancel").Outline().Clicked() {
 				m.EditModalOpen = false
 			}
 			if ui.Button(c, "Save YAML").Clicked() {
-				if err := m.App.SaveProfileYAML(m.EditProfileID, m.EditYAML); err != nil {
-					m.Toaster.Show("Save Failed", err.Error(), ui.ToastError)
+				content := m.EditYAML
+				if m.EditDoc != nil {
+					content = m.EditDoc.String()
+					m.EditYAML = content
+				}
+				if err := m.App.SaveProfileYAML(m.EditProfileID, content); err != nil {
+					c.After(func() { m.Toaster.Show("Save Failed", err.Error(), ui.ToastError) })
 					return
 				}
 				m.EditModalOpen = false
 				m.Toaster.Show("Saved", m.EditProfileName, ui.ToastSuccess)
+			}
+		})
+	})
+}
+
+func (m *Model) profileScheduleModal(c ui.C) {
+	if !m.ScheduleModalOpen {
+		return
+	}
+	ui.ModalWith(c, &m.ScheduleModalOpen, "Profile Auto-Update Schedule", ui.ModalSpec{
+		Description: "Set interval in minutes (0 disables automatic background updates).",
+		Width:       460,
+	}, func() {
+		ui.Column(c).FillWidth().Gap(10).Children(func() {
+			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(c, "Profile Name").FontSize(13).Width(110)
+				ui.TextField(c, &m.ScheduleName, "Profile Name", "My Subscription").Grow(1)
+			})
+			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(c, "Interval (min)").FontSize(13).Width(110)
+				ui.TextField(c, &m.ScheduleMinutesStr, "Update interval in minutes", "0").Width(120)
+				ui.Spacer(c)
+			})
+			ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+				for _, preset := range []struct {
+					label string
+					mins  string
+				}{
+					{"Off", "0"},
+					{"1h", "60"},
+					{"6h", "360"},
+					{"12h", "720"},
+					{"24h", "1440"},
+				} {
+					if ui.Button(c, preset.label).Outline().XSmall().Clicked() {
+						m.ScheduleMinutesStr = preset.mins
+					}
+				}
+			})
+		})
+	}, func() {
+		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Justify(ui.End).Children(func() {
+			m.paintToasts(c, 1)
+			if ui.Button(c, "Cancel").Outline().Clicked() {
+				m.ScheduleModalOpen = false
+			}
+			if ui.Button(c, "Save Schedule").Clicked() {
+				mins, err := strconv.Atoi(strings.TrimSpace(m.ScheduleMinutesStr))
+				if err != nil || mins < 0 {
+					c.After(func() { m.Toaster.Show("Invalid Interval", "Enter a non-negative number of minutes.", ui.ToastError) })
+					return
+				}
+				if err := m.App.UpdateProfileSchedule(m.ScheduleProfileID, m.ScheduleName, mins); err != nil {
+					c.After(func() { m.Toaster.Show("Update Schedule Failed", err.Error(), ui.ToastError) })
+					return
+				}
+				m.ScheduleModalOpen = false
+				m.Toaster.Show("Schedule Saved", formatUpdateInterval(mins), ui.ToastSuccess)
 			}
 		})
 	})
