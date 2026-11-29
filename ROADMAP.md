@@ -145,8 +145,19 @@
 - **权限、状态与转发**：Shine 保持普通权限，仅测试侧车提权；窗口显示选用 Named Pipe，系统返回的管道服务端 PID 与侧车一致。TUN 页与侧边栏在核心确认开启后显示 `Active` / `Active · gVisor`，8 秒后仍与 `/configs` 一致。绑定 TUN 源地址的真实 TCP 请求取到本地测试响应，发往 TUN 对端的 UDP DNS A 查询到达回环解析器并返回预期记录。
 - **启用失败**：用无效的 `tun.dns-mode` 分别验证启动和热重载。期望值仍为开启，`/configs` 报告 TUN 关闭，核心继续运行；页面显示 `Failed` 和持久错误说明，并弹出 `TUN Enable Failed`，热重载不再误报 `Config Reloaded`。
 - **关闭、停核与清理**：关闭 TUN 后显示 `Inactive`，独立核对侧车 PID 不变、配置与实际状态均为关闭。重新启用后点击 `Stop Core`，侧车退出，临时网卡及路由消失。此前同一隔离场景也验证过仅终止测试侧车后的恢复，最终构建未重跑该路径。测试进程、监听、临时构建及截图已清理；宿主机网卡、路由、DNS、WinINet、自启动和原有 Mihomo 均与验收前一致。
-- **自动化回归**：[TUN 状态测试](internal/state/phase2_test.go#L286)覆盖控制器先就绪、启动期间改为关闭，以及查询缺少字段或不可用时提示 `TUN Status Unverified`。全量 `go test -count=1 ./...`、`internal/state` 与 `internal/mihomo` 的竞态测试、`go vet ./...` 和 `viva vet` 均通过。
-- **尚未验证**：真实 UAC 拒绝（本机提权未弹出同意对话框，未修改 UAC 策略）、Auto Route、Strict Route，以及系统 DNS 接管与恢复。以上结果不代表 Phase 2.4 全量通过。
+- **自动化回归**：[TUN 状态测试](internal/state/phase2_test.go#L310)覆盖控制器先就绪、启动期间改为关闭，以及查询缺少字段或不可用时提示 `TUN Status Unverified`。全量 `go test -count=1 ./...`、`internal/state` 与 `internal/mihomo` 的竞态测试、`go vet ./...` 和 `viva vet` 均通过。
+
+**Windows 沙盒补验（2026-11-28）**：原生 Release，托管官方 Mihomo `v1.19.34`。UAC 策略仅在临时沙盒内设置，验证的是普通桌面上的真实 UAC 提示，未验证安全桌面。宿主 UAC 与网络设置未改动，测试沙盒和临时产物已清理。
+
+- **UAC 延迟同意通过**：旧版将弹窗等待计入 Shine 的 10 秒启动预算，晚点同意会超时。修复后 Shine 等待 UAC 选择不设截止时间，同意后仍分别限时等待内核就绪（8 秒）和 TUN 激活（5 秒）。实测等待 **175.4 秒**后点「是」，Shine 保持普通权限，仅 Mihomo 侧车提权；截图确认界面显示 `Active · gVisor`，回环控制器 `/configs` 返回 `tun.enable: true`。[等待回归测试](internal/state/phase2_test.go#L286)覆盖无截止时间和取消传递；修复后全量 Go 测试、`go vet` 和 `viva vet` 通过。
+- **UAC 拒绝通过**：点「否」后显示 `TUN Elevation Canceled` 和 `Actual (Core): Failed`，保留开启的期望值，原运行配置恢复，无侧车残留，路由和 DNS 未变。
+- **Auto Route / Strict Route**：开启 Auto Route 时，系统选中 TUN 路由，普通 TCP HTTP 请求实际经过测试代理；关闭后默认路由回到原网卡。Auto Route 开启时，Strict Route 阻断本次受控的非 TUN UDP/53 探针，显式查询 TUN DNS 仍正常；强制退出测试侧车后，网卡、路由、DNS 设置和探针均恢复。该测试不证明 Strict Route 能阻断所有类型的流量。
+
+**系统 DNS 对照复验（2026-11-28，Windows Sandbox `28000.2956`）**：原生 Release + 官方 Mihomo `v1.19.34`，未预先修改沙盒网卡的 DNS 设置。
+
+- **未启动 Shine / Mihomo**：沙盒已有 7 条 `dnsrslvr.dll` 崩溃记录（`0xC0000005`）。未经 Windows DNS 客户端、直接发往回环测试解析器的 UDP 查询返回 `192.0.2.123`；`Resolve-DnsName -Server 127.0.0.1` 查询测试域名却报 RPC `1722`，运行内核但关闭 TUN 时仍可复现。部分公共域名可正常解析。
+- **TUN 开启**：关闭和开启两次启动的原生界面分别显示 `Inactive` 和 `Active · gVisor`（Auto Route 开、Strict Route 关），TUN 网卡的 DNS 为 `198.18.0.2`。直接发往该地址的 UDP 查询到达测试解析器并返回 `192.0.2.123`；不指定服务器的 `Resolve-DnsName` 报 `1722`，Winsock 默认解析报 `11002`，测试解析器均未收到对应查询。
+- **退出与结论**：退出后 IPv4 默认路由和网卡 DNS 设置均回到基线，公共域名可解析；沙盒和临时文件已清理，宿主设置未改动。沙盒的 DNS 客户端在应用启动前已异常，现有结果不足以认定 Shine 有缺陷，也不能算系统 DNS 接管通过。Phase 2.4 保持未完成；下一步在 DNS 基线正常的独立 Windows 虚拟机复验，以不指定服务器的系统查询拿到预期记录、且测试解析器收到同一查询为通过条件。
 
 ## Phase 3：进阶定制、资源管理与内核运维
 
