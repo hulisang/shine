@@ -110,22 +110,23 @@ func (s *AppState) ToggleSysProxy() {
 }
 
 // SaveSysProxySettings saves the draft and reapplies it only to a verified managed listener.
-func (s *AppState) SaveSysProxySettings(host string, bypass []string) {
+func (s *AppState) SaveSysProxySettings(host string, bypass []string) bool {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	if s.shutdownDone != nil {
-		return
+		return false
 	}
 	if err := s.saveProxyPreferencesLocked(func(c *config.SysProxyConfig) {
 		c.Host, c.Bypass = host, bypass
 	}); err != nil {
 		s.PushToast("Save System Proxy", err.Error(), ui.ToastError)
-		return
+		return false
 	}
 	s.PushToast("System Proxy", "Settings saved.", ui.ToastSuccess)
 	if s.coreTask == nil {
 		s.applyRequestedProxyLocked()
 	}
+	return true
 }
 
 func (s *AppState) applyRequestedProxyLocked() {
@@ -134,7 +135,7 @@ func (s *AppState) applyRequestedProxyLocked() {
 		return
 	}
 	st := s.manager.Status()
-	if s.managedSession == 0 || st.State != mihomo.StateRunning || st.Session != s.managedSession {
+	if s.managedSession == 0 || st.State != mihomo.StateRunning || st.Session != s.managedSession || st.PID <= 0 {
 		return
 	}
 	port := s.managedProxyPort
@@ -146,7 +147,7 @@ func (s *AppState) applyRequestedProxyLocked() {
 		return
 	}
 	live := s.manager.Status()
-	if live.State != mihomo.StateRunning || live.Session != st.Session || live.PID != st.PID {
+	if live.State != mihomo.StateRunning || live.Session != st.Session {
 		return
 	}
 	err = s.Platform.ApplySysProxy(sys.SysProxySpec{Enabled: true, Host: cfg.Host, Port: port, Bypass: cfg.Bypass})

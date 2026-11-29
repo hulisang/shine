@@ -59,9 +59,7 @@ func main() {
 				RGBA: sys.RenderShineIcon(32),
 			},
 			OnClick: func(_ app.StatusClick) {
-				if mainWin != nil {
-					mainWin.Show()
-				}
+				mainWin.Show()
 			},
 			Menu: func() []app.MenuItem {
 				cfg := appState.Store.Config()
@@ -77,9 +75,7 @@ func main() {
 						ID:    "show",
 						Title: "Show Shine",
 						OnSelect: func() {
-							if mainWin != nil {
-								mainWin.Show()
-							}
+							mainWin.Show()
 						},
 					},
 					{Separator: true},

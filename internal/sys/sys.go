@@ -3,6 +3,11 @@ package sys
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"time"
 )
 
 // ErrSysProxyChanged indicates that another actor changed a value Shine owned.
@@ -31,4 +36,30 @@ type Platform interface {
 // Default returns the native Platform implementation for the current OS.
 func Default() Platform {
 	return newPlatform()
+}
+
+func checkLoopbackListener(ctx context.Context, host string, port int) error {
+	if port < 1 || port > 65535 {
+		return errors.New("invalid proxy listener port")
+	}
+	host = strings.TrimSpace(host)
+	if host == "" || strings.EqualFold(host, "localhost") {
+		host = "127.0.0.1"
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return errors.New("proxy listener must use a loopback IP or localhost")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	network := "tcp4"
+	if ip.To4() == nil {
+		network = "tcp6"
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return fmt.Errorf("connect proxy listener: %w", err)
+	}
+	conn.Close()
+	return nil
 }

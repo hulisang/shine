@@ -70,15 +70,11 @@ func (m *Model) pageSysProxy(c ui.C) {
 
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
 					if ui.Button(c, "Save & Apply").Clicked() {
-						lines := parseLines(m.SysProxyBypass)
-						if len(lines) == 0 {
-							lines = config.DefaultBypass()
+						if m.App.SaveSysProxySettings(strings.TrimSpace(m.SysProxyHost), parseLines(m.SysProxyBypass)) {
+							saved := m.App.Store.Config().SysProxy
+							m.SysProxyHost = saved.Host
+							m.SysProxyBypass = strings.Join(saved.Bypass, "\n")
 						}
-						host := strings.TrimSpace(m.SysProxyHost)
-						if host == "" {
-							host = "127.0.0.1"
-						}
-						m.App.SaveSysProxySettings(host, lines)
 					}
 				})
 			})

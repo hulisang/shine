@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"strconv"
@@ -21,12 +20,13 @@ func stringProxyValue(s string) proxyValue {
 	for i, v := range u {
 		binary.LittleEndian.PutUint16(b[i*2:], v)
 	}
-	return proxyValue{true, 1, b}
+	return proxyValue{Exists: true, Type: 1, Data: b}
 }
+
 func dwordProxyValue(v uint32) proxyValue {
 	b := make([]byte, 4)
 	binary.LittleEndian.PutUint32(b, v)
-	return proxyValue{true, 4, b}
+	return proxyValue{Exists: true, Type: 4, Data: b}
 }
 
 var proxyNames = []string{"ProxyServer", "ProxyOverride", "ProxyEnable"}
@@ -44,20 +44,23 @@ func sameValue(a, b proxyValue) bool {
 type proxyField struct {
 	Original proxyValue  `json:"original"`
 	Current  proxyValue  `json:"current"`
-	Pending  *proxyValue `json:"pending"`
+	Pending  *proxyValue `json:"pending,omitempty"`
 	Owned    bool        `json:"owned"`
 }
+
 type proxyJournal struct {
 	Version  int                    `json:"version"`
 	Fields   map[string]*proxyField `json:"fields"`
 	Refresh  bool                   `json:"refresh"`
 	Conflict bool                   `json:"conflict"`
 }
+
 type proxyBackend interface {
 	read(string) (proxyValue, error)
 	write(string, proxyValue) error
 	refresh() error
 }
+
 type proxyStore interface {
 	lock() error
 	unlock() error
@@ -65,6 +68,7 @@ type proxyStore interface {
 	save([]byte) error
 	remove() error
 }
+
 type proxyController struct {
 	mu      sync.Mutex
 	backend proxyBackend
@@ -73,74 +77,36 @@ type proxyController struct {
 }
 
 func (c *proxyController) save(j *proxyJournal) error {
-	b, e := json.Marshal(j)
-	if e != nil {
-		return e
+	b, err := json.Marshal(j)
+	if err != nil {
+		return err
 	}
 	return c.store.save(b)
 }
+
 func (c *proxyController) load() (*proxyJournal, error) {
-	b, e := c.store.load()
-	if errors.Is(e, os.ErrNotExist) {
+	b, err := c.store.load()
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	if e != nil {
-		return nil, e
-	}
-	// All fields are required: accepting a truncated object could restore zero values.
-	var raw map[string]json.RawMessage
-	if e = json.Unmarshal(b, &raw); e != nil || raw == nil {
-		return nil, errors.New("invalid proxy recovery journal")
-	}
-	for _, key := range []string{"version", "fields", "refresh", "conflict"} {
-		if len(raw[key]) == 0 || bytes.Equal(raw[key], []byte("null")) {
-			return nil, errors.New("incomplete proxy recovery journal")
-		}
-	}
-	var fields map[string]map[string]json.RawMessage
-	if e = json.Unmarshal(raw["fields"], &fields); e != nil {
-		return nil, errors.New("invalid proxy recovery fields")
-	}
-	for _, name := range proxyNames {
-		field := fields[name]
-		for _, key := range []string{"original", "current", "pending", "owned"} {
-			if len(field[key]) == 0 {
-				return nil, errors.New("incomplete proxy recovery field")
-			}
-		}
-		for _, key := range []string{"original", "current"} {
-			var value map[string]json.RawMessage
-			if json.Unmarshal(field[key], &value) != nil || len(value["exists"]) == 0 || len(value["type"]) == 0 || len(value["data"]) == 0 {
-				return nil, errors.New("incomplete proxy recovery value")
-			}
-		}
-		if !bytes.Equal(field["pending"], []byte("null")) {
-			var value map[string]json.RawMessage
-			if json.Unmarshal(field["pending"], &value) != nil || len(value["exists"]) == 0 || len(value["type"]) == 0 || len(value["data"]) == 0 {
-				return nil, errors.New("incomplete pending proxy value")
-			}
-		}
+	if err != nil {
+		return nil, err
 	}
 	var j proxyJournal
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if e = d.Decode(&j); e != nil {
-		return nil, fmt.Errorf("invalid proxy recovery journal: %w", e)
-	}
-	var extra any
-	if e = d.Decode(&extra); !errors.Is(e, io.EOF) {
-		return nil, errors.New("invalid trailing proxy journal data")
+	if err := json.Unmarshal(b, &j); err != nil {
+		return nil, fmt.Errorf("invalid proxy journal: %w", err)
 	}
 	if j.Version != 1 || len(j.Fields) != len(proxyNames) {
-		return nil, errors.New("invalid proxy recovery journal")
+		return nil, errors.New("invalid proxy journal")
 	}
 	for _, n := range proxyNames {
 		if j.Fields[n] == nil {
-			return nil, errors.New("invalid proxy recovery journal fields")
+			return nil, errors.New("incomplete proxy journal")
 		}
 	}
 	return &j, nil
 }
+
 func (c *proxyController) begin() error {
 	if c.owned {
 		return nil
@@ -151,6 +117,7 @@ func (c *proxyController) begin() error {
 	c.owned = true
 	return nil
 }
+
 func (c *proxyController) end() error {
 	if !c.owned {
 		return nil
@@ -158,16 +125,18 @@ func (c *proxyController) end() error {
 	c.owned = false
 	return c.store.unlock()
 }
-func (c *proxyController) apply(spec SysProxySpec) (err error) {
+
+func (c *proxyController) apply(spec SysProxySpec) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	if !spec.Enabled {
 		if !c.owned {
 			return nil
 		}
-		j, e := c.load()
-		if e != nil {
-			return e
+		j, err := c.load()
+		if err != nil {
+			return err
 		}
 		if j == nil {
 			return c.end()
@@ -180,6 +149,7 @@ func (c *proxyController) apply(spec SysProxySpec) (err error) {
 		}
 		return err
 	}
+
 	host := strings.TrimSpace(spec.Host)
 	if host == "" || strings.EqualFold(host, "localhost") {
 		host = "127.0.0.1"
@@ -188,214 +158,223 @@ func (c *proxyController) apply(spec SysProxySpec) (err error) {
 		return errors.New("invalid system proxy port")
 	}
 	server := net.JoinHostPort(host, strconv.Itoa(spec.Port))
-	desired := map[string]proxyValue{"ProxyServer": stringProxyValue(server), "ProxyOverride": stringProxyValue(strings.Join(spec.Bypass, ";")), "ProxyEnable": dwordProxyValue(1)}
+	desired := map[string]proxyValue{
+		"ProxyServer":   stringProxyValue(server),
+		"ProxyOverride": stringProxyValue(strings.Join(spec.Bypass, ";")),
+		"ProxyEnable":   dwordProxyValue(1),
+	}
+
 	wasOwned := c.owned
-	if err = c.begin(); err != nil {
+	if err := c.begin(); err != nil {
 		return err
 	}
-	j, e := c.load()
-	if e != nil {
+	j, err := c.load()
+	if err != nil {
 		if !wasOwned {
 			_ = c.end()
 		}
-		return e
+		return err
 	}
-	if !wasOwned && j != nil {
-		if recoveryErr := c.restore(j); recoveryErr != nil {
-			if unlockErr := c.end(); unlockErr != nil {
-				if errors.Is(recoveryErr, ErrSysProxyChanged) {
-					recoveryErr = nil
-				}
-				return errors.Join(recoveryErr, fmt.Errorf("unlock system proxy: %w", unlockErr))
+	if j != nil && (!wasOwned || j.Refresh || j.Conflict || hasPending(j)) {
+		if recErr := c.restore(j); recErr != nil {
+			if !wasOwned || errors.Is(recErr, ErrSysProxyChanged) {
+				_ = c.end()
 			}
-			return recoveryErr
+			return recErr
 		}
 		j = nil
 	}
 	if j == nil {
-		j = &proxyJournal{Version: 1, Fields: map[string]*proxyField{}}
+		j = &proxyJournal{Version: 1, Fields: make(map[string]*proxyField, len(proxyNames))}
 		for _, n := range proxyNames {
-			v, e := c.backend.read(n)
-			if e != nil {
+			v, err := c.backend.read(n)
+			if err != nil {
 				_ = c.end()
-				return e
+				return err
 			}
 			j.Fields[n] = &proxyField{Original: v, Current: v}
 		}
-		if e = c.save(j); e != nil {
-			_ = c.end()
-			return e
-		}
 	}
+
+	// Verify all current registry values match what we last wrote before mutating pending
+	// state, and record all pending writes in one pre-write snapshot.
+	var toWrite []string
 	for _, n := range proxyNames {
 		f := j.Fields[n]
-		v, e := c.backend.read(n)
-		if e != nil {
-			err = e
-			break
+		cur, err := c.backend.read(n)
+		if err != nil {
+			if !wasOwned {
+				_ = c.end()
+			}
+			return err
 		}
-		if !sameValue(v, f.Current) {
-			err = fmt.Errorf("%w: %s", ErrSysProxyChanged, n)
-			break
+		if !sameValue(cur, f.Current) {
+			j.Conflict = true
+			_ = c.save(j)
+			rollback := c.restore(j)
+			if rollback == nil || errors.Is(rollback, ErrSysProxyChanged) {
+				_ = c.end()
+				return errors.Join(fmt.Errorf("%w: %s", ErrSysProxyChanged, n), rollback)
+			}
+			// Rollback failed to finish restoring remaining owned keys, so the lock and
+			// journal (with Conflict=true) remain held for retry; do not wrap ErrSysProxyChanged.
+			return fmt.Errorf("rollback after external system proxy change (%s): %w", n, rollback)
 		}
+		if !sameValue(cur, desired[n]) {
+			toWrite = append(toWrite, n)
+		}
+	}
+	for _, n := range toWrite {
 		target := desired[n]
-		if sameValue(v, target) {
-			continue
-		}
-		f.Pending = &target
+		j.Fields[n].Pending = &target
 		j.Refresh = true
-		if e = c.save(j); e != nil {
-			err = e
-			break
+	}
+	if err := c.save(j); err != nil {
+		if !wasOwned {
+			_ = c.end()
 		}
-		if e = c.backend.write(n, target); e != nil {
-			err = e
+		return err
+	}
+
+	var applyErr error
+	for _, n := range toWrite {
+		f := j.Fields[n]
+		target := *f.Pending
+		if err := c.backend.write(n, target); err != nil {
+			applyErr = err
 			break
 		}
 		f.Current = target
-		f.Owned = true
+		f.Owned = !sameValue(target, f.Original)
 		f.Pending = nil
-		if e = c.save(j); e != nil {
-			err = e
-			break
-		}
 	}
-	if err == nil {
-		if e = c.backend.refresh(); e != nil {
-			err = e
+	if applyErr == nil && j.Refresh {
+		if err := c.backend.refresh(); err != nil {
+			applyErr = err
 		} else {
 			j.Refresh = false
-			err = c.save(j)
 		}
 	}
-	if err != nil {
+	if applyErr == nil {
+		applyErr = c.save(j)
+	}
+	if applyErr != nil {
 		rollback := c.restore(j)
-		if rollback != nil && !errors.Is(rollback, ErrSysProxyChanged) {
-			err = rollback
-		} else {
-			err = errors.Join(err, rollback)
-		}
 		if rollback == nil || errors.Is(rollback, ErrSysProxyChanged) {
-			if unlockErr := c.end(); unlockErr != nil {
-				return fmt.Errorf("unlock system proxy: %w", unlockErr)
-			}
+			_ = c.end()
 		}
+		return errors.Join(applyErr, rollback)
 	}
-	return err
+	return nil
 }
+
 func (c *proxyController) recover() (err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.owned {
 		return errors.New("cannot recover while proxy is owned")
 	}
-	if e := c.begin(); e != nil {
-		return e
+	if err := c.begin(); err != nil {
+		return err
 	}
 	defer func() {
 		if unlockErr := c.end(); unlockErr != nil {
-			if errors.Is(err, ErrSysProxyChanged) {
-				err = nil
-			}
 			err = errors.Join(err, fmt.Errorf("unlock system proxy: %w", unlockErr))
 		}
 	}()
-	j, e := c.load()
-	if e != nil || j == nil {
-		return e
+	j, err := c.load()
+	if err != nil || j == nil {
+		return err
 	}
 	return c.restore(j)
 }
+
+func hasPending(j *proxyJournal) bool {
+	for _, n := range proxyNames {
+		if j.Fields[n] != nil && j.Fields[n].Pending != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *proxyController) restore(j *proxyJournal) error {
-	var errs []error
-	serverChanged := false
-	// Resolve pending intent before deciding what is still ours.
+	// Resolve any pending writes from an interrupted apply or restore.
 	for _, n := range proxyNames {
 		f := j.Fields[n]
 		if f.Pending == nil {
 			continue
 		}
-		v, e := c.backend.read(n)
-		if e != nil {
-			return e
+		cur, err := c.backend.read(n)
+		if err != nil {
+			return err
 		}
-		if sameValue(v, *f.Pending) {
+		if sameValue(cur, *f.Pending) {
 			f.Current = *f.Pending
 			f.Owned = !sameValue(f.Current, f.Original)
-		} else if !sameValue(v, f.Current) {
-			f.Owned = true
-		}
-		f.Pending = nil
-		if e = c.save(j); e != nil {
-			return e
-		}
-	}
-	server := j.Fields["ProxyServer"]
-	actual, e := c.backend.read("ProxyServer")
-	if e != nil {
-		return e
-	}
-	if !sameValue(actual, server.Current) {
-		serverChanged = true
-	}
-	for _, n := range proxyNames {
-		f := j.Fields[n]
-		v, e := c.backend.read(n)
-		if e != nil {
-			errs = append(errs, e)
-			continue
-		}
-		if !sameValue(v, f.Current) || f.Owned && n == "ProxyEnable" && serverChanged {
+		} else if !sameValue(cur, f.Current) {
 			f.Owned = false
 			j.Conflict = true
-			if e = c.save(j); e != nil {
-				return errors.Join(append(errs, e)...)
-			}
+		}
+		f.Pending = nil
+	}
+
+	actualServer, err := c.backend.read("ProxyServer")
+	if err != nil {
+		return err
+	}
+	serverChanged := !sameValue(actualServer, j.Fields["ProxyServer"].Current)
+
+	var errs []error
+	var toRestore []string
+	for _, n := range proxyNames {
+		f := j.Fields[n]
+		cur, err := c.backend.read(n)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if f.Owned && (!sameValue(cur, f.Current) || (n == "ProxyEnable" && serverChanged)) {
+			f.Owned = false
+			j.Conflict = true
 			continue
 		}
 		if !f.Owned {
 			continue
 		}
-		target := f.Original
-		f.Pending = &target
+		orig := f.Original
+		f.Pending = &orig
 		j.Refresh = true
-		if e = c.save(j); e != nil {
-			return errors.Join(append(errs, e)...)
+		toRestore = append(toRestore, n)
+	}
+	if len(toRestore) > 0 {
+		if err := c.save(j); err != nil {
+			return errors.Join(append(errs, err)...)
 		}
-		if e = c.backend.write(n, target); e != nil {
-			errs = append(errs, e)
+	}
+	for _, n := range toRestore {
+		f := j.Fields[n]
+		if err := c.backend.write(n, f.Original); err != nil {
+			errs = append(errs, err)
 			continue
 		}
-		f.Current = target
+		f.Current = f.Original
 		f.Owned = false
 		f.Pending = nil
-		if e = c.save(j); e != nil {
-			return errors.Join(append(errs, e)...)
-		}
 	}
 	if j.Refresh {
-		if e = c.backend.refresh(); e != nil {
-			errs = append(errs, e)
+		if err := c.backend.refresh(); err != nil {
+			errs = append(errs, err)
 		} else {
 			j.Refresh = false
-			if e = c.save(j); e != nil {
-				return errors.Join(append(errs, e)...)
-			}
 		}
-	}
-	for _, f := range j.Fields {
-		if f.Owned || f.Pending != nil {
-			return errors.Join(errs...)
-		}
-	}
-	if j.Refresh {
-		return errors.Join(errs...)
-	}
-	if e = c.store.remove(); e != nil {
-		errs = append(errs, e)
 	}
 	if len(errs) > 0 {
+		_ = c.save(j)
 		return errors.Join(errs...)
+	}
+	if err := c.store.remove(); err != nil {
+		return err
 	}
 	if j.Conflict {
 		return ErrSysProxyChanged

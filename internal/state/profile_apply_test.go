@@ -157,7 +157,15 @@ func (m *applyCore) startSidecar(ctx context.Context, elevated bool) (*mihomo.Cl
 	m.status = mihomo.StatusSnapshot{State: mihomo.StateRunning, PID: 1024, Elevated: elevated, Session: m.status.Session + 1}
 	return m.client, mihomo.VersionInfo{}, nil
 }
-func (m *applyCore) ConnectExternal(context.Context, mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error) {
+func (m *applyCore) ConnectExternal(ctx context.Context, _ mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error) {
+	if m.startEntered != nil {
+		close(m.startEntered)
+		select {
+		case <-m.startRelease:
+		case <-ctx.Done():
+			return nil, mihomo.VersionInfo{}, ctx.Err()
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.status = mihomo.StatusSnapshot{State: mihomo.StateExternal, Session: m.status.Session + 1}
@@ -242,7 +250,7 @@ func assertApplied(t *testing.T, s *AppState, p config.ProfileMeta) {
 	t.Helper()
 	applyDrain(s)
 	got := s.ProfileApply
-	if !got.Applied || got.ID != p.ID || got.Name != p.Name || got.UpdatedAt.IsZero() || got.Pending || got.Uncertain {
+	if !got.Applied || got.ID != p.ID || got.Name != p.Name || got.UpdatedAt.IsZero() || got.Pending {
 		t.Fatalf("applied snapshot = %+v, want %s", got, p.ID)
 	}
 }
@@ -313,7 +321,7 @@ func TestProfileApplyRejectionPreservesAppliedAndRuntime(t *testing.T) {
 	}
 	waitApply(t, s)
 	applyDrain(s)
-	if got := s.ProfileApply; !got.Applied || got.ID != old.ID || !got.UpdatedAt.Equal(old.UpdatedAt) || got.LastError == "" || got.Uncertain {
+	if got := s.ProfileApply; !got.Applied || got.ID != old.ID || !got.UpdatedAt.Equal(old.UpdatedAt) || got.LastError == "" {
 		t.Fatalf("same-ID rejection snapshot = %+v", got)
 	}
 	if readRuntime(t, s) != before {
@@ -322,7 +330,7 @@ func TestProfileApplyRejectionPreservesAppliedAndRuntime(t *testing.T) {
 	s.ActivateProfile(b.ID)
 	waitApply(t, s)
 	applyDrain(s)
-	if got := s.ProfileApply; !got.Applied || got.ID != a.ID || got.LastError == "" || got.Uncertain {
+	if got := s.ProfileApply; !got.Applied || got.ID != a.ID || got.LastError == "" {
 		t.Fatalf("stale applied snapshot = %+v", got)
 	}
 	if readRuntime(t, s) != before {
@@ -718,7 +726,7 @@ func TestSubscriptionUpdateInactiveProfileDoesNotReloadCore(t *testing.T) {
 	}
 }
 
-func TestProfileApplyAmbiguousBlocksUntilRestart(t *testing.T) {
+func TestProfileApplyTransientErrorAllowsRetry(t *testing.T) {
 	s, _, h := newApplyTest(t)
 	a := makeProfile(t, s, "alpha")
 	b := makeProfile(t, s, "bravo")
@@ -726,28 +734,50 @@ func TestProfileApplyAmbiguousBlocksUntilRestart(t *testing.T) {
 	s.ActivateProfile(a.ID)
 	waitApply(t, s)
 	assertApplied(t, s, a)
+	before := readRuntime(t, s)
+
 	h.setStatus(http.StatusInternalServerError)
 	s.ActivateProfile(b.ID)
 	waitApply(t, s)
 	applyDrain(s)
-	if got := s.ProfileApply; got.Applied || !got.Uncertain || got.LastError == "" {
-		t.Fatalf("ambiguous snapshot = %+v", got)
+	if got := s.ProfileApply; !got.Applied || got.ID != a.ID || got.LastError == "" {
+		t.Fatalf("transient failure snapshot = %+v, want previous applied %q with LastError", got, a.ID)
 	}
-	n := len(h.puts())
+	if readRuntime(t, s) != before {
+		t.Fatal("failed reload overwrote runtime file")
+	}
+
 	h.setStatus(http.StatusNoContent)
-	s.ActivateProfile(a.ID)
-	waitApply(t, s)
 	s.ReloadActiveProfileAsync()
 	waitApply(t, s)
-	if len(h.puts()) != n {
-		t.Fatal("ambiguous session issued another PUT")
+	assertApplied(t, s, b)
+	if !strings.Contains(readRuntime(t, s), "MATCH,bravo") {
+		t.Fatal("retry did not apply bravo without restarting core")
 	}
+}
+
+func TestProfileApplyWriteErrorStillUpdatesAppliedState(t *testing.T) {
+	s, _, _ := newApplyTest(t)
+	a := makeProfile(t, s, "alpha")
+	b := makeProfile(t, s, "bravo")
 	startApplyCore(t, s)
-	s.ReloadActiveProfileAsync()
-	waitApply(t, s)
 	assertApplied(t, s, a)
-	if len(h.puts()) != n+1 {
-		t.Fatal("restart did not unblock PUT")
+
+	// Force WriteRuntimeConfig to fail after core ReloadConfig succeeds.
+	rt := s.Store.RuntimeConfigPath()
+	if err := os.Remove(rt); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(rt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(rt) })
+
+	s.ActivateProfile(b.ID)
+	waitApply(t, s)
+	applyDrain(s)
+	if !s.ProfileApply.Applied || s.ProfileApply.ID != b.ID || s.ProfileApply.LastError == "" {
+		t.Fatalf("expected applied profile %q with disk write warning, got %+v", b.ID, s.ProfileApply)
 	}
 }
 
@@ -896,25 +926,6 @@ func TestProfileApplyInvalidRestartKeepsRunningConfig(t *testing.T) {
 	}
 	if s.CoreStatus.LastError == "" || readRuntime(t, s) != before {
 		t.Fatal("invalid restart was not reported or changed the working config")
-	}
-}
-
-func TestProfileApplyFailedStartupKeepsRuntime(t *testing.T) {
-	s, core, _ := newApplyTest(t)
-	makeProfile(t, s, "alpha")
-	if err := os.WriteFile(s.Store.RuntimeConfigPath(), []byte("old runtime\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	core.startErr = errors.New("start failed")
-	s.StartCoreAsync()
-	waitCoreTask(t, s)
-	waitApply(t, s)
-	b, err := os.ReadFile(s.Store.RuntimeConfigPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(b) != "old runtime\n" {
-		t.Fatalf("failed startup replaced runtime: %q", b)
 	}
 }
 

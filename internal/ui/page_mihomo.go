@@ -97,8 +97,7 @@ func (m *Model) pageMihomo(c ui.C) {
 					})
 					ext := m.App.Cfg.Core.ExternalMode
 					if ui.Switch(c, &ext, "").Label("External controller mode").Changed() {
-						_ = m.App.Store.Update(func(cfg *config.AppConfig) { cfg.Core.ExternalMode = ext })
-						m.App.Cfg = m.App.Store.Config()
+						m.updateConfig("Save Core Settings Failed", func(cfg *config.AppConfig) { cfg.Core.ExternalMode = ext })
 					}
 				})
 
@@ -109,8 +108,7 @@ func (m *Model) pageMihomo(c ui.C) {
 					})
 					useIPC := m.App.Cfg.Core.UseIPC
 					if ui.Switch(c, &useIPC, "").Label("Prefer Native IPC").Changed() {
-						_ = m.App.Store.Update(func(cfg *config.AppConfig) { cfg.Core.UseIPC = useIPC })
-						m.App.Cfg = m.App.Store.Config()
+						m.updateConfig("Save Core Settings Failed", func(cfg *config.AppConfig) { cfg.Core.UseIPC = useIPC })
 					}
 				})
 
@@ -148,8 +146,7 @@ func (m *Model) pageMihomo(c ui.C) {
 					ui.Text(c, "Log Level").FontSize(13).Width(70)
 					lvl := m.App.EffectiveLogLevel()
 					if ui.Select(c, &lvl, logLevelSettings, nil).Placeholder("Log Level").Label("Log Level").Width(130).Changed() {
-						_ = m.App.Store.Update(func(cfg *config.AppConfig) { cfg.Core.SetLogLevel(lvl) })
-						m.App.Cfg = m.App.Store.Config()
+						m.App.SetLogLevel(lvl)
 					}
 				})
 
@@ -161,13 +158,11 @@ func (m *Model) pageMihomo(c ui.C) {
 				ui.Row(c).FillWidth().Gap(24).Items(ui.Center).Children(func() {
 					allowLAN := m.App.EffectiveAllowLAN()
 					if ui.Switch(c, &allowLAN, "Allow LAN").Changed() {
-						_ = m.App.Store.Update(func(cfg *config.AppConfig) { cfg.Core.SetAllowLAN(allowLAN) })
-						m.App.Cfg = m.App.Store.Config()
+						m.App.SetAllowLAN(allowLAN)
 					}
 					ipv6 := m.App.EffectiveIPv6()
 					if ui.Switch(c, &ipv6, "IPv6").Changed() {
-						_ = m.App.Store.Update(func(cfg *config.AppConfig) { cfg.Core.SetIPv6(ipv6) })
-						m.App.Cfg = m.App.Store.Config()
+						m.App.SetIPv6(ipv6)
 					}
 				})
 
@@ -178,15 +173,15 @@ func (m *Model) pageMihomo(c ui.C) {
 							m.Toaster.Show("Invalid Port", "Mixed port must be between 1 and 65535", ui.ToastError)
 							return
 						}
-						_ = m.App.Store.Update(func(cfg *config.AppConfig) {
+						if m.updateConfig("Save Core Settings Failed", func(cfg *config.AppConfig) {
 							cfg.Core.BinaryPath = strings.TrimSpace(m.CoreBinPath)
 							cfg.Core.ControllerAddr = strings.TrimSpace(m.CoreController)
 							cfg.Core.Secret = strings.TrimSpace(m.CoreSecret)
 							cfg.Core.MixedPort = port
 							cfg.Core.DelayTestURL = strings.TrimSpace(m.CoreDelayURL)
-						})
-						m.App.Cfg = m.App.Store.Config()
-						m.Toaster.Show("Saved", "Core settings updated", ui.ToastSuccess)
+						}) {
+							m.Toaster.Show("Saved", "Core settings updated", ui.ToastSuccess)
+						}
 					}
 				})
 			})

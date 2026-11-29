@@ -210,9 +210,6 @@ func (m *Model) profileApplyStatus() string {
 	} else if m.App.CoreStatus.State != mihomo.StateRunning {
 		status += " · Core offline"
 	}
-	if applied.Uncertain {
-		status += " · Apply state uncertain"
-	}
 	if applied.Pending {
 		status += " · Applying selected profile"
 	}
@@ -426,11 +423,8 @@ func (m *Model) profileEditModal(c ui.C) {
 				m.EditModalOpen = false
 			}
 			if ui.Button(c, "Save YAML").Clicked() {
-				content := m.EditYAML
-				if m.EditDoc != nil {
-					content = m.EditDoc.String()
-					m.EditYAML = content
-				}
+				content := m.EditDoc.String()
+				m.EditYAML = content
 				if err := m.App.SaveProfileYAML(m.EditProfileID, content); err != nil {
 					c.After(func() { m.Toaster.Show("Save Failed", err.Error(), ui.ToastError) })
 					return

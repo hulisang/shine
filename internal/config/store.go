@@ -206,6 +206,12 @@ type DNSSettings struct {
 	Hosts             map[string]string `json:"hosts,omitempty"`
 }
 
+func (d *DNSSettings) normalize() {
+	if d.EnhancedMode != "fake-ip" && d.EnhancedMode != "redir-host" {
+		d.EnhancedMode = "fake-ip"
+	}
+}
+
 // DefaultDNSSettings returns Sparkle-aligned initial DNS defaults (uncontrolled until opted in).
 func DefaultDNSSettings() DNSSettings {
 	return DNSSettings{
@@ -241,13 +247,10 @@ func (d DNSSettings) PatchMap() map[string]any {
 	if !d.Control {
 		return nil
 	}
-	mode := d.EnhancedMode
-	if mode != "fake-ip" && mode != "redir-host" {
-		mode = "fake-ip"
-	}
+	d.normalize()
 	dnsMap := map[string]any{
 		"enable":        d.Enable,
-		"enhanced-mode": mode,
+		"enhanced-mode": d.EnhancedMode,
 		"use-hosts":     d.UseHosts,
 	}
 	setOrDeleteList := func(m map[string]any, key string, items []string) {
@@ -408,25 +411,27 @@ func (t TUNSettings) clone() TUNSettings {
 	return t
 }
 
+func (t *TUNSettings) normalize() {
+	if t.Stack != "system" && t.Stack != "gvisor" && t.Stack != "mixed" {
+		t.Stack = "mixed"
+	}
+	t.Device = strings.TrimSpace(t.Device)
+	if t.Device == "" {
+		t.Device = "Mihomo"
+	}
+	if t.MTU <= 0 {
+		t.MTU = 9000
+	}
+}
+
 // ManagedFields converts TUNSettings into Layer 5 ManagedTUNFields.
 func (t TUNSettings) ManagedFields() ManagedTUNFields {
-	stack := t.Stack
-	if stack != "system" && stack != "gvisor" && stack != "mixed" {
-		stack = "mixed"
-	}
-	device := strings.TrimSpace(t.Device)
-	if device == "" {
-		device = "Mihomo"
-	}
-	mtu := t.MTU
-	if mtu <= 0 {
-		mtu = 9000
-	}
+	t.normalize()
 	return ManagedTUNFields{
 		Enable:      t.Enable,
-		Stack:       stack,
-		Device:      device,
-		MTU:         mtu,
+		Stack:       t.Stack,
+		Device:      t.Device,
+		MTU:         t.MTU,
 		AutoRoute:   t.AutoRoute,
 		StrictRoute: t.StrictRoute,
 		DNSHijack:   cleanStringLines(t.DNSHijack),
@@ -468,9 +473,6 @@ func (c AppConfig) UserPatchMap() map[string]any {
 
 // IsSiderCardHidden reports whether a sidebar card is currently hidden.
 func (c AppConfig) IsSiderCardHidden(id PageID) bool {
-	if id == PageSettings {
-		return false
-	}
 	for _, h := range c.HiddenSiderCards {
 		if h == id {
 			return true
@@ -755,18 +757,8 @@ func (c *AppConfig) normalize() {
 	if len(c.SysProxy.Bypass) == 0 {
 		c.SysProxy.Bypass = DefaultBypass()
 	}
-	if c.DNS.EnhancedMode != "fake-ip" && c.DNS.EnhancedMode != "redir-host" {
-		c.DNS.EnhancedMode = "fake-ip"
-	}
-	if c.TUN.Stack != "system" && c.TUN.Stack != "gvisor" && c.TUN.Stack != "mixed" {
-		c.TUN.Stack = "mixed"
-	}
-	if strings.TrimSpace(c.TUN.Device) == "" {
-		c.TUN.Device = "Mihomo"
-	}
-	if c.TUN.MTU <= 0 {
-		c.TUN.MTU = 9000
-	}
+	c.DNS.normalize()
+	c.TUN.normalize()
 	c.GlobalOverrides = dedupeStrings(c.GlobalOverrides)
 	for i := range c.Profiles {
 		c.Profiles[i].Overrides = dedupeStrings(c.Profiles[i].Overrides)
@@ -895,11 +887,7 @@ func (s *Store) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := s.configPath() + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.configPath())
+	return writeStaged(s.configPath(), data)
 }
 
 // NewID generates a compact random identifier for profiles.

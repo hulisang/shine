@@ -4,13 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"shine/internal/sys"
 )
 
 // CoreState describes the lifecycle state of the Mihomo core.
@@ -231,6 +236,14 @@ func (m *Manager) startSidecar(ctx context.Context, binaryPath, workDir, configP
 		m.mu.Unlock()
 		return nil, VersionInfo{}, err
 	}
+	if ep.IPCPath == "" && ep.Addr != "" && controllerPortOccupied(ep.Addr) {
+		err := fmt.Errorf("controller address %s is already in use", ep.Addr)
+		m.mu.Lock()
+		st.State, st.LastError, st.Elevated = StateError, err.Error(), false
+		m.status = st
+		m.mu.Unlock()
+		return nil, VersionInfo{}, err
+	}
 
 	var (
 		proc   sidecarProcess
@@ -274,50 +287,47 @@ func (m *Manager) startSidecar(ctx context.Context, binaryPath, workDir, configP
 	m.mu.Unlock()
 	go m.wait(child, output, cancelReady)
 
-	clients := []*Client{newClient(ep, proc.Pid())}
-	if ep.IPCPath != "" && ep.Addr != "" {
-		tcpFallback := ep
-		tcpFallback.IPCPath = ""
-		clients = append(clients, newClient(tcpFallback, proc.Pid()))
-	}
-	var active *Client
+	cli := NewClient(ep)
+	attached := false
 	defer func() {
-		for _, cli := range clients {
-			if cli != active {
-				cli.close()
-			}
+		if !attached {
+			cli.close()
 		}
 	}()
-	tcpAfter := time.Now().Add(time.Second)
 	ticker := time.NewTicker(180 * time.Millisecond)
 	defer ticker.Stop()
-	probeErrors := make([]error, len(clients))
+	var probeErr error
 	for readyCtx.Err() == nil {
-		for i, cli := range clients {
-			if i != 0 && time.Now().Before(tcpAfter) {
-				continue
-			}
-			probeCtx, pCancel := context.WithTimeout(readyCtx, 800*time.Millisecond)
-			ver, err := cli.Version(probeCtx)
-			pCancel()
-			if err == nil && strings.TrimSpace(ver.Version) == "" {
-				err = errors.New("mihomo controller returned no version")
-			}
-			if err != nil {
-				if readyCtx.Err() == nil {
-					probeErrors[i] = err
-				}
-				continue
-			}
+		probeCtx, pCancel := context.WithTimeout(readyCtx, 800*time.Millisecond)
+		var ver VersionInfo
+		var err error
+		if ep.IPCPath == "" {
+			// Verify TCP listener ownership before sending the Bearer secret over HTTP.
+			err = verifyTCPControllerOwner(ep.Addr, child.proc.Pid())
+		}
+		if err == nil {
+			ver, err = cli.Version(probeCtx)
+		}
+		if err == nil && strings.TrimSpace(ver.Version) == "" {
+			err = errors.New("mihomo controller returned no version")
+		}
+		if err == nil && ep.IPCPath == "" && ep.Secret != "" {
+			err = controllerRequiresAuth(probeCtx, cli.baseHTTP())
+		}
+		pCancel()
+		if err == nil {
 			m.mu.Lock()
 			if m.child == child && readyCtx.Err() == nil {
-				active, m.client = cli, cli
+				attached, m.client = true, cli
 				m.status.State, m.status.Endpoint, m.status.Version = StateRunning, cli.Endpoint(), ver.Version
 				m.mu.Unlock()
 				return cli, ver, nil
 			}
 			m.mu.Unlock()
 			break
+		}
+		if readyCtx.Err() == nil {
+			probeErr = err
 		}
 		select {
 		case <-readyCtx.Done():
@@ -334,8 +344,8 @@ func (m *Manager) startSidecar(ctx context.Context, binaryPath, workDir, configP
 		return nil, VersionInfo{}, errors.Join(err, stopErr)
 	}
 	err := errors.New("timed out waiting for the managed mihomo controller")
-	if detail := errors.Join(probeErrors...); detail != nil {
-		err = fmt.Errorf("%w: %v", err, strings.ReplaceAll(detail.Error(), "\n", "; "))
+	if probeErr != nil {
+		err = fmt.Errorf("%w: %v", err, strings.ReplaceAll(probeErr.Error(), "\n", "; "))
 	}
 	if stopErr == nil {
 		m.mu.Lock()
@@ -373,12 +383,16 @@ func (m *Manager) wait(child *sidecar, output *sidecarOutput, cancelReady contex
 	}
 	m.dropClient()
 	m.child = nil
+	ipcPath := m.status.Endpoint.IPCPath
 	m.status.PID = 0
 	m.status.Elevated = false
 	m.status.Version = ""
 	st := m.status
 	close(child.done)
 	m.mu.Unlock()
+	if ipcPath != "" && !strings.HasPrefix(ipcPath, `\\.\pipe\`) {
+		_ = os.Remove(ipcPath)
+	}
 	cancelReady()
 	if notify && m.onExit != nil {
 		m.onExit(st)
@@ -460,6 +474,58 @@ func (m *Manager) stop() error {
 	child.stopFailed = true
 	m.status.LastError = err.Error()
 	return err
+}
+
+func verifyTCPControllerOwner(addr string, pid int) error {
+	host, portStr, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return fmt.Errorf("invalid controller address %q: %w", addr, err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		return fmt.Errorf("invalid controller port %q: %w", portStr, err)
+	}
+	return sys.CheckTCPListenerOwner(host, port, pid)
+}
+
+func controllerRequiresAuth(ctx context.Context, baseURL string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/version", nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{
+		Timeout: 800 * time.Millisecond,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil
+	}
+	return fmt.Errorf("controller endpoint did not enforce secret (HTTP %d without auth)", resp.StatusCode)
+}
+
+func controllerPortOccupied(addr string) bool {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil || port == "" || port == "0" {
+		return false
+	}
+	if host == "" || host == "0.0.0.0" {
+		host = "127.0.0.1"
+	} else if host == "::" {
+		host = "::1"
+	}
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), 50*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
 }
 
 func waitForExit(done <-chan struct{}, timeout time.Duration) bool {

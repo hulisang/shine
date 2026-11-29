@@ -36,7 +36,7 @@ func (s *AppState) TUNStatus() TUNStatusSnapshot {
 	s.mu.Unlock()
 
 	running := s.CoreStatus.State == mihomo.StateRunning || s.CoreStatus.State == mihomo.StateExternal
-	elevated := s.CoreStatus.Elevated || (s.Platform != nil && s.Platform.IsElevated())
+	elevated := s.CoreStatus.Elevated || s.Platform.IsElevated()
 	return TUNStatusSnapshot{
 		Desired:        s.Cfg.TUN.Enable,
 		Active:         running && s.CoreConfig.TUNEnabled(),
@@ -152,7 +152,7 @@ func (s *AppState) SaveTUNSettings(tun config.TUNSettings) error {
 	if !runningManaged {
 		return nil
 	}
-	if tun.Enable && !st.Elevated && (s.Platform == nil || !s.Platform.IsElevated()) {
+	if tun.Enable && !st.Elevated && !s.Platform.IsElevated() {
 		// Elevating the managed sidecar requires launching an elevated mihomo child (UAC on Windows).
 		s.StartCoreAsync()
 		return nil

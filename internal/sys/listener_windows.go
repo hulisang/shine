@@ -17,94 +17,18 @@ import (
 )
 
 const (
-	tcpTableOwnerPIDListener    = 3
-	tcpTableOwnerPIDConnections = 4
+	tcpTableOwnerPIDListener = 3
+	mibTCPStateListen        = 2
 )
 
 var getExtendedTCPTable = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetExtendedTcpTable")
 
-func listenerOwned(ip net.IP, port, pid int) error {
-	family := uintptr(windows.AF_INET)
-	if ip.To4() == nil {
-		family = windows.AF_INET6
-	}
-	buf, err := queryTCPTable(family, tcpTableOwnerPIDListener)
-	if err != nil {
-		return err
-	}
-	return checkListenerTable(buf, family, ip, port, pid)
-}
-
-func queryTCPTable(family, class uintptr) ([]byte, error) {
-	var size uint32
-	r, _, _ := getExtendedTCPTable.Call(0, uintptr(unsafe.Pointer(&size)), 0, family, class, 0)
-	if r != uintptr(windows.ERROR_INSUFFICIENT_BUFFER) {
-		return nil, fmt.Errorf("query TCP table size: %w", windows.Errno(r))
-	}
-	for attempts := 0; attempts < 4; attempts++ {
-		if size < 4 || size > 32<<20 {
-			return nil, errors.New("invalid TCP table size")
-		}
-		buf := make([]byte, size)
-		r, _, _ = getExtendedTCPTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, family, class, 0)
-		if r == uintptr(windows.ERROR_INSUFFICIENT_BUFFER) {
-			continue
-		}
-		if r != 0 {
-			return nil, fmt.Errorf("query TCP table: %w", windows.Errno(r))
-		}
-		return buf, nil
-	}
-	return nil, errors.New("TCP table changed repeatedly")
-}
-
-func checkListenerTable(buf []byte, family uintptr, ip net.IP, port, pid int) error {
-	rowSize := 24
-	if family == windows.AF_INET6 {
-		rowSize = 56
-	}
-	if len(buf) < 4 {
-		return errors.New("invalid TCP table")
-	}
-	count := int(binary.LittleEndian.Uint32(buf))
-	if count > (len(buf)-4)/rowSize {
-		return errors.New("invalid TCP table")
-	}
-	found := false
-	for i := 0; i < count; i++ {
-		row := buf[4+i*rowSize : 4+(i+1)*rowSize]
-		var addr net.IP
-		var state, owner uint32
-		var p int
-		if family == windows.AF_INET {
-			state = binary.LittleEndian.Uint32(row)
-			addr = net.IP(row[4:8])
-			p = int(binary.BigEndian.Uint16(row[8:10]))
-			owner = binary.LittleEndian.Uint32(row[20:24])
-		} else {
-			addr = net.IP(row[:16])
-			p = int(binary.BigEndian.Uint16(row[20:22]))
-			state = binary.LittleEndian.Uint32(row[48:52])
-			owner = binary.LittleEndian.Uint32(row[52:56])
-		}
-		if state == 2 && p == port && (addr.Equal(ip) || addr.IsUnspecified()) {
-			if int(owner) != pid {
-				return errors.New("proxy listener has an ambiguous or unexpected owner")
-			}
-			found = true
-		}
-	}
-	if found {
-		return nil
-	}
-	return errors.New("proxy listener is not owned by the expected process")
-}
 func (*windowsPlatform) CheckProxyListener(ctx context.Context, pid int, host string, port int) error {
 	if pid <= 0 || port < 1 || port > 65535 {
 		return errors.New("invalid proxy listener PID or port")
 	}
 	host = strings.TrimSpace(host)
-	if strings.EqualFold(host, "localhost") {
+	if host == "" || strings.EqualFold(host, "localhost") {
 		host = "127.0.0.1"
 	}
 	ip := net.ParseIP(host)
@@ -126,4 +50,136 @@ func (*windowsPlatform) CheckProxyListener(ctx context.Context, pid int, host st
 	}
 	conn.Close()
 	return listenerOwned(ip, port, pid)
+}
+
+// CheckTCPListenerOwner verifies that the given IP:port is actively listened on by pid (and no other PID).
+func CheckTCPListenerOwner(host string, port, pid int) error {
+	if pid <= 0 || port < 1 || port > 65535 {
+		return errors.New("invalid listener PID or port")
+	}
+	host = strings.TrimSpace(host)
+	if host == "" || host == "0.0.0.0" || strings.EqualFold(host, "localhost") {
+		host = "127.0.0.1"
+	} else if host == "::" {
+		host = "::1"
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return fmt.Errorf("invalid listener host %q", host)
+	}
+	return listenerOwned(ip, port, pid)
+}
+
+func listenerOwned(ip net.IP, port, pid int) error {
+	if ip.To4() == nil {
+		buf, err := queryListenerTable(windows.AF_INET6)
+		if err != nil {
+			return err
+		}
+		found, err := checkListenerTable(buf, windows.AF_INET6, ip, port, pid, false)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return errors.New("proxy listener is not owned by the expected process")
+		}
+		return nil
+	}
+
+	buf, err := queryListenerTable(windows.AF_INET)
+	if err != nil {
+		return err
+	}
+	found, err := checkListenerTable(buf, windows.AF_INET, ip, port, pid, false)
+	if err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
+	// On Windows, a Go dual-stack wildcard socket (e.g. ":7890" with Allow LAN)
+	// accepts IPv4 loopback traffic while appearing only in the AF_INET6 listener table.
+	buf6, err := queryListenerTable(windows.AF_INET6)
+	if err != nil {
+		return err
+	}
+	found6, err := checkListenerTable(buf6, windows.AF_INET6, nil, port, pid, true)
+	if err != nil {
+		return err
+	}
+	if !found6 {
+		return errors.New("proxy listener is not owned by the expected process")
+	}
+	return nil
+}
+
+func queryListenerTable(family uintptr) ([]byte, error) {
+	var size uint32
+	r, _, _ := getExtendedTCPTable.Call(0, uintptr(unsafe.Pointer(&size)), 0, family, tcpTableOwnerPIDListener, 0)
+	if r != uintptr(windows.ERROR_INSUFFICIENT_BUFFER) {
+		return nil, fmt.Errorf("query TCP listener table size: %w", windows.Errno(r))
+	}
+	for range 4 {
+		if size < 4 || size > 32<<20 {
+			return nil, errors.New("invalid TCP listener table size")
+		}
+		buf := make([]byte, size)
+		r, _, _ = getExtendedTCPTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, family, tcpTableOwnerPIDListener, 0)
+		if r == uintptr(windows.ERROR_INSUFFICIENT_BUFFER) {
+			continue
+		}
+		if r != 0 {
+			return nil, fmt.Errorf("query TCP listener table: %w", windows.Errno(r))
+		}
+		return buf, nil
+	}
+	return nil, errors.New("TCP listener table changed repeatedly")
+}
+
+func checkListenerTable(buf []byte, family uintptr, ip net.IP, port, pid int, unspecifiedOnly bool) (bool, error) {
+	rowSize := 24
+	if family == windows.AF_INET6 {
+		rowSize = 56
+	}
+	if len(buf) < 4 {
+		return false, errors.New("invalid TCP listener table")
+	}
+	count := int(binary.LittleEndian.Uint32(buf))
+	if count > (len(buf)-4)/rowSize {
+		return false, errors.New("invalid TCP listener table")
+	}
+	found := false
+	for i := range count {
+		row := buf[4+i*rowSize : 4+(i+1)*rowSize]
+		var addr net.IP
+		var state, owner uint32
+		var p int
+		if family == windows.AF_INET {
+			state = binary.LittleEndian.Uint32(row)
+			addr = net.IP(row[4:8])
+			p = int(binary.BigEndian.Uint16(row[8:10]))
+			owner = binary.LittleEndian.Uint32(row[20:24])
+		} else {
+			addr = net.IP(row[:16])
+			p = int(binary.BigEndian.Uint16(row[20:22]))
+			state = binary.LittleEndian.Uint32(row[48:52])
+			owner = binary.LittleEndian.Uint32(row[52:56])
+		}
+		// TCP_TABLE_OWNER_PID_LISTENER returns listener rows; some Windows environments report state 0.
+		if state != mibTCPStateListen && state != 0 {
+			continue
+		}
+		if p != port {
+			continue
+		}
+		addrMatch := addr.IsUnspecified() || (!unspecifiedOnly && ip != nil && addr.Equal(ip))
+		if !addrMatch {
+			continue
+		}
+		if int(owner) != pid {
+			return false, errors.New("proxy listener has an ambiguous or unexpected owner")
+		}
+		found = true
+	}
+	return found, nil
 }

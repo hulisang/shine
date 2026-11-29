@@ -207,9 +207,8 @@ func TestProfileSelectionAndAppliedStatus(t *testing.T) {
 		{"external", mihomo.StateExternal, state.ProfileApplySnapshot{}, []string{"Selected", "No managed profile applied", "External core"}, nil},
 		{"applied", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision}, []string{"Selected", "Applied: First"}, []string{"previous revision"}},
 		{"pending revision", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision.Add(-time.Hour), Pending: true}, []string{"Selected", "Applied: First (previous revision)", "Applying selected profile"}, nil},
-		{"rejected revision", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision.Add(-time.Hour), LastError: "error"}, []string{"previous revision", "Apply failed"}, []string{"Apply state uncertain"}},
-		{"uncertain", mihomo.StateRunning, state.ProfileApplySnapshot{Uncertain: true, LastError: "error"}, []string{"No managed profile applied", "Apply state uncertain", "Apply failed"}, []string{"Applied:"}},
-		{"deleted applied, fallback rejected", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "deleted", Name: "Old profile", LastError: "error"}, []string{"Selected", "Applied: Old profile · Apply failed"}, []string{"Applied: First", "Apply state uncertain"}},
+		{"rejected revision", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision.Add(-time.Hour), LastError: "error"}, []string{"previous revision", "Apply failed"}, nil},
+		{"deleted applied, fallback rejected", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "deleted", Name: "Old profile", LastError: "error"}, []string{"Selected", "Applied: Old profile · Apply failed"}, []string{"Applied: First"}},
 		{"default applied", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, Name: "Default"}, []string{"Selected", "Applied: Default"}, []string{"previous revision"}},
 	}
 	for _, tt := range tests {
@@ -746,5 +745,49 @@ func TestInheritedLiveCoreModeAllowsSwitchingBackToRule(t *testing.T) {
 	clickControl(t, driver, "Rule")
 	if m.App.Cfg.Core.Explicit.Mode == nil || *m.App.Cfg.Core.Explicit.Mode != "rule" {
 		t.Fatalf("clicking Rule from inherited Global mode did not set explicit mode: %+v", m.App.Cfg.Core.Explicit.Mode)
+	}
+}
+
+func TestDNSEnhancedModeLockedWhenUncontrolled(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+	m.Page = config.PageDNS
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	for _, hit := range driver.Snapshot().Hits {
+		if hit.Label == "redir-host" {
+			t.Fatal("redir-host choice should not be interactive while DNS override is off")
+		}
+	}
+	clickControl(t, driver, "Override profile DNS")
+	clickControl(t, driver, "redir-host")
+	if m.DNSEnhancedMode != "redir-host" {
+		t.Fatalf("DNSEnhancedMode = %q, want redir-host", m.DNSEnhancedMode)
+	}
+	if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+		t.Fatalf("DNS page layout problems: %+v", problems)
+	}
+}
+
+func TestSysProxyDraftPreservedOnSaveFailure(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+	m.Page = config.PageSysProxy
+	m.SysProxyHost = "127.0.0.2"
+	m.SysProxyBypass = "custom.local"
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	cfgFile := filepath.Join(m.App.Store.DataDir(), "config.json")
+	if err := os.Remove(cfgFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(cfgFile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(cfgFile) })
+
+	clickControl(t, driver, "Save & Apply")
+	if m.SysProxyHost != "127.0.0.2" || m.SysProxyBypass != "custom.local" {
+		t.Fatalf("failed save overwrote user draft: host=%q bypass=%q", m.SysProxyHost, m.SysProxyBypass)
 	}
 }

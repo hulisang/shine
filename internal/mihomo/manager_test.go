@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -27,7 +26,7 @@ func TestMain(m *testing.M) {
 	case "idle":
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
-	case "serve", "serve-both", "ignore-stop", "gated-output":
+	case "serve", "serve-ipc", "serve-both", "ignore-stop", "gated-output":
 		if mode == "gated-output" {
 			fmt.Println("manager-gated-marker")
 		}
@@ -37,6 +36,15 @@ func TestMain(m *testing.M) {
 			sig := make(chan os.Signal, 1)
 			signal.Notify(sig, syscall.SIGTERM)
 			go func() { <-sig; os.Exit(0) }()
+		}
+		if mode == "serve-ipc" {
+			ipc, err := listenFixtureIPC(os.Getenv("SHINE_MANAGER_IPC"))
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			serveFixtureController(ipc, "fixture-ipc")
+			return
 		}
 		tcp, err := net.Listen("tcp4", os.Getenv("SHINE_MANAGER_ADDR"))
 		if err != nil {
@@ -60,7 +68,12 @@ func TestMain(m *testing.M) {
 }
 
 func serveFixtureController(ln net.Listener, version string) {
+	secret := os.Getenv("SHINE_MANAGER_SECRET")
 	err := http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if secret != "" && r.Header.Get("Authorization") != "Bearer "+secret {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
 		fmt.Fprintf(w, `{"version":%q}`, version)
 	}))
 	fmt.Fprintln(os.Stderr, err)
@@ -79,9 +92,6 @@ func fixtureExe(t *testing.T, mode string) string {
 
 func servingFixture(t *testing.T, mode string) (string, Endpoint) {
 	t.Helper()
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("requires verified TCP support")
-	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -241,85 +251,149 @@ func TestManagerFailedStopKeepsSessionUntilExit(t *testing.T) {
 }
 
 func TestManagerSelectsSidecarController(t *testing.T) {
-	for _, tt := range []struct {
-		name, version, mode string
-	}{
-		{"PrefersIPC", "fixture-ipc", "serve-both"},
-		{"FallsBackToChildTCP", "fixture", "serve"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			exe, ep := servingFixture(t, tt.mode)
-			ep.IPCPath = fixtureIPCPath(t)
-			ep.Secret = "test-secret"
-			want := ep
-			if tt.mode == "serve-both" {
-				t.Setenv("SHINE_MANAGER_IPC", ep.IPCPath)
-			} else {
-				want.IPCPath = ""
+	t.Run("PrefersIPC", func(t *testing.T) {
+		exe, ep := servingFixture(t, "serve-both")
+		ep.IPCPath = fixtureIPCPath(t)
+		ep.Secret = "test-secret"
+		t.Setenv("SHINE_MANAGER_IPC", ep.IPCPath)
+		m := newTestManager(t, nil)
+		cli, ver, err := m.StartSidecar(t.Context(), exe, "", "", ep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ver.Version != "fixture-ipc" || cli == nil || m.Client() != cli {
+			t.Fatalf("unexpected controller: version=%q, active client=%t", ver.Version, cli != nil && m.Client() == cli)
+		}
+		if got := cli.Endpoint(); got != ep {
+			t.Fatalf("client endpoint = %+v, want %+v", got, ep)
+		}
+		if st := m.Status(); st.State != StateRunning || st.PID == 0 || st.Version != "fixture-ipc" || st.Endpoint != ep {
+			t.Fatalf("running: %+v, want version %q at %+v", st, "fixture-ipc", ep)
+		}
+	})
+
+	t.Run("IPCModeDoesNotFallBackToTCP", func(t *testing.T) {
+		exe, ep := servingFixture(t, "serve")
+		ep.IPCPath = fixtureIPCPath(t)
+		ep.Secret = "test-secret"
+		m := newTestManager(t, nil)
+		ctx, cancel := context.WithTimeout(t.Context(), 1200*time.Millisecond)
+		defer cancel()
+		cli, _, err := m.StartSidecar(ctx, exe, "", "", ep)
+		if err == nil || cli != nil || m.Client() != nil {
+			t.Fatalf("IPC mode must not fall back to TCP: cli=%v err=%v", cli != nil, err)
+		}
+	})
+
+	t.Run("IPCModeIgnoresOccupiedTCPPort", func(t *testing.T) {
+		foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `{"version":"foreign"}`)
+		}))
+		t.Cleanup(foreign.Close)
+		ep := Endpoint{
+			Addr:    foreign.Listener.Addr().String(),
+			IPCPath: fixtureIPCPath(t),
+			Secret:  "test-secret",
+		}
+		t.Setenv("SHINE_MANAGER_IPC", ep.IPCPath)
+		exe := fixtureExe(t, "serve-ipc")
+		m := newTestManager(t, nil)
+		cli, ver, err := m.StartSidecar(t.Context(), exe, "", "", ep)
+		if err != nil {
+			t.Fatalf("IPC mode failed with occupied TCP port: %v", err)
+		}
+		if ver.Version != "fixture-ipc" || cli == nil || cli.Endpoint().IPCPath != ep.IPCPath {
+			t.Fatalf("expected IPC controller, got version=%q endpoint=%+v", ver.Version, cli.Endpoint())
+		}
+	})
+
+	t.Run("TCPModeRejectsUnauthenticatedResponderWhenSecretSet", func(t *testing.T) {
+		exe, ep := servingFixture(t, "serve")
+		ep.Secret = "session-secret"
+		// SHINE_MANAGER_SECRET is unset, so the responder ignores Authorization and returns 200 without auth.
+		m := newTestManager(t, nil)
+		ctx, cancel := context.WithTimeout(t.Context(), 1200*time.Millisecond)
+		defer cancel()
+		cli, _, err := m.StartSidecar(ctx, exe, "", "", ep)
+		if err == nil || cli != nil || m.Client() != nil {
+			t.Fatalf("unauthenticated TCP responder should be rejected when secret is configured: cli=%v err=%v", cli != nil, err)
+		}
+	})
+
+	t.Run("TCPModeRejectsForeignSameSecretControllerOnWindows", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("TCP controller PID verification is implemented on Windows")
+		}
+		exe, ep := servingFixture(t, "idle")
+		ep.Secret = "shared-secret"
+		m := newTestManager(t, nil)
+		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+		defer cancel()
+
+		done := make(chan struct{})
+		var (
+			cli *Client
+			err error
+		)
+		go func() {
+			defer close(done)
+			cli, _, err = m.StartSidecar(ctx, exe, "", "", ep)
+		}()
+
+		// Wait until pre-check passed and the idle child is spawned, then hijack ep.Addr from this test process.
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			if st := m.Status(); st.State == StateStarting && st.PID != 0 {
+				break
 			}
-			m := newTestManager(t, nil)
-			cli, ver, err := m.StartSidecar(t.Context(), exe, "", "", ep)
-			if err != nil {
-				t.Fatal(err)
+			time.Sleep(10 * time.Millisecond)
+		}
+		ln, listenErr := net.Listen("tcp4", ep.Addr)
+		if listenErr != nil {
+			t.Fatalf("failed to bind foreign controller after spawn: %v", listenErr)
+		}
+		var foreignHits int
+		var hitsMu sync.Mutex
+		foreign := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hitsMu.Lock()
+			foreignHits++
+			hitsMu.Unlock()
+			if r.Header.Get("Authorization") != "Bearer "+ep.Secret {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
 			}
-			if ver.Version != tt.version || cli == nil || m.Client() != cli {
-				t.Fatalf("unexpected controller: version=%q, active client=%t", ver.Version, cli != nil && m.Client() == cli)
-			}
-			if got := cli.Endpoint(); got != want {
-				t.Fatalf("client endpoint = %+v, want %+v", got, want)
-			}
-			if st := m.Status(); st.State != StateRunning || st.PID == 0 || st.Version != tt.version || st.Endpoint != want {
-				t.Fatalf("running: %+v, want version %q at %+v", st, tt.version, want)
-			}
-		})
-	}
+			fmt.Fprint(w, `{"version":"foreign-same-secret"}`)
+		}))
+		foreign.Listener = ln
+		foreign.Start()
+		defer foreign.Close()
+
+		<-done
+		hitsMu.Lock()
+		hits := foreignHits
+		hitsMu.Unlock()
+		if err == nil || cli != nil || m.Client() != nil || hits != 0 {
+			t.Fatalf("foreign same-secret TCP controller must be rejected before HTTP probe: cli=%v hits=%d err=%v", cli != nil, hits, err)
+		}
+	})
 }
 
-func TestManagerRejectsForeignController(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("requires verified TCP support")
+func TestManagerRejectsOccupiedUnauthenticatedController(t *testing.T) {
+	exe := fixtureExe(t, "idle")
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		fmt.Fprint(w, `{"version":"foreign"}`)
+	}))
+	t.Cleanup(srv.Close)
+	ep := Endpoint{Addr: srv.Listener.Addr().String(), Secret: "session-secret"}
+	m := newTestManager(t, nil)
+	cli, _, err := m.StartSidecar(t.Context(), exe, "", "", ep)
+	if err == nil || !strings.Contains(err.Error(), "already in use") || cli != nil || hits != 0 {
+		t.Fatalf("occupied controller should fail before start: cli=%v hits=%d err=%v", cli != nil, hits, err)
 	}
-	for _, tt := range []struct {
-		name     string
-		fallback bool
-		timeout  time.Duration
-	}{
-		{"DirectTCP", false, 500 * time.Millisecond},
-		// Leave time for TCP to become eligible after its one-second grace period.
-		{"IPCFallback", true, 3 * time.Second},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			exe := fixtureExe(t, "idle")
-			var accepts, requests atomic.Int32
-			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests.Add(1)
-				fmt.Fprint(w, `{"version":"foreign"}`)
-			}))
-			srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
-				if state == http.StateNew {
-					accepts.Add(1)
-				}
-			}
-			srv.Start()
-			t.Cleanup(srv.Close)
-			ep := Endpoint{Addr: srv.Listener.Addr().String(), Secret: "test-secret"}
-			if tt.fallback {
-				ep.IPCPath = fixtureIPCPath(t)
-			}
-			m := newTestManager(t, nil)
-			ctx, cancel := context.WithTimeout(t.Context(), tt.timeout)
-			defer cancel()
-			cli, _, err := m.StartSidecar(ctx, exe, "", "", ep)
-			if tt.fallback && accepts.Load() == 0 {
-				t.Fatalf("TCP fallback was not attempted: %v", err)
-			}
-			if !errors.Is(err, context.DeadlineExceeded) || cli != nil || requests.Load() != 0 {
-				t.Fatalf("foreign controller was not rejected before HTTP: err=%v requests=%d", err, requests.Load())
-			}
-			if st := m.Status(); st.State != StateStopped || st.PID != 0 || m.Client() != nil {
-				t.Fatalf("foreign readiness or leaked child: %+v", st)
-			}
-		})
+	if st := m.Status(); st.State != StateError || st.PID != 0 || m.Client() != nil {
+		t.Fatalf("leaked child or client: %+v", st)
 	}
 }
 
@@ -336,9 +410,6 @@ func TestManagerReportsEarlyExitOutput(t *testing.T) {
 }
 
 func TestManagerRestartsAfterControllerBindFailure(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("requires verified TCP support")
-	}
 	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -350,8 +421,8 @@ func TestManagerRestartsAfterControllerBindFailure(t *testing.T) {
 	m := newTestManager(t, nil)
 
 	cli, ver, err := m.StartSidecar(t.Context(), exe, "", "", ep)
-	if err == nil || !strings.Contains(err.Error(), "listen tcp4 "+ep.Addr+": bind:") || cli != nil || ver.Version != "" {
-		t.Fatalf("expected the child's bind failure, got client=%v version=%q err=%v", cli != nil, ver.Version, err)
+	if err == nil || !strings.Contains(err.Error(), "already in use") || cli != nil || ver.Version != "" {
+		t.Fatalf("expected occupied controller error, got client=%v version=%q err=%v", cli != nil, ver.Version, err)
 	}
 	failed := m.Status()
 	if failed.State != StateError || failed.PID != 0 || failed.Session == 0 || failed.Version != "" || failed.LastError != err.Error() || m.Client() != nil {
@@ -420,8 +491,8 @@ func TestManagerRestartsAfterCanceledStartup(t *testing.T) {
 }
 
 func TestManagerEscalatesAfterSignalTimeout(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("requires Unix signal and verified TCP support")
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix SIGTERM support")
 	}
 	exe, ep := servingFixture(t, "ignore-stop")
 	m := newTestManager(t, nil)

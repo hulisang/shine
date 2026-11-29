@@ -18,7 +18,10 @@ func TestFailedUpdateKeepsProxyPreferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	previous := store.Config().SysProxy
-	if err := os.Mkdir(store.configPath()+".tmp", 0700); err != nil {
+	if err := os.Remove(store.configPath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(store.configPath(), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	err = store.Update(func(c *AppConfig) {

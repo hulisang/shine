@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/vivaui/viva/ui"
@@ -19,7 +18,6 @@ type ProfileApplySnapshot struct {
 	UpdatedAt time.Time
 	Pending   bool
 	LastError string
-	Uncertain bool
 }
 
 // ActivateProfile saves the selection separately from the running configuration.
@@ -132,65 +130,62 @@ func (s *AppState) applyProfiles() {
 		manual := s.profileManual
 		s.profilePending, s.profileManual = false, false
 		st, cli := s.manager.Status(), s.manager.Client()
-		if st.State != mihomo.StateRunning || st.Session != s.managedSession || cli == nil || s.profileApply.Uncertain {
-			if s.profileApply.Uncertain {
-				s.PushToast("Profile Not Reloaded", s.profileApply.LastError, ui.ToastWarning)
-			} else {
-				s.reportUnavailableApply(manual, st.State)
-			}
+		if st.State != mihomo.StateRunning || st.Session != s.managedSession || cli == nil {
+			s.reportUnavailableApply(manual, st.State)
 			s.profileApply.Pending = false
 			s.postProfileApplyLocked()
 			s.lifecycleMu.Unlock()
 			continue
 		}
 
-		// Read the latest saved selection after acquiring runtimeMu. Pending requests
-		// coalesce; no goroutine keeps an older selection to apply out of order.
-		cfg := s.Store.Config()
 		ep := s.managedEndpoint
-		cfg.Core.MixedPort = s.managedProxyPort
-		cfg.Core.ControllerAddr, cfg.Core.Secret, cfg.Core.UseIPC = ep.Addr, ep.Secret, ep.IPCPath != ""
+		proxyPort := s.managedProxyPort
 		s.lifecycleMu.Unlock()
 
+		// Hold corePatchMu while reading Store.Config() and issuing PUT /configs so full
+		// reloads and interactive PATCH updates (e.g. Allow LAN) share one total order.
+		s.corePatchMu.Lock()
+		cfg := s.Store.Config()
+		cfg.Core.MixedPort = proxyPort
+		cfg.Core.ControllerAddr, cfg.Core.Secret, cfg.Core.UseIPC = ep.Addr, ep.Secret, ep.IPCPath != ""
 		data, err := s.Store.BuildRuntimeConfig(cfg, ep.IPCPath)
-		uncertain := false
-		var checkedConfig *mihomo.CoreConfig
-		var tunCheckErr error
 		if err == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			err = cli.ReloadConfig(ctx, data)
 			cancel()
-			uncertain = err != nil && !errors.Is(err, mihomo.ErrConfigRejected)
-			if err == nil && cfg.TUN.Enable {
-				checkCtx, cancelCheck := context.WithTimeout(context.Background(), 2*time.Second)
-				actual, checkErr := cli.GetConfig(checkCtx)
-				cancelCheck()
-				if checkErr != nil {
-					actual = mihomo.CoreConfig{}
-				}
-				checkedConfig, tunCheckErr = &actual, checkErr
+		}
+		s.corePatchMu.Unlock()
+
+		var checkedConfig *mihomo.CoreConfig
+		var tunCheckErr error
+		if err == nil && cfg.TUN.Enable {
+			checkCtx, cancelCheck := context.WithTimeout(context.Background(), 2*time.Second)
+			actual, checkErr := cli.GetConfig(checkCtx)
+			cancelCheck()
+			if checkErr != nil {
+				actual = mihomo.CoreConfig{}
 			}
+			checkedConfig, tunCheckErr = &actual, checkErr
 		}
 
 		s.lifecycleMu.Lock()
 		if live := s.manager.Status(); s.shutdownDone == nil && live.State == mihomo.StateRunning && live.Session == st.Session && s.managedSession == st.Session {
-			if err == nil {
-				err = s.Store.WriteRuntimeConfig(data)
-				uncertain = err != nil
-			}
 			if err != nil {
-				if uncertain {
-					// A canceled request can still finish in Mihomo. Do not send another
-					// configuration to this process until it is restarted.
-					s.profileApply = ProfileApplySnapshot{Uncertain: true, LastError: "Restart the managed core before applying another profile. " + err.Error()}
-				} else {
-					s.profileApply.LastError = err.Error()
-				}
+				s.profileApply.LastError = err.Error()
 				s.PushToast("Reload Failed", s.profileApply.LastError, ui.ToastError)
 			} else {
 				s.profileApply = appliedProfile(cfg)
 				s.refreshAllAsync(checkedConfig)
-				if !s.profilePending && (checkedConfig == nil || (s.Store.Config().TUN.Enable && s.reportTUNActivation(*checkedConfig, tunCheckErr))) {
+				writeErr := s.Store.WriteRuntimeConfig(data)
+				if writeErr != nil {
+					s.profileApply.LastError = writeErr.Error()
+					s.PushToast("Runtime Config Save Failed", writeErr.Error(), ui.ToastWarning)
+				}
+				tunOK := true
+				if !s.profilePending && checkedConfig != nil {
+					tunOK = s.Store.Config().TUN.Enable && s.reportTUNActivation(*checkedConfig, tunCheckErr)
+				}
+				if writeErr == nil && !s.profilePending && tunOK {
 					s.PushToast("Config Reloaded", s.profileApply.Name, ui.ToastSuccess)
 				}
 			}

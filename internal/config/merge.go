@@ -208,11 +208,11 @@ func applyManagedFields(doc map[string]any, managed ManagedRuntimeFields) {
 			tunMap = make(map[string]any)
 		}
 		tunMap["enable"] = true
-		stack := managed.TUN.Stack
-		if stack != "system" && stack != "gvisor" && stack != "mixed" {
-			stack = "mixed"
+		if managed.TUN.Stack != "" {
+			tunMap["stack"] = managed.TUN.Stack
+		} else {
+			tunMap["stack"] = "mixed"
 		}
-		tunMap["stack"] = stack
 		if managed.TUN.Device != "" {
 			tunMap["device"] = managed.TUN.Device
 		}

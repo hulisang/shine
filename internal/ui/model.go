@@ -154,9 +154,6 @@ func (m *Model) syncDNSDraft(dns config.DNSSettings) {
 	m.DNSControl = dns.Control
 	m.DNSEnable = dns.Enable
 	m.DNSEnhancedMode = dns.EnhancedMode
-	if m.DNSEnhancedMode != "fake-ip" && m.DNSEnhancedMode != "redir-host" {
-		m.DNSEnhancedMode = "fake-ip"
-	}
 	m.DNSDefaultNameserver = strings.Join(dns.DefaultNameserver, "\n")
 	m.DNSNameserver = strings.Join(dns.Nameserver, "\n")
 	m.DNSFallback = strings.Join(dns.Fallback, "\n")
@@ -178,18 +175,8 @@ func (m *Model) syncSnifferDraft(s config.SnifferSettings) {
 func (m *Model) syncTUNDraft(t config.TUNSettings) {
 	m.TUNEnable = t.Enable
 	m.TUNStack = t.Stack
-	if m.TUNStack != "system" && m.TUNStack != "gvisor" && m.TUNStack != "mixed" {
-		m.TUNStack = "mixed"
-	}
 	m.TUNDevice = t.Device
-	if m.TUNDevice == "" {
-		m.TUNDevice = "Mihomo"
-	}
-	mtu := t.MTU
-	if mtu <= 0 {
-		mtu = 9000
-	}
-	m.TUNMTU = strconv.Itoa(mtu)
+	m.TUNMTU = strconv.Itoa(t.MTU)
 	m.TUNAutoRoute = t.AutoRoute
 	m.TUNStrictRoute = t.StrictRoute
 	m.TUNDNSHijack = strings.Join(t.DNSHijack, "\n")
@@ -261,15 +248,25 @@ func (m *Model) syncTrafficChart() {
 	}
 }
 
+func (m *Model) updateConfig(errTitle string, fn func(*config.AppConfig)) bool {
+	if err := m.App.Store.Update(fn); err != nil {
+		m.Toaster.Show(errTitle, err.Error(), ui.ToastError)
+		return false
+	}
+	m.App.Cfg = m.App.Store.Config()
+	return true
+}
+
 // ApplyTheme updates the live gfx.Theme and persists the preference.
 func (m *Model) ApplyTheme(mode config.ThemeMode, accent uint32) {
-	_ = m.App.Store.Update(func(c *config.AppConfig) {
+	if !m.updateConfig("Save Theme Failed", func(c *config.AppConfig) {
 		c.Theme = mode
 		if accent != 0 {
 			c.AccentHex = accent
 		}
-	})
-	m.App.Cfg = m.App.Store.Config()
+	}) {
+		return
+	}
 	m.Theme = BuildTheme(m.App.Cfg.Theme, m.App.Cfg.AccentHex)
 	m.syncTrafficChart()
 }

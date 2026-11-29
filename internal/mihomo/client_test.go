@@ -17,14 +17,13 @@ import (
 func TestReloadConfig(t *testing.T) {
 	config := []byte("mixed-port: 7890\n# 中文 \"quoted\"\\value\n")
 	for _, tc := range []struct {
-		name     string
-		status   int
-		rejected bool
+		name   string
+		status int
 	}{
-		{"success", http.StatusNoContent, false},
-		{"rejected", http.StatusBadRequest, true},
-		{"unauthorized", http.StatusUnauthorized, false},
-		{"server error", http.StatusInternalServerError, false},
+		{"success", http.StatusNoContent},
+		{"rejected", http.StatusBadRequest},
+		{"unauthorized", http.StatusUnauthorized},
+		{"server error", http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,26 +50,13 @@ func TestReloadConfig(t *testing.T) {
 			cli := NewClient(Endpoint{Addr: srv.URL, Secret: "test-secret"})
 			defer cli.close()
 			err := cli.ReloadConfig(context.Background(), config)
-			if (err == nil) != (tc.status == http.StatusNoContent) || errors.Is(err, ErrConfigRejected) != tc.rejected {
+			if (err == nil) != (tc.status == http.StatusNoContent) {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if err != nil && (!strings.Contains(err.Error(), "validation diagnostic") || !strings.Contains(err.Error(), http.StatusText(tc.status)) && !strings.Contains(err.Error(), fmt.Sprint(tc.status))) {
+			if err != nil && (!strings.Contains(err.Error(), "validation diagnostic") || !strings.Contains(err.Error(), fmt.Sprint(tc.status))) {
 				t.Errorf("missing HTTP diagnostic: %v", err)
 			}
 		})
-	}
-}
-
-func TestOtherConfigRequestBadRequestIsNotReloadRejection(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "bad patch", http.StatusBadRequest)
-	}))
-	defer srv.Close()
-	cli := NewClient(Endpoint{Addr: srv.URL})
-	defer cli.close()
-	err := cli.PatchConfig(context.Background(), map[string]any{"mode": "bad"})
-	if err == nil || errors.Is(err, ErrConfigRejected) || !strings.Contains(err.Error(), "bad patch") {
-		t.Fatalf("unexpected patch error: %v", err)
 	}
 }
 
@@ -80,15 +66,13 @@ func TestReloadConfigContextAndTransportErrors(t *testing.T) {
 	defer cli.close()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	err := cli.ReloadConfig(ctx, []byte("x"))
-	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrConfigRejected) {
+	if err := cli.ReloadConfig(ctx, []byte("x")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled request: %v", err)
 	}
 	srv.Close()
 	cli.http.CloseIdleConnections()
-	err = cli.ReloadConfig(context.Background(), []byte("x"))
-	if err == nil || errors.Is(err, ErrConfigRejected) {
-		t.Fatalf("transport error: %v", err)
+	if err := cli.ReloadConfig(context.Background(), []byte("x")); err == nil {
+		t.Fatal("expected transport error")
 	}
 }
 

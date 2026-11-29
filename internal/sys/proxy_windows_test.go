@@ -16,37 +16,85 @@ import (
 )
 
 func TestListenerTableAmbiguousOwners(t *testing.T) {
-	buf := make([]byte, 4+2*24)
-	binary.LittleEndian.PutUint32(buf, 2)
-	for i, pid := range []uint32{100, 101} {
-		row := buf[4+i*24 : 4+(i+1)*24]
-		binary.LittleEndian.PutUint32(row, 2)
-		copy(row[4:8], []byte{127, 0, 0, 1})
-		binary.BigEndian.PutUint16(row[8:10], 7890)
-		binary.LittleEndian.PutUint32(row[20:24], pid)
-	}
-	if err := checkListenerTable(buf, windows.AF_INET, net.ParseIP("127.0.0.1"), 7890, 100); err == nil {
-		t.Fatal("ambiguous listener accepted")
-	}
-	binary.LittleEndian.PutUint32(buf[4+24+20:], 100)
-	if err := checkListenerTable(buf, windows.AF_INET, net.ParseIP("127.0.0.1"), 7890, 100); err != nil {
-		t.Fatal(err)
+	for _, state := range []uint32{mibTCPStateListen, 0} {
+		buf := make([]byte, 4+2*24)
+		binary.LittleEndian.PutUint32(buf, 2)
+		for i, pid := range []uint32{100, 101} {
+			row := buf[4+i*24 : 4+(i+1)*24]
+			binary.LittleEndian.PutUint32(row, state)
+			copy(row[4:8], []byte{127, 0, 0, 1})
+			binary.BigEndian.PutUint16(row[8:10], 7890)
+			binary.LittleEndian.PutUint32(row[20:24], pid)
+		}
+		if _, err := checkListenerTable(buf, windows.AF_INET, net.ParseIP("127.0.0.1"), 7890, 100, false); err == nil {
+			t.Fatalf("state=%d: ambiguous listener accepted", state)
+		}
+		binary.LittleEndian.PutUint32(buf[4+24+20:], 100)
+		found, err := checkListenerTable(buf, windows.AF_INET, net.ParseIP("127.0.0.1"), 7890, 100, false)
+		if err != nil || !found {
+			t.Fatalf("state=%d: owned listener rejected: found=%v err=%v", state, found, err)
+		}
 	}
 }
 
 func TestWindowsCheckProxyListener(t *testing.T) {
+	pid := os.Getpid()
+	platform := &windowsPlatform{}
+
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
 	port := listener.Addr().(*net.TCPAddr).Port
-	platform := &windowsPlatform{}
-	if err := platform.CheckProxyListener(context.Background(), os.Getpid(), "127.0.0.1", port); err != nil {
-		t.Fatalf("own listener rejected: %v", err)
+	if err := platform.CheckProxyListener(context.Background(), pid, "127.0.0.1", port); err != nil {
+		listener.Close()
+		t.Fatalf("own IPv4 listener rejected: %v", err)
 	}
-	if err := platform.CheckProxyListener(context.Background(), os.Getpid()+1, "127.0.0.1", port); err == nil {
-		t.Fatal("wrong PID accepted")
+	if err := platform.CheckProxyListener(context.Background(), pid, "localhost", port); err != nil {
+		listener.Close()
+		t.Fatalf("localhost listener rejected: %v", err)
+	}
+	if err := platform.CheckProxyListener(context.Background(), pid+1, "127.0.0.1", port); err == nil {
+		listener.Close()
+		t.Fatal("wrong PID accepted on IPv4 listener")
+	}
+	if err := platform.CheckProxyListener(context.Background(), pid, "::1", port); err == nil {
+		listener.Close()
+		t.Fatal("IPv6 check passed when only IPv4 loopback is listening")
+	}
+	if err := platform.CheckProxyListener(context.Background(), pid, "8.8.8.8", port); err == nil {
+		listener.Close()
+		t.Fatal("non-loopback host accepted")
+	}
+	listener.Close()
+	if err := platform.CheckProxyListener(context.Background(), pid, "127.0.0.1", port); err == nil {
+		t.Fatal("closed listener accepted")
+	}
+
+	// Dual-stack wildcard listener (e.g. Mihomo with Allow LAN enabled).
+	wild, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wild.Close()
+	wildPort := wild.Addr().(*net.TCPAddr).Port
+	if err := platform.CheckProxyListener(context.Background(), pid, "127.0.0.1", wildPort); err != nil {
+		t.Fatalf("own dual-stack wildcard listener rejected: %v", err)
+	}
+	if err := platform.CheckProxyListener(context.Background(), pid+1, "127.0.0.1", wildPort); err == nil {
+		t.Fatal("wrong PID accepted on dual-stack wildcard listener")
+	}
+
+	// IPv6 loopback listener must match owner PID independently of IPv4.
+	if ln6, err := net.Listen("tcp6", "[::1]:0"); err == nil {
+		defer ln6.Close()
+		port6 := ln6.Addr().(*net.TCPAddr).Port
+		if err := platform.CheckProxyListener(context.Background(), pid, "::1", port6); err != nil {
+			t.Fatalf("own IPv6 listener rejected: %v", err)
+		}
+		if err := platform.CheckProxyListener(context.Background(), pid+1, "::1", port6); err == nil {
+			t.Fatal("wrong PID accepted on IPv6 listener")
+		}
 	}
 }
 
@@ -70,7 +118,8 @@ func TestWindowsRegistryRawValues(t *testing.T) {
 		}
 	}
 }
-func TestWindowsJournalLock(t *testing.T) {
+
+func TestWindowsSnapshotLock(t *testing.T) {
 	dir := t.TempDir()
 	a := &windowsProxyStore{dir: dir}
 	b := &windowsProxyStore{dir: dir}

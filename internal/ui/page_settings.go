@@ -63,8 +63,7 @@ func (m *Model) pageSettings(c ui.C) {
 					})
 					closeToTray := m.App.Cfg.CloseToTray
 					if ui.Switch(c, &closeToTray, "").Label("Close to tray").Changed() {
-						_ = m.App.Store.Update(func(cfg *config.AppConfig) { cfg.CloseToTray = closeToTray })
-						m.App.Cfg = m.App.Store.Config()
+						m.updateConfig("Save Settings Failed", func(cfg *config.AppConfig) { cfg.CloseToTray = closeToTray })
 					}
 				})
 
@@ -77,9 +76,7 @@ func (m *Model) pageSettings(c ui.C) {
 					if ui.Switch(c, &autoStart, "").Label("Launch on login").Changed() {
 						if err := m.App.Platform.SetAutoStart(autoStart); err != nil {
 							m.Toaster.Show("Auto-Start", err.Error(), ui.ToastError)
-						} else {
-							_ = m.App.Store.Update(func(cfg *config.AppConfig) { cfg.AutoStart = autoStart })
-							m.App.Cfg = m.App.Store.Config()
+						} else if m.updateConfig("Save Auto-Start Failed", func(cfg *config.AppConfig) { cfg.AutoStart = autoStart }) {
 							m.Toaster.Show("Auto-Start Updated", "", ui.ToastSuccess)
 						}
 					}
@@ -96,12 +93,9 @@ func (m *Model) pageSettings(c ui.C) {
 						ui.Wrap(c, "Drag cards in the sidebar to reorder. Toggle visibility without changing saved order.").FontSize(11).Muted().FillWidth()
 					})
 					if ui.Button(c, "Reset Sidebar").Outline().Small().Clicked() {
-						if err := m.App.Store.Update(func(cfg *config.AppConfig) {
+						if m.updateConfig("Reset Sidebar Failed", func(cfg *config.AppConfig) {
 							cfg.ResetSiderCards()
-						}); err != nil {
-							m.Toaster.Show("Reset Sidebar Failed", err.Error(), ui.ToastError)
-						} else {
-							m.App.Cfg = m.App.Store.Config()
+						}) {
 							m.Toaster.Show("Sidebar Reset", "Default card order and visibility restored", ui.ToastSuccess)
 						}
 					}
@@ -118,11 +112,9 @@ func (m *Model) pageSettings(c ui.C) {
 							Children(func() {
 								ui.Text(c, title).FontSize(12).Bold().Grow(1)
 								if ui.Switch(c, &visible, "").Small().Label("Show " + title).Disabled(locked).Changed() {
-									if err := m.App.Store.Update(func(cfg *config.AppConfig) {
+									m.updateConfig("Save Sidebar Failed", func(cfg *config.AppConfig) {
 										cfg.SetSiderCardHidden(cardID, !visible)
-									}); err == nil {
-										m.App.Cfg = m.App.Store.Config()
-									}
+									})
 								}
 							})
 					}

@@ -103,9 +103,6 @@ func (m *Model) openProfileEditor(id, name, content string) {
 }
 
 func (m *Model) syncProfileEditorSnapshots() {
-	if m.EditDoc == nil {
-		return
-	}
 	value := m.EditDoc.String()
 	m.EditYAML = value
 	m.EditCode.Document = m.EditDoc
@@ -173,35 +170,30 @@ func (m *Model) openFindBar(replacing bool) {
 	if replacing {
 		m.EditFind.Snapshot.Replacing = true
 	}
-	if m.EditDoc != nil {
-		sel := m.EditDoc.Selection()
-		if sel.Start != sel.End {
-			start, end := m.EditDoc.ByteOffset(sel.Start), m.EditDoc.ByteOffset(sel.End)
-			if start > end {
-				start, end = end, start
-			}
-			val := m.EditDoc.String()
-			if start >= 0 && end <= len(val) {
-				selected := val[start:end]
-				if !strings.ContainsAny(selected, "\r\n") && len(selected) <= 120 {
-					m.EditFindSession.Query.SetSelection(text.Range{Start: 0, End: m.EditFindSession.Query.RuneCount()})
-					m.EditFindSession.Query.Insert(selected)
-				}
+	sel := m.EditDoc.Selection()
+	if sel.Start != sel.End {
+		start, end := m.EditDoc.ByteOffset(sel.Start), m.EditDoc.ByteOffset(sel.End)
+		if start > end {
+			start, end = end, start
+		}
+		val := m.EditDoc.String()
+		if start >= 0 && end <= len(val) {
+			selected := val[start:end]
+			if !strings.ContainsAny(selected, "\r\n") && len(selected) <= 120 {
+				m.EditFindSession.Query.SetSelection(text.Range{Start: 0, End: m.EditFindSession.Query.RuneCount()})
+				m.EditFindSession.Query.Insert(selected)
 			}
 		}
-		m.EditFindSession.Update(m.EditDoc.String())
 	}
+	m.EditFindSession.Update(m.EditDoc.String())
 }
 
 func (m *Model) revealEditorCaret() {
-	if m.EditDoc == nil {
-		return
-	}
 	m.EditCode.Code.Reveal(m.EditDoc.ByteOffset(m.EditDoc.Caret()))
 }
 
 func (m *Model) handleEditCodeKey(event gfx.KeyEvent) gfx.EventResult {
-	if m.EditDoc == nil || event.Release {
+	if event.Release {
 		return gfx.EventResult{}
 	}
 	primary := event.Modifiers&(gfx.ModifierControl|gfx.ModifierMeta) != 0
@@ -254,9 +246,6 @@ func (m *Model) handleEditCodeKey(event gfx.KeyEvent) gfx.EventResult {
 }
 
 func (m *Model) handleEditCodePointer(event gfx.PointerEvent) gfx.EventResult {
-	if m.EditDoc == nil {
-		return gfx.EventResult{}
-	}
 	switch event.Kind {
 	case gfx.PointerDown:
 		if event.Button != gfx.PointerButtonPrimary {
@@ -286,7 +275,7 @@ func (m *Model) handleEditCodePointer(event gfx.PointerEvent) gfx.EventResult {
 }
 
 func (m *Model) handleEditFindKey(event gfx.KeyEvent) gfx.EventResult {
-	if event.Release || m.EditDoc == nil {
+	if event.Release {
 		return gfx.EventResult{}
 	}
 	if cmd, ok := components.FindBarCommandForKey(event, true); ok {
@@ -313,7 +302,7 @@ func (m *Model) handleEditFindKey(event gfx.KeyEvent) gfx.EventResult {
 }
 
 func (m *Model) handleEditFindPointer(event gfx.PointerEvent) gfx.EventResult {
-	if event.Kind != gfx.PointerDown || event.Button != gfx.PointerButtonPrimary || m.EditDoc == nil {
+	if event.Kind != gfx.PointerDown || event.Button != gfx.PointerButtonPrimary {
 		return gfx.EventResult{}
 	}
 	parts := m.EditFind.Parts()

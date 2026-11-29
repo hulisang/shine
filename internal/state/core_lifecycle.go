@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/vivaui/viva/ui"
 
+	"shine/internal/config"
 	"shine/internal/mihomo"
 )
 
@@ -20,6 +22,18 @@ type coreManager interface {
 	StartSidecarElevated(context.Context, string, string, string, mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error)
 	ConnectExternal(context.Context, mihomo.Endpoint) (*mihomo.Client, mihomo.VersionInfo, error)
 	Stop() error
+}
+
+func sessionIPCPath(base string) string {
+	if base == "" {
+		return ""
+	}
+	id := config.NewID()
+	if strings.HasPrefix(base, `\\.\pipe\`) {
+		return base + "-" + id
+	}
+	ext := filepath.Ext(base)
+	return strings.TrimSuffix(base, ext) + "-" + id + ext
 }
 
 // StartCoreAsync starts or restarts the managed core, or attaches to an external controller.
@@ -33,7 +47,7 @@ func (s *AppState) StartCoreAsync() {
 	if s.shutdownDone != nil || s.coreTask != nil {
 		return
 	}
-	s.BusyCore = true
+	s.postCoreBusy(true)
 	s.coreTask = make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancelCoreStart = cancel
@@ -47,28 +61,23 @@ func (s *AppState) startCore(ctx context.Context) {
 	cfg := s.Store.Config()
 	ep := mihomo.Endpoint{Addr: cfg.Core.ControllerAddr, Secret: cfg.Core.Secret}
 	path := s.Store.RuntimeConfigPath()
-	var data, previous []byte
+	var data []byte
 	err := ctx.Err()
 	if err == nil && !cfg.Core.ExternalMode {
+		if ep.Secret == "" {
+			ep.Secret = config.NewID() + config.NewID()
+			cfg.Core.Secret = ep.Secret
+		}
 		if cfg.Core.UseIPC {
-			ep.IPCPath = s.Platform.DefaultIPCPath()
+			ep.IPCPath = sessionIPCPath(s.Platform.DefaultIPCPath())
 		}
 		data, err = s.Store.BuildRuntimeConfig(cfg, ep.IPCPath)
-		if err == nil {
-			previous, err = os.ReadFile(path)
-			if errors.Is(err, os.ErrNotExist) {
-				err = nil
-			} else if err != nil {
-				err = fmt.Errorf("read previous runtime config: %w", err)
-			}
-		}
 	}
 
 	var cli *mihomo.Client
 	var ver mihomo.VersionInfo
 	var checkedConfig *mihomo.CoreConfig
 	var tunCheckErr error
-	wroteConfig := false
 	if err == nil && ctx.Err() == nil {
 		s.lifecycleMu.Lock()
 		_ = s.detachCoreLocked()
@@ -89,42 +98,36 @@ func (s *AppState) startCore(ctx context.Context) {
 			}
 		}
 		if err == nil && ctx.Err() == nil {
-			startCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			if cfg.Core.ExternalMode {
+				startCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				cli, ver, err = s.manager.ConnectExternal(startCtx, ep)
-			} else if err = s.Store.WriteRuntimeConfig(data); err == nil {
-				wroteConfig = true
-				bin := mihomo.DetectBinary(cfg.Core.BinaryPath, s.Store.CoresDir())
-				if cfg.TUN.Enable {
-					cli, ver, err = s.manager.StartSidecarElevated(startCtx, bin, s.Store.WorkDir(), path, ep)
-					if err == nil {
-						checkCtx, cancelCheck := context.WithTimeout(startCtx, 5*time.Second)
-						actual, checkErr := waitForTUNActivation(checkCtx, cli)
-						cancelCheck()
-						checkedConfig, tunCheckErr = &actual, checkErr
+				cancel()
+			} else {
+				err = s.Store.WriteRuntimeConfig(data)
+				if err == nil {
+					bin := mihomo.DetectBinary(cfg.Core.BinaryPath, s.Store.CoresDir())
+					if cfg.TUN.Enable {
+						// The manager starts its readiness timeout after Windows returns from the UAC prompt.
+						cli, ver, err = s.manager.StartSidecarElevated(ctx, bin, s.Store.WorkDir(), path, ep)
+						if err == nil {
+							checkCtx, cancelCheck := context.WithTimeout(ctx, 5*time.Second)
+							actual, checkErr := waitForTUNActivation(checkCtx, cli)
+							cancelCheck()
+							checkedConfig, tunCheckErr = &actual, checkErr
+						}
+					} else {
+						startCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+						cli, ver, err = s.manager.StartSidecar(startCtx, bin, s.Store.WorkDir(), path, ep)
+						cancel()
 					}
-				} else {
-					cli, ver, err = s.manager.StartSidecar(startCtx, bin, s.Store.WorkDir(), path, ep)
 				}
 			}
-			cancel()
 		}
 	}
 
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	st := s.manager.Status()
-	if wroteConfig && (err != nil || ctx.Err() != nil || st.State != mihomo.StateRunning) {
-		var restoreErr error
-		if previous == nil {
-			restoreErr = os.Remove(path)
-		} else {
-			restoreErr = s.Store.WriteRuntimeConfig(previous)
-		}
-		if restoreErr != nil {
-			s.PushToast("Restore Runtime Config Failed", restoreErr.Error(), ui.ToastError)
-		}
-	}
 	if ctx.Err() != nil {
 		// Stop also handles a readiness response that raced with cancellation.
 		// Shutdown stops the manager itself after this task completes.
@@ -169,6 +172,7 @@ func (s *AppState) startCore(ctx context.Context) {
 		s.postProfileApplyLocked()
 	}
 	s.StartStreams(cli)
+	s.syncStartupCoreSettings(cfg.Core.Explicit)
 	s.refreshAllAsync(checkedConfig)
 	s.PushToast("Mihomo Ready", fmt.Sprintf("Connected to %s (%s)", ver.Version, st.State), ui.ToastSuccess)
 	if checkedConfig != nil && !tunSuperseded {
@@ -191,7 +195,7 @@ func (s *AppState) StopCoreAsync() {
 		}
 		return
 	}
-	s.BusyCore = true
+	s.postCoreBusy(true)
 	s.coreTask = make(chan struct{})
 	go func() {
 		s.lifecycleMu.Lock()
@@ -224,9 +228,19 @@ func (s *AppState) finishCoreTaskLocked(st mihomo.StatusSnapshot) {
 	s.startProfileTaskLocked()
 }
 
+func (s *AppState) postCoreBusy(busy bool) {
+	s.mu.Lock()
+	s.inBusyCore = &busy
+	s.mu.Unlock()
+	s.wake()
+}
+
 func (s *AppState) postCoreStatus(st mihomo.StatusSnapshot, finished bool) {
 	s.mu.Lock()
-	s.inClearCore = s.inClearCore || finished
+	if finished {
+		v := false
+		s.inBusyCore = &v
+	}
 	s.inCoreStatus = &st
 	s.mu.Unlock()
 	s.wake()

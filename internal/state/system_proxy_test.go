@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"testing"
@@ -40,6 +41,7 @@ type proxyTestPlatform struct {
 	sys.Platform
 	calls                                         *proxyTestLog
 	beforeListenerCheck                           func()
+	lastCheckPID                                  int
 	recoverErr, listenerErr, applyErr, releaseErr error
 	autoStart                                     bool
 	autoStartErr                                  error
@@ -60,7 +62,8 @@ func (p *proxyTestPlatform) RecoverSysProxy() error {
 }
 
 func (p *proxyTestPlatform) CheckProxyListener(_ context.Context, pid int, host string, port int) error {
-	p.calls.add(fmt.Sprintf("check:%d/%s:%d", pid, host, port))
+	p.lastCheckPID = pid
+	p.calls.add(fmt.Sprintf("check:%s:%d", host, port))
 	if p.beforeListenerCheck != nil {
 		p.beforeListenerCheck()
 	}
@@ -197,6 +200,44 @@ func TestPreviewDoesNotStartOrConnectCore(t *testing.T) {
 	}
 }
 
+func TestGeoResourcesInitializeOnStartup(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		preview bool
+		initErr error
+	}{
+		{name: "managed"},
+		{name: "preview", preview: true},
+		{name: "copy error", initErr: errors.New("copy geoip.dat: access denied")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store, err := config.OpenStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			initCalled := false
+			s := newAppState(store, &proxyTestPlatform{calls: &proxyTestLog{}}, nil, tt.preview, func(workDir string) error {
+				initCalled = true
+				if workDir != store.WorkDir() {
+					t.Errorf("initialization directory = %q, want %q", workDir, store.WorkDir())
+				}
+				return tt.initErr
+			})
+			t.Cleanup(s.Shutdown)
+			if initCalled == tt.preview {
+				t.Fatalf("initialization called = %v, preview = %v", initCalled, tt.preview)
+			}
+			if tt.initErr != nil {
+				if len(s.inToasts) != 1 || s.inToasts[0].Body != tt.initErr.Error() || len(s.inLogs) != 1 {
+					t.Fatalf("copy failure notification = %v, logs = %v", s.inToasts, s.inLogs)
+				}
+			} else if len(s.inToasts) != 0 || len(s.inLogs) != 0 {
+				t.Fatalf("unexpected initialization notification = %v, logs = %v", s.inToasts, s.inLogs)
+			}
+		})
+	}
+}
+
 func TestAutoStartSyncsOnStartup(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -252,7 +293,7 @@ func TestSystemProxyPreferenceAndLifecycle(t *testing.T) {
 
 	s.StartCoreAsync()
 	waitCoreTask(t, s)
-	calls.want(t, "start", "check:1024/127.0.0.1:7890", "apply:7890")
+	calls.want(t, "start", "check:127.0.0.1:7890", "apply:7890")
 	if s.SystemProxyStatus().Port != 7890 {
 		t.Fatal("managed listener was not applied")
 	}
@@ -261,11 +302,11 @@ func TestSystemProxyPreferenceAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.SaveSysProxySettings("127.0.0.1", []string{"localhost"})
-	calls.want(t, "check:1024/127.0.0.1:7890", "apply:7890")
+	calls.want(t, "check:127.0.0.1:7890", "apply:7890")
 	old := core.Status()
 	s.StartCoreAsync()
 	waitCoreTask(t, s)
-	calls.want(t, "restore", "stop", "start", "check:1024/127.0.0.1:7891", "apply:7891")
+	calls.want(t, "restore", "stop", "start", "check:127.0.0.1:7891", "apply:7891")
 	s.coreExited(old)
 	calls.want(t)
 
@@ -281,7 +322,7 @@ func TestSystemProxyPreferenceAndLifecycle(t *testing.T) {
 
 	s.StartCoreAsync()
 	waitCoreTask(t, s)
-	calls.want(t, "start", "check:1024/127.0.0.1:7891", "apply:7891")
+	calls.want(t, "start", "check:127.0.0.1:7891", "apply:7891")
 	s.StopCoreAsync()
 	waitCoreTask(t, s)
 	calls.want(t, "restore", "stop")
@@ -291,7 +332,7 @@ func TestSystemProxyPreferenceAndLifecycle(t *testing.T) {
 
 	s.StartCoreAsync()
 	waitCoreTask(t, s)
-	calls.want(t, "start", "check:1024/127.0.0.1:7891", "apply:7891")
+	calls.want(t, "start", "check:127.0.0.1:7891", "apply:7891")
 	s.ToggleSysProxy()
 	calls.want(t, "restore")
 	if s.Store.Config().SysProxy.Enabled || s.SystemProxyStatus().Port != 0 {
@@ -305,7 +346,7 @@ func TestSystemProxyRefusesUnverifiedAndExternalListeners(t *testing.T) {
 	s.ToggleSysProxy()
 	s.StartCoreAsync()
 	waitCoreTask(t, s)
-	calls.want(t, "start", "check:1024/127.0.0.1:7890")
+	calls.want(t, "start", "check:127.0.0.1:7890")
 	if s.SystemProxyStatus().Port != 0 {
 		t.Fatal("unverified listener must not be active")
 	}
@@ -348,7 +389,7 @@ func TestSystemProxyRechecksCoreAfterListenerVerification(t *testing.T) {
 			core.mu.Unlock()
 			finishCheck() // The stale check still returns success.
 			waitCoreTask(t, s)
-			calls.want(t, "start", "check:1024/127.0.0.1:7890")
+			calls.want(t, "start", "check:127.0.0.1:7890")
 			if got := s.SystemProxyStatus(); got != (SysProxyStatus{}) || !s.Store.Config().SysProxy.Enabled {
 				t.Fatalf("stale listener: proxy=%+v enabled=%v", got, s.Store.Config().SysProxy.Enabled)
 			}
@@ -356,7 +397,7 @@ func TestSystemProxyRechecksCoreAfterListenerVerification(t *testing.T) {
 			platform.beforeListenerCheck = nil
 			s.StartCoreAsync()
 			waitCoreTask(t, s)
-			want := []string{"start", "check:1024/127.0.0.1:7890", "apply:7890"}
+			want := []string{"start", "check:127.0.0.1:7890", "apply:7890"}
 			if advanced.State == mihomo.StateRunning {
 				want = append([]string{"stop"}, want...)
 			}
@@ -379,7 +420,7 @@ func TestSystemProxyRecoveryFailureAndExternalChange(t *testing.T) {
 	}
 
 	s.ToggleSysProxy()
-	calls.want(t, "recover", "check:1024/127.0.0.1:7890", "apply:7890")
+	calls.want(t, "recover", "check:127.0.0.1:7890", "apply:7890")
 	if s.SystemProxyStatus().RecoveryPending {
 		t.Fatal("successful recovery did not clear pending")
 	}
@@ -403,7 +444,7 @@ func TestSystemProxyRetriesReleaseBeforeTakingOver(t *testing.T) {
 	s.ToggleSysProxy()
 	s.StartCoreAsync()
 	waitCoreTask(t, s)
-	calls.want(t, "start", "check:1024/127.0.0.1:7890", "apply:7890")
+	calls.want(t, "start", "check:127.0.0.1:7890", "apply:7890")
 	if got := s.SystemProxyStatus(); got.Port != 0 || !got.RecoveryPending {
 		t.Fatalf("failed apply must remain recoverable, got %+v", got)
 	}
@@ -414,7 +455,7 @@ func TestSystemProxyRetriesReleaseBeforeTakingOver(t *testing.T) {
 	s.ToggleSysProxy()
 	calls.want(t, "restore")
 	s.ToggleSysProxy()
-	calls.want(t, "check:1024/127.0.0.1:7890", "apply:7890")
+	calls.want(t, "check:127.0.0.1:7890", "apply:7890")
 }
 
 func TestSystemProxyCrashRestoreFailureBlocksTakeover(t *testing.T) {
@@ -422,7 +463,7 @@ func TestSystemProxyCrashRestoreFailureBlocksTakeover(t *testing.T) {
 	s.ToggleSysProxy()
 	s.StartCoreAsync()
 	waitCoreTask(t, s)
-	calls.want(t, "start", "check:1024/127.0.0.1:7890", "apply:7890")
+	calls.want(t, "start", "check:127.0.0.1:7890", "apply:7890")
 	s.Drain(nil)
 	running := core.Status()
 	if !s.ProfileApply.Applied || s.SystemProxyStatus().Port != 7890 {
@@ -461,7 +502,7 @@ func TestSystemProxyCrashRestoreFailureBlocksTakeover(t *testing.T) {
 	platform.releaseErr = nil
 	s.StartCoreAsync()
 	waitCoreTask(t, s)
-	calls.want(t, "restore", "stop", "start", "check:1024/127.0.0.1:7890", "apply:7890")
+	calls.want(t, "restore", "stop", "start", "check:127.0.0.1:7890", "apply:7890")
 	if got := s.SystemProxyStatus(); got.Port != 7890 || got.RecoveryPending || !s.Store.Config().SysProxy.Enabled {
 		t.Fatalf("restart after restore: proxy=%+v enabled=%v", got, s.Store.Config().SysProxy.Enabled)
 	}
@@ -518,9 +559,6 @@ func TestCancelStartStopsCoreThatBecameReady(t *testing.T) {
 
 	s.StopCoreAsync()
 	waitCoreTask(t, s)
-	if _, err := os.Stat(runtimePath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("canceled first start did not remove runtime config: stat error = %v", err)
-	}
 	calls.want(t, "start", "stop")
 	s.mu.Lock()
 	attached := s.streamCtx != nil || s.streamClient != nil
@@ -549,7 +587,7 @@ func TestLateExitClearsUnconfirmedStopStatus(t *testing.T) {
 	s.ToggleSysProxy()
 	s.StartCoreAsync()
 	waitCoreTask(t, s)
-	calls.want(t, "start", "check:1024/127.0.0.1:7890", "apply:7890")
+	calls.want(t, "start", "check:127.0.0.1:7890", "apply:7890")
 	running := core.Status()
 
 	stopErr := errors.New("stop not confirmed")
@@ -585,11 +623,36 @@ func TestSystemProxyQuitRestoresOnlyOnce(t *testing.T) {
 	s.ToggleSysProxy()
 	s.StartCoreAsync()
 	waitCoreTask(t, s)
-	calls.want(t, "start", "check:1024/127.0.0.1:7890", "apply:7890")
+	calls.want(t, "start", "check:127.0.0.1:7890", "apply:7890")
 	s.Shutdown()
 	s.Shutdown()
 	calls.want(t, "restore", "stop")
 	if s.SystemProxyStatus().Port != 0 || !s.Store.Config().SysProxy.Enabled {
 		t.Fatal("quit should restore the OS settings without changing the preference")
+	}
+}
+
+func TestSessionIPCPathGeneratesUniquePaths(t *testing.T) {
+	if got := sessionIPCPath(""); got != "" {
+		t.Fatalf("empty base = %q, want empty", got)
+	}
+	a, b := sessionIPCPath(`\\.\pipe\shine-mihomo`), sessionIPCPath(`\\.\pipe\shine-mihomo`)
+	if a == b || a == `\\.\pipe\shine-mihomo` {
+		t.Fatalf("expected unique pipe paths, got %q and %q", a, b)
+	}
+	u1, u2 := sessionIPCPath("/tmp/shine-mihomo.sock"), sessionIPCPath("/tmp/shine-mihomo.sock")
+	if u1 == u2 || u1 == "/tmp/shine-mihomo.sock" || filepath.Ext(u1) != ".sock" {
+		t.Fatalf("expected unique .sock paths, got %q and %q", u1, u2)
+	}
+}
+
+func TestSystemProxyVerifiesManagedPIDBeforeTakeover(t *testing.T) {
+	s, platform, core, calls := newProxyTestApp(t)
+	s.ToggleSysProxy()
+	s.StartCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "start", "check:127.0.0.1:7890", "apply:7890")
+	if platform.lastCheckPID != core.Status().PID {
+		t.Fatalf("CheckProxyListener PID = %d, want %d", platform.lastCheckPID, core.Status().PID)
 	}
 }

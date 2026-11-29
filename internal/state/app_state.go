@@ -13,6 +13,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"shine/internal/config"
+	"shine/internal/geodata"
 	"shine/internal/mihomo"
 	"shine/internal/sys"
 )
@@ -28,7 +29,7 @@ type ToastMsg struct {
 	Title   string
 	Body    string
 	Kind    ui.ToastKind
-	session context.Context
+	session uint64
 }
 
 // ProxyGroupView is a sorted, UI-ready snapshot of one proxy group and its members.
@@ -52,6 +53,7 @@ type AppState struct {
 	// are needed, acquire runtimeMu before lifecycleMu.
 	runtimeMu        sync.Mutex
 	lifecycleMu      sync.Mutex
+	corePatchMu      sync.Mutex
 	coreTask         chan struct{}
 	cancelCoreStart  context.CancelFunc
 	shutdownDone     chan struct{}
@@ -93,9 +95,9 @@ type AppState struct {
 	BusyProfiles   map[string]bool
 	BusyCore       bool
 
-	testingGroupSession   context.Context
-	testingProxySession   context.Context
-	flushingFakeIPSession context.Context
+	testingGroupSession   uint64
+	testingProxySession   uint64
+	flushingFakeIPSession uint64
 
 	// --- Background-to-UI inbox (protected by mu) ---
 	mu                 sync.Mutex
@@ -104,6 +106,7 @@ type AppState struct {
 	inFlightProfiles   map[string]struct{}
 	schedulerStop      chan struct{}
 	schedulerDone      chan struct{}
+	streamSession      uint64
 	streamCancel       context.CancelFunc
 	streamCtx          context.Context
 	streamClient       *mihomo.Client
@@ -122,7 +125,7 @@ type AppState struct {
 	inToasts           []ToastMsg
 	inClearBusy        bool
 	inDirtyBusy        bool
-	inClearCore        bool
+	inBusyCore         *bool
 	inTestingGrp       bool
 	inTestingPrx       bool
 	inClearFlushFakeIP bool
@@ -131,15 +134,15 @@ type AppState struct {
 
 // New creates an AppState wired to the given Store, Platform, and Invalidator.
 func New(store *config.Store, platform sys.Platform, inv *app.Invalidator) *AppState {
-	return newAppState(store, platform, inv, false)
+	return newAppState(store, platform, inv, false, geodata.InitFiles)
 }
 
 // NewPreview creates an AppState that cannot start or connect to a core.
 func NewPreview(store *config.Store, platform sys.Platform, inv *app.Invalidator) *AppState {
-	return newAppState(store, platform, inv, true)
+	return newAppState(store, platform, inv, true, geodata.InitFiles)
 }
 
-func newAppState(store *config.Store, platform sys.Platform, inv *app.Invalidator, preview bool) *AppState {
+func newAppState(store *config.Store, platform sys.Platform, inv *app.Invalidator, preview bool, initGeoFiles func(string) error) *AppState {
 	if inv == nil {
 		inv = &app.Invalidator{}
 	}
@@ -167,6 +170,13 @@ func newAppState(store *config.Store, platform sys.Platform, inv *app.Invalidato
 		})
 	}, s.coreExited)
 
+	if !preview {
+		if err := initGeoFiles(store.WorkDir()); err != nil {
+			s.pushLog(mihomo.LogEntry{Time: time.Now(), Type: "warning", Payload: "GEO resource setup: " + err.Error()})
+			s.PushToast("GEO Resource Setup Failed", err.Error(), ui.ToastWarning)
+		}
+	}
+
 	// Detect existing mihomo binary if none configured yet.
 	if !preview && cfg.Core.BinaryPath == "" {
 		if found := mihomo.DetectBinary("", store.CoresDir()); found != "" {
@@ -176,7 +186,7 @@ func newAppState(store *config.Store, platform sys.Platform, inv *app.Invalidato
 			s.Cfg = store.Config()
 		}
 	}
-	if !preview && platform != nil {
+	if !preview {
 		if enabled, err := platform.GetAutoStart(); err == nil && enabled != s.Cfg.AutoStart {
 			if err := store.Update(func(c *config.AppConfig) {
 				c.AutoStart = enabled
@@ -251,8 +261,8 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	s.inClearBusy = false
 	dirtyBusy := s.inDirtyBusy
 	s.inDirtyBusy = false
-	clearCore := s.inClearCore
-	s.inClearCore = false
+	busyCore := s.inBusyCore
+	s.inBusyCore = nil
 	clearGroupDelay, clearProxyDelay := s.inTestingGrp, s.inTestingPrx
 	s.inTestingGrp, s.inTestingPrx = false, false
 	clearFlushFakeIP := s.inClearFlushFakeIP
@@ -264,7 +274,7 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 			busySnapshot[id] = true
 		}
 	}
-	streamCtx := s.streamCtx
+	streamSession := s.streamSession
 	s.mu.Unlock()
 
 	if busySnapshot != nil {
@@ -282,17 +292,17 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 			break
 		}
 	}
-	if clearCore {
-		s.BusyCore = false
+	if busyCore != nil {
+		s.BusyCore = *busyCore
 	}
-	if clearGroupDelay || s.testingGroupSession != streamCtx {
-		s.TestingGroup, s.testingGroupSession = "", nil
+	if clearGroupDelay || s.testingGroupSession != streamSession {
+		s.TestingGroup, s.testingGroupSession = "", 0
 	}
-	if clearProxyDelay || s.testingProxySession != streamCtx {
-		s.TestingProxy, s.testingProxySession = "", nil
+	if clearProxyDelay || s.testingProxySession != streamSession {
+		s.TestingProxy, s.testingProxySession = "", 0
 	}
-	if clearFlushFakeIP || s.flushingFakeIPSession != streamCtx {
-		s.FlushingFakeIP, s.flushingFakeIPSession = false, nil
+	if clearFlushFakeIP || s.flushingFakeIPSession != streamSession {
+		s.FlushingFakeIP, s.flushingFakeIPSession = false, 0
 	}
 	if coreStatus != nil {
 		s.CoreStatus = *coreStatus
@@ -347,7 +357,7 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	}
 	if toaster != nil {
 		for _, t := range toasts {
-			if t.session == nil || t.session == streamCtx {
+			if t.session == 0 || t.session == streamSession {
 				toaster.Show(t.Title, t.Body, t.Kind)
 			}
 		}
@@ -384,6 +394,7 @@ func (s *AppState) StopStreams() {
 		s.streamCancel()
 		s.streamCancel, s.streamCtx, s.streamClient, s.refreshCancel = nil, nil, nil, nil
 	}
+	s.streamSession++
 	s.inResetCore = true
 	s.inTestingGrp, s.inTestingPrx, s.inClearFlushFakeIP = false, false, false
 	s.inCoreConfig, s.inTraffic, s.inMemory, s.inProxies, s.inRules, s.inConns = nil, nil, nil, nil, nil, nil
@@ -397,6 +408,7 @@ func (s *AppState) StartStreams(cli *mihomo.Client) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
+	s.streamSession++
 	s.streamCancel = cancel
 	s.streamCtx = ctx
 	s.streamClient = cli
@@ -521,15 +533,15 @@ func (s *AppState) refreshAllLocked(checkedConfig *mihomo.CoreConfig) {
 	}()
 }
 
-func (s *AppState) controllerSession() (context.Context, *mihomo.Client) {
+func (s *AppState) controllerSession() (uint64, *mihomo.Client) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.streamCtx, s.streamClient
+	return s.streamSession, s.streamClient
 }
 
-func (s *AppState) finishControllerOperation(session context.Context, toast ToastMsg, refresh bool, clearDelay *bool) {
+func (s *AppState) finishControllerOperation(session uint64, toast ToastMsg, refresh bool, clearDelay *bool) {
 	s.mu.Lock()
-	if session != s.streamCtx {
+	if session != s.streamSession {
 		s.mu.Unlock()
 		return
 	}
@@ -551,11 +563,13 @@ func (s *AppState) finishControllerOperation(session context.Context, toast Toas
 	}
 }
 
-// SetOutboundMode updates config + patches Mihomo's mode ("rule", "global", "direct").
-func (s *AppState) SetOutboundMode(mode string) {
-	_ = s.Store.Update(func(c *config.AppConfig) {
-		c.Core.SetMode(mode)
-	})
+func (s *AppState) updateCoreSetting(toastTitle string, update func(*config.CoreSettings), buildPatch func(config.CoreSettings) map[string]any) {
+	if err := s.Store.Update(func(c *config.AppConfig) {
+		update(&c.Core)
+	}); err != nil {
+		s.PushToast(toastTitle, err.Error(), ui.ToastError)
+		return
+	}
 	s.Cfg = s.Store.Config()
 
 	session, cli := s.controllerSession()
@@ -563,14 +577,118 @@ func (s *AppState) SetOutboundMode(mode string) {
 		return
 	}
 	go func() {
+		// Serialize PATCH calls and full reloads under corePatchMu so rapid toggles
+		// and profile reloads share one total order against Store.Config().
+		s.corePatchMu.Lock()
+		defer s.corePatchMu.Unlock()
+		if curSession, _ := s.controllerSession(); curSession != session {
+			return
+		}
+		patch := buildPatch(s.Store.Config().Core)
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		if err := cli.PatchConfig(ctx, map[string]any{"mode": mode}); err != nil {
-			s.finishControllerOperation(session, ToastMsg{Title: "Mode Switch Failed", Body: err.Error(), Kind: ui.ToastError}, false, nil)
+		if err := cli.PatchConfig(ctx, patch); err != nil {
+			s.finishControllerOperation(session, ToastMsg{Title: toastTitle, Body: err.Error(), Kind: ui.ToastError}, false, nil)
 			return
 		}
 		s.finishControllerOperation(session, ToastMsg{}, true, nil)
 	}()
+}
+
+// syncStartupCoreSettings reconciles live-patchable core settings saved while the sidecar was starting.
+func (s *AppState) syncStartupCoreSettings(startExplicit config.CoreExplicitSettings) {
+	if len(startupCoreSettingsPatch(startExplicit, s.Store.Config().Core.Explicit)) == 0 {
+		return
+	}
+	session, cli := s.controllerSession()
+	if cli == nil {
+		return
+	}
+	go func() {
+		s.corePatchMu.Lock()
+		defer s.corePatchMu.Unlock()
+		if curSession, _ := s.controllerSession(); curSession != session {
+			return
+		}
+		patch := startupCoreSettingsPatch(startExplicit, s.Store.Config().Core.Explicit)
+		if len(patch) == 0 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		if err := cli.PatchConfig(ctx, patch); err != nil {
+			s.finishControllerOperation(session, ToastMsg{Title: "Apply Core Settings Failed", Body: err.Error(), Kind: ui.ToastError}, false, nil)
+			return
+		}
+		s.finishControllerOperation(session, ToastMsg{}, true, nil)
+	}()
+}
+
+func startupCoreSettingsPatch(start, latest config.CoreExplicitSettings) map[string]any {
+	patch := make(map[string]any)
+	if !sameBoolPtr(start.AllowLAN, latest.AllowLAN) && latest.AllowLAN != nil {
+		patch["allow-lan"] = *latest.AllowLAN
+	}
+	if !sameBoolPtr(start.IPv6, latest.IPv6) && latest.IPv6 != nil {
+		patch["ipv6"] = *latest.IPv6
+	}
+	if !sameStringPtr(start.Mode, latest.Mode) && latest.Mode != nil {
+		patch["mode"] = *latest.Mode
+	}
+	if !sameStringPtr(start.LogLevel, latest.LogLevel) && latest.LogLevel != nil {
+		patch["log-level"] = *latest.LogLevel
+	}
+	return patch
+}
+
+func sameBoolPtr(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func sameStringPtr(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// SetOutboundMode updates config + patches Mihomo's mode ("rule", "global", "direct").
+func (s *AppState) SetOutboundMode(mode string) {
+	s.updateCoreSetting(
+		"Mode Switch Failed",
+		func(c *config.CoreSettings) { c.SetMode(mode) },
+		func(c config.CoreSettings) map[string]any { return map[string]any{"mode": c.Mode} },
+	)
+}
+
+// SetAllowLAN persists allow-lan and patches the active Mihomo core.
+func (s *AppState) SetAllowLAN(allow bool) {
+	s.updateCoreSetting(
+		"Allow LAN Failed",
+		func(c *config.CoreSettings) { c.SetAllowLAN(allow) },
+		func(c config.CoreSettings) map[string]any { return map[string]any{"allow-lan": c.AllowLAN} },
+	)
+}
+
+// SetIPv6 persists ipv6 and patches the active Mihomo core.
+func (s *AppState) SetIPv6(enabled bool) {
+	s.updateCoreSetting(
+		"IPv6 Update Failed",
+		func(c *config.CoreSettings) { c.SetIPv6(enabled) },
+		func(c config.CoreSettings) map[string]any { return map[string]any{"ipv6": c.IPv6} },
+	)
+}
+
+// SetLogLevel persists log-level and patches the active Mihomo core.
+func (s *AppState) SetLogLevel(level string) {
+	s.updateCoreSetting(
+		"Log Level Failed",
+		func(c *config.CoreSettings) { c.SetLogLevel(level) },
+		func(c config.CoreSettings) map[string]any { return map[string]any{"log-level": c.LogLevel} },
+	)
 }
 
 // SelectProxyAsync switches the active node inside a selector proxy group.
@@ -607,7 +725,7 @@ func (s *AppState) TestProxyDelayAsync(name string) {
 	go s.testProxyDelay(session, cli, name, s.Cfg.Core)
 }
 
-func (s *AppState) testProxyDelay(session context.Context, cli *mihomo.Client, name string, cfg config.CoreSettings) {
+func (s *AppState) testProxyDelay(session uint64, cli *mihomo.Client, name string, cfg config.CoreSettings) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.DelayTimeoutMs+1500)*time.Millisecond)
 	defer cancel()
 	delay, err := cli.ProxyDelay(ctx, name, cfg.DelayTestURL, cfg.DelayTimeoutMs)
@@ -661,9 +779,6 @@ func (s *AppState) downloadProfileAsync(rawURL, name, existingID string, schedul
 		key = "__import__"
 	}
 	s.mu.Lock()
-	if s.inFlightProfiles == nil {
-		s.inFlightProfiles = make(map[string]struct{})
-	}
 	if _, busy := s.inFlightProfiles[key]; busy {
 		s.mu.Unlock()
 		return false
@@ -674,9 +789,6 @@ func (s *AppState) downloadProfileAsync(rawURL, name, existingID string, schedul
 
 	if !scheduled {
 		s.BusyProfileID = key
-		if s.BusyProfiles == nil {
-			s.BusyProfiles = make(map[string]bool)
-		}
 		s.BusyProfiles[key] = true
 	} else {
 		s.wake()
@@ -728,7 +840,7 @@ func (s *AppState) FlushFakeIPAsync() {
 	go s.flushFakeIP(session, cli)
 }
 
-func (s *AppState) flushFakeIP(session context.Context, cli *mihomo.Client) {
+func (s *AppState) flushFakeIP(session uint64, cli *mihomo.Client) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err := cli.FlushFakeIP(ctx)

@@ -1,8 +1,6 @@
 package ui
 
 import (
-	"strings"
-
 	"github.com/vivaui/viva/ui"
 
 	"shine/internal/config"
@@ -65,7 +63,12 @@ func (m *Model) pageDNS(c ui.C) {
 					ui.Switch(c, &m.DNSEnable, "Enable Mihomo DNS").Disabled(!m.DNSControl)
 					ui.Spacer(c)
 					ui.Text(c, "Enhanced Mode").FontSize(13)
-					ui.Choice(c, &m.DNSEnhancedMode, dnsEnhancedModeChoices, nil).Disabled(!m.DNSControl)
+					if m.DNSControl {
+						ui.Choice(c, &m.DNSEnhancedMode, dnsEnhancedModeChoices, nil)
+					} else {
+						ui.Text(c, m.DNSEnhancedMode).FontSize(12).Muted().
+							PadSides(4, 10, 4, 10).Radius(6).Background(theme.Muted)
+					}
 				})
 
 				ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
@@ -126,14 +129,10 @@ func (m *Model) pageDNS(c ui.C) {
 }
 
 func (m *Model) saveDNSDraft() {
-	mode := strings.TrimSpace(m.DNSEnhancedMode)
-	if mode != "fake-ip" && mode != "redir-host" {
-		mode = "fake-ip"
-	}
 	settings := config.DNSSettings{
 		Control:           m.DNSControl,
 		Enable:            m.DNSEnable,
-		EnhancedMode:      mode,
+		EnhancedMode:      m.DNSEnhancedMode,
 		DefaultNameserver: parseLines(m.DNSDefaultNameserver),
 		Nameserver:        parseLines(m.DNSNameserver),
 		Fallback:          parseLines(m.DNSFallback),

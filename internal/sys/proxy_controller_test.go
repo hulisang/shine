@@ -7,9 +7,11 @@ import (
 )
 
 type fakeBackend struct {
-	values      map[string]proxyValue
-	failWrite   string
-	failRefresh bool
+	values       map[string]proxyValue
+	failWrite    string
+	failRefresh  bool
+	refreshCalls int
+	onWrite      func(name string, v proxyValue)
 }
 
 func (b *fakeBackend) read(n string) (proxyValue, error) { return b.values[n], nil }
@@ -19,9 +21,13 @@ func (b *fakeBackend) write(n string, v proxyValue) error {
 		return errors.New("write failed")
 	}
 	b.values[n] = v
+	if b.onWrite != nil {
+		b.onWrite(n, v)
+	}
 	return nil
 }
 func (b *fakeBackend) refresh() error {
+	b.refreshCalls++
 	if b.failRefresh {
 		return errors.New("refresh failed")
 	}
@@ -50,11 +56,57 @@ func (s *fakeStore) load() ([]byte, error) {
 }
 func (s *fakeStore) save(b []byte) error { s.data = append([]byte(nil), b...); return nil }
 func (s *fakeStore) remove() error       { s.data = nil; return nil }
+
 func setup() (*proxyController, *fakeBackend, *fakeStore) {
-	b := &fakeBackend{values: map[string]proxyValue{"ProxyServer": {Exists: true, Type: 99, Data: []byte{0, 1, 2}}, "ProxyEnable": dwordProxyValue(0), "ProxyOverride": {Exists: true, Type: 1, Data: []byte{}}}}
+	b := &fakeBackend{values: map[string]proxyValue{
+		"ProxyServer":   {Exists: true, Type: 99, Data: []byte{0, 1, 2}},
+		"ProxyEnable":   dwordProxyValue(0),
+		"ProxyOverride": {Exists: true, Type: 1, Data: []byte{}},
+	}}
 	s := &fakeStore{}
 	return &proxyController{backend: b, store: s}, b, s
 }
+
+func TestProxyRoundTripAndLock(t *testing.T) {
+	c, b, s := setup()
+	original := b.values["ProxyServer"]
+	spec := SysProxySpec{Enabled: true, Port: 7890}
+	if err := c.apply(spec); err != nil {
+		t.Fatal(err)
+	}
+	spec.Port = 7891
+	if err := c.apply(spec); err != nil {
+		t.Fatal(err)
+	}
+	other := &proxyController{backend: b, store: s}
+	if err := other.apply(spec); err == nil {
+		t.Fatal("second instance acquired ownership")
+	}
+	if err := c.apply(SysProxySpec{}); err != nil {
+		t.Fatal(err)
+	}
+	if !sameValue(b.values["ProxyServer"], original) || s.data != nil {
+		t.Fatal("original not restored")
+	}
+	if err := c.apply(SysProxySpec{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProxyLocalhostCanonicalization(t *testing.T) {
+	for _, host := range []string{"", "localhost", " LOCALHOST "} {
+		t.Run(host, func(t *testing.T) {
+			c, b, _ := setup()
+			if err := c.apply(SysProxySpec{Enabled: true, Host: host, Port: 7890}); err != nil {
+				t.Fatal(err)
+			}
+			if !sameValue(b.values["ProxyServer"], stringProxyValue("127.0.0.1:7890")) {
+				t.Fatal("proxy host was not canonicalized")
+			}
+		})
+	}
+}
+
 func TestApplyRecoversCrashedOwnerBeforeTakeover(t *testing.T) {
 	for _, conflict := range []bool{false, true} {
 		t.Run(map[bool]string{false: "clean", true: "conflict"}[conflict], func(t *testing.T) {
@@ -90,206 +142,241 @@ func TestApplyRecoversCrashedOwnerBeforeTakeover(t *testing.T) {
 	}
 }
 
-func TestRecoverPendingWrite(t *testing.T) {
-	previous := stringProxyValue("127.0.0.1:7890")
-	pending := stringProxyValue("127.0.0.1:7891")
-	external := stringProxyValue("external:3")
-	for _, tc := range []struct {
-		name      string
-		actual    *proxyValue // nil means the pending write has not happened
-		owned     bool
-		conflict  bool
-		failWrite bool
-	}{
-		{name: "before first write"},
-		{name: "after first write", actual: &pending},
-		{name: "before updating owned value", owned: true},
-		{name: "external change", actual: &external, conflict: true},
-		{name: "restore write failure and retry", actual: &pending, failWrite: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c, b, s := setup()
-			original := b.values["ProxyServer"]
-			j := &proxyJournal{Version: 1, Fields: map[string]*proxyField{}, Refresh: true}
-			for _, name := range proxyNames {
-				v := b.values[name]
-				j.Fields[name] = &proxyField{Original: v, Current: v}
-			}
-			server := j.Fields["ProxyServer"]
-			server.Pending, server.Owned = &pending, tc.owned
-			if tc.owned {
-				server.Current = previous
-			}
-			if err := c.save(j); err != nil {
-				t.Fatal(err)
-			}
-			b.values["ProxyServer"] = server.Current
-			if tc.actual != nil {
-				b.values["ProxyServer"] = *tc.actual
-			}
-			if tc.failWrite {
-				b.failWrite = "ProxyServer"
-			}
-			err := (&proxyController{backend: b, store: s}).recover()
-			if tc.failWrite {
-				if err == nil || s.data == nil || !sameValue(b.values["ProxyServer"], pending) {
-					t.Fatalf("failed restore not retained: err=%v journal=%v", err, s.data != nil)
-				}
-				err = (&proxyController{backend: b, store: s}).recover()
-			}
-			if tc.conflict {
-				if !errors.Is(err, ErrSysProxyChanged) || !sameValue(b.values["ProxyServer"], external) {
-					t.Fatalf("external change not preserved: %v", err)
-				}
-			} else if err != nil || !sameValue(b.values["ProxyServer"], original) {
-				t.Fatalf("original not restored: %v", err)
-			}
-			if s.data != nil {
-				t.Fatal("resolved journal not removed")
-			}
-		})
-	}
-}
-
-func TestProxyLocalhostCanonicalization(t *testing.T) {
-	for _, host := range []string{"", "localhost", " LOCALHOST "} {
-		t.Run(host, func(t *testing.T) {
-			c, b, _ := setup()
-			if err := c.apply(SysProxySpec{Enabled: true, Host: host, Port: 7890}); err != nil {
-				t.Fatal(err)
-			}
-			if !sameValue(b.values["ProxyServer"], stringProxyValue("127.0.0.1:7890")) {
-				t.Fatal("proxy host was not canonicalized")
-			}
-		})
-	}
-}
-
-func TestUnownedExternalChangePersistsThroughRetry(t *testing.T) {
+func TestRecoveryAndExternalConflict(t *testing.T) {
 	c, b, s := setup()
-	b.values["ProxyEnable"] = dwordProxyValue(1)
-	if e := c.apply(SysProxySpec{Enabled: true, Port: 7890}); e != nil {
-		t.Fatal(e)
-	}
-	b.values["ProxyEnable"] = dwordProxyValue(0)
-	b.failRefresh = true
-	if e := c.apply(SysProxySpec{}); e == nil || errors.Is(e, ErrSysProxyChanged) {
-		t.Fatalf("expected only refresh failure, got %v", e)
-	}
-	if s.data == nil {
-		t.Fatal("conflict journal lost")
-	}
-	b.failRefresh = false
-	if e := c.apply(SysProxySpec{}); !errors.Is(e, ErrSysProxyChanged) {
-		t.Fatalf("expected retained conflict, got %v", e)
-	}
-	if !sameValue(b.values["ProxyEnable"], dwordProxyValue(0)) {
-		t.Fatal("external enable overwritten")
-	}
-}
-func TestConflictDoesNotMaskUnlockFailure(t *testing.T) {
-	for _, recovering := range []bool{false, true} {
-		t.Run(map[bool]string{false: "release", true: "recover"}[recovering], func(t *testing.T) {
-			c, b, s := setup()
-			if e := c.apply(SysProxySpec{Enabled: true, Port: 7890}); e != nil {
-				t.Fatal(e)
-			}
-			b.values["ProxyEnable"] = dwordProxyValue(0)
-			if recovering {
-				if e := c.end(); e != nil {
-					t.Fatal(e)
-				}
-				c = &proxyController{backend: b, store: s}
-			}
-			sentinel := errors.New("unlock failure")
-			s.unlockErr = sentinel
-			var e error
-			if recovering {
-				e = c.recover()
-			} else {
-				e = c.apply(SysProxySpec{})
-			}
-			if !errors.Is(e, sentinel) || errors.Is(e, ErrSysProxyChanged) {
-				t.Fatalf("wrong error: %v", e)
-			}
-		})
-	}
-}
-func TestProxyRoundTrip(t *testing.T) {
-	c, b, s := setup()
-	original := b.values["ProxyServer"]
-	spec := SysProxySpec{Enabled: true, Port: 7890}
-	if e := c.apply(spec); e != nil {
-		t.Fatal(e)
-	}
-	spec.Port = 7891
-	if e := c.apply(spec); e != nil {
-		t.Fatal(e)
-	}
-	other := &proxyController{backend: b, store: s}
-	if e := other.apply(spec); e == nil {
-		t.Fatal("second instance acquired ownership")
-	}
-	if e := c.apply(SysProxySpec{}); e != nil {
-		t.Fatal(e)
-	}
-	if !sameValue(b.values["ProxyServer"], original) || s.data != nil {
-		t.Fatal("original not restored")
-	}
-	if e := c.apply(SysProxySpec{}); e != nil {
-		t.Fatal(e)
-	}
-}
-func TestRecoveryAndConflict(t *testing.T) {
-	c, b, s := setup()
-	if e := c.apply(SysProxySpec{Enabled: true, Port: 7890}); e != nil {
-		t.Fatal(e)
+	if err := c.apply(SysProxySpec{Enabled: true, Port: 7890}); err != nil {
+		t.Fatal(err)
 	}
 	b.values["ProxyServer"] = stringProxyValue("external:1")
 	_ = c.end()
 	other := &proxyController{backend: b, store: s}
-	e := other.recover()
-	if !errors.Is(e, ErrSysProxyChanged) {
-		t.Fatalf("expected conflict: %v", e)
+	err := other.recover()
+	if !errors.Is(err, ErrSysProxyChanged) {
+		t.Fatalf("expected conflict: %v", err)
 	}
 	if !sameValue(b.values["ProxyServer"], stringProxyValue("external:1")) || !sameValue(b.values["ProxyEnable"], dwordProxyValue(1)) {
 		t.Fatal("external settings overwritten")
 	}
 	if s.data != nil {
-		t.Fatal("journal not removed")
+		t.Fatal("snapshot not removed")
 	}
 }
-func TestWriteFailureAndRetryRefresh(t *testing.T) {
+
+func TestWriteFailureRollsBackAndRetries(t *testing.T) {
 	c, b, s := setup()
 	b.failWrite = "ProxyOverride"
-	if e := c.apply(SysProxySpec{Enabled: true, Port: 7890}); e == nil {
+	if err := c.apply(SysProxySpec{Enabled: true, Port: 7890}); err == nil {
 		t.Fatal("expected write failure")
 	}
 	if s.data != nil {
 		t.Fatal("rollback not completed")
 	}
-	if e := c.apply(SysProxySpec{Enabled: true, Port: 7890}); e != nil {
-		t.Fatal(e)
+	if err := c.apply(SysProxySpec{Enabled: true, Port: 7890}); err != nil {
+		t.Fatal(err)
 	}
 	b.failRefresh = true
-	if e := c.apply(SysProxySpec{}); e == nil {
+	if err := c.apply(SysProxySpec{}); err == nil {
 		t.Fatal("expected refresh failure")
 	}
 	if s.data == nil || !c.owned {
 		t.Fatal("failed restore not retained")
 	}
+	refreshesBeforeRetry := b.refreshCalls
 	b.failRefresh = false
-	if e := c.apply(SysProxySpec{}); e != nil {
-		t.Fatal(e)
+	if err := c.apply(SysProxySpec{}); err != nil {
+		t.Fatal(err)
+	}
+	if b.refreshCalls <= refreshesBeforeRetry {
+		t.Fatal("retry after refresh failure did not call refresh again")
 	}
 }
-func TestCorruptJournal(t *testing.T) {
+
+func TestMidApplyCrashAndLegacyJournalRecover(t *testing.T) {
+	c, b, s := setup()
+	originalServer := b.values["ProxyServer"]
+	originalEnable := b.values["ProxyEnable"]
+
+	// Simulate a crash after pre-write journal save + registry writes, before post-apply commit.
+	pendingServer := stringProxyValue("127.0.0.1:7890")
+	pendingEnable := dwordProxyValue(1)
+	j := &proxyJournal{
+		Version: 1,
+		Refresh: true,
+		Fields: map[string]*proxyField{
+			"ProxyServer":   {Original: originalServer, Current: originalServer, Pending: &pendingServer},
+			"ProxyOverride": {Original: b.values["ProxyOverride"], Current: b.values["ProxyOverride"]},
+			"ProxyEnable":   {Original: originalEnable, Current: originalEnable, Pending: &pendingEnable},
+		},
+	}
+	if err := c.save(j); err != nil {
+		t.Fatal(err)
+	}
+	b.values["ProxyServer"] = pendingServer
+	b.values["ProxyEnable"] = pendingEnable
+
+	if err := (&proxyController{backend: b, store: s}).recover(); err != nil {
+		t.Fatalf("mid-apply crash recovery failed: %v", err)
+	}
+	if !sameValue(b.values["ProxyServer"], originalServer) || !sameValue(b.values["ProxyEnable"], originalEnable) {
+		t.Fatal("mid-apply crash did not restore original values")
+	}
+	if s.data != nil {
+		t.Fatal("recovered journal was not removed")
+	}
+}
+
+func TestMidRestoreCrashRecoversCleanly(t *testing.T) {
+	for _, externalAfterCrash := range []bool{false, true} {
+		name := "clean"
+		if externalAfterCrash {
+			name = "external-after-crash"
+		}
+		t.Run(name, func(t *testing.T) {
+			c, b, s := setup()
+			originalServer := b.values["ProxyServer"]
+			originalOverride := b.values["ProxyOverride"]
+			originalEnable := b.values["ProxyEnable"]
+			if err := c.apply(SysProxySpec{Enabled: true, Port: 7890, Bypass: []string{"localhost"}}); err != nil {
+				t.Fatal(err)
+			}
+
+			// Snapshot registry + journal right after ProxyServer is restored, before ProxyEnable is cleared.
+			var crashedValues map[string]proxyValue
+			var crashedJournal []byte
+			b.onWrite = func(name string, _ proxyValue) {
+				if name != "ProxyServer" || crashedJournal != nil {
+					return
+				}
+				crashedValues = make(map[string]proxyValue, len(b.values))
+				for k, v := range b.values {
+					crashedValues[k] = v
+				}
+				crashedJournal = append([]byte(nil), s.data...)
+			}
+			if err := c.apply(SysProxySpec{}); err != nil {
+				t.Fatal(err)
+			}
+			if crashedJournal == nil {
+				t.Fatal("restore did not write ProxyServer")
+			}
+			if !sameValue(crashedValues["ProxyServer"], originalServer) || !sameValue(crashedValues["ProxyEnable"], dwordProxyValue(1)) {
+				t.Fatalf("unexpected mid-restore snapshot: %+v", crashedValues)
+			}
+
+			if externalAfterCrash {
+				crashedValues["ProxyServer"] = stringProxyValue("external:9999")
+			}
+			crashedBackend := &fakeBackend{values: crashedValues}
+			crashedStore := &fakeStore{data: crashedJournal}
+			err := (&proxyController{backend: crashedBackend, store: crashedStore}).recover()
+			if externalAfterCrash {
+				if !errors.Is(err, ErrSysProxyChanged) {
+					t.Fatalf("expected ErrSysProxyChanged after external change, got %v", err)
+				}
+				if !sameValue(crashedBackend.values["ProxyServer"], stringProxyValue("external:9999")) || !sameValue(crashedBackend.values["ProxyEnable"], dwordProxyValue(1)) {
+					t.Fatal("external change after mid-restore crash was overwritten")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("mid-restore crash recovery failed: %v", err)
+			}
+			if !sameValue(crashedBackend.values["ProxyServer"], originalServer) ||
+				!sameValue(crashedBackend.values["ProxyOverride"], originalOverride) ||
+				!sameValue(crashedBackend.values["ProxyEnable"], originalEnable) {
+				t.Fatalf("mid-restore crash did not restore originals: %+v", crashedBackend.values)
+			}
+			if crashedStore.data != nil {
+				t.Fatal("recovered journal was not removed")
+			}
+			if crashedBackend.refreshCalls == 0 {
+				t.Fatal("recovered restore did not refresh system proxy")
+			}
+		})
+	}
+}
+
+func TestReapplyExternalConflictRollbackWriteFailureRetries(t *testing.T) {
+	t.Run("owned-field-conflict", func(t *testing.T) {
+		c, b, s := setup()
+		originalOverride := b.values["ProxyOverride"]
+		if err := c.apply(SysProxySpec{Enabled: true, Port: 7890, Bypass: []string{"localhost"}}); err != nil {
+			t.Fatal(err)
+		}
+		b.values["ProxyServer"] = stringProxyValue("external:9999")
+		b.failWrite = "ProxyOverride"
+
+		err := c.apply(SysProxySpec{Enabled: true, Port: 7890, Bypass: []string{"10.*"}})
+		if err == nil {
+			t.Fatal("expected rollback write error")
+		}
+		if errors.Is(err, ErrSysProxyChanged) {
+			t.Fatalf("failed conflict rollback must not report completed ErrSysProxyChanged: %v", err)
+		}
+		if !c.owned || !s.locked || s.data == nil {
+			t.Fatalf("failed conflict rollback lost ownership/journal: owned=%v locked=%v hasJournal=%v", c.owned, s.locked, s.data != nil)
+		}
+
+		err = c.apply(SysProxySpec{})
+		if !errors.Is(err, ErrSysProxyChanged) {
+			t.Fatalf("retry after rollback failure should finish with ErrSysProxyChanged, got %v", err)
+		}
+		if c.owned || s.locked || s.data != nil {
+			t.Fatalf("completed retry retained ownership/journal: owned=%v locked=%v hasJournal=%v", c.owned, s.locked, s.data != nil)
+		}
+		if !sameValue(b.values["ProxyOverride"], originalOverride) {
+			t.Fatal("remaining owned ProxyOverride was not restored on retry")
+		}
+		if !sameValue(b.values["ProxyServer"], stringProxyValue("external:9999")) || !sameValue(b.values["ProxyEnable"], dwordProxyValue(1)) {
+			t.Fatal("external proxy values were overwritten")
+		}
+	})
+
+	t.Run("unowned-field-conflict-persists-across-retry", func(t *testing.T) {
+		c, b, s := setup()
+		// ProxyOverride matches original (empty string), so ProxyOverride is not owned by Shine.
+		b.values["ProxyOverride"] = stringProxyValue("")
+		originalServer := b.values["ProxyServer"]
+		originalEnable := b.values["ProxyEnable"]
+		if err := c.apply(SysProxySpec{Enabled: true, Port: 7890}); err != nil {
+			t.Fatal(err)
+		}
+		// External actor changes unowned ProxyOverride; rollback fails writing ProxyServer.
+		b.values["ProxyOverride"] = stringProxyValue("corp.local")
+		b.failWrite = "ProxyServer"
+
+		err := c.apply(SysProxySpec{Enabled: true, Port: 7891})
+		if err == nil || errors.Is(err, ErrSysProxyChanged) {
+			t.Fatalf("expected non-conflict rollback error, got %v", err)
+		}
+		if !c.owned || !s.locked || s.data == nil {
+			t.Fatalf("failed conflict rollback lost ownership/journal: owned=%v locked=%v hasJournal=%v", c.owned, s.locked, s.data != nil)
+		}
+
+		// Retry must restore remaining owned fields AND still report ErrSysProxyChanged.
+		err = c.apply(SysProxySpec{})
+		if !errors.Is(err, ErrSysProxyChanged) {
+			t.Fatalf("retry forgot persisted conflict: got %v, want ErrSysProxyChanged", err)
+		}
+		if c.owned || s.locked || s.data != nil {
+			t.Fatalf("completed retry retained ownership/journal: owned=%v locked=%v hasJournal=%v", c.owned, s.locked, s.data != nil)
+		}
+		if !sameValue(b.values["ProxyServer"], originalServer) || !sameValue(b.values["ProxyEnable"], originalEnable) {
+			t.Fatal("owned fields were not restored on retry")
+		}
+		if !sameValue(b.values["ProxyOverride"], stringProxyValue("corp.local")) {
+			t.Fatal("external ProxyOverride was overwritten")
+		}
+	})
+}
+
+func TestCorruptSnapshotRejected(t *testing.T) {
 	c, _, s := setup()
 	s.data = []byte(`{"version":1}`)
-	if e := c.recover(); e == nil {
-		t.Fatal("accepted corrupt journal")
+	if err := c.recover(); err == nil {
+		t.Fatal("accepted corrupt snapshot")
 	}
 	if s.data == nil {
-		t.Fatal("discarded corrupt journal")
+		t.Fatal("discarded corrupt snapshot")
 	}
 }

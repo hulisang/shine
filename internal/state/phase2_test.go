@@ -2,9 +2,13 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -283,6 +287,30 @@ func TestTUNElevationAndDesiredVsActualStatus(t *testing.T) {
 	}
 }
 
+func TestTUNStartupWaitsForConsentWithoutDeadline(t *testing.T) {
+	s, _, core, calls := newProxyTestApp(t)
+	pending := make(chan context.Context, 1)
+	core.beforeStart = func(ctx context.Context) error {
+		pending <- ctx
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	s.SetTUNEnabled(true)
+	s.StartCoreAsync()
+	select {
+	case ctx := <-pending:
+		if _, ok := ctx.Deadline(); ok {
+			t.Error("startup deadline includes the UAC consent wait")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("core did not begin elevated startup")
+	}
+
+	s.StopCoreAsync()
+	waitCoreTask(t, s)
+	calls.want(t, "start-elevated", "stop")
+}
+
 func TestTUNStartupWaitsForActualActivation(t *testing.T) {
 	s, _, srv := newApplyTest(t)
 	// /version is ready before Mihomo finishes creating the adapter.
@@ -367,7 +395,7 @@ func TestTUNReloadReportsActivationSeparately(t *testing.T) {
 			if st := s.TUNStatus(); !st.Desired || !st.CoreRunning || st.ActualKnown != tc.known || st.Active != tc.active || (st.LastError != "") != tc.failed {
 				t.Fatalf("unexpected TUN outcome: %+v", st)
 			}
-			if core.Status().Session != session || !s.ProfileApply.Applied || s.ProfileApply.Uncertain || s.ProfileApply.LastError != "" {
+			if core.Status().Session != session || !s.ProfileApply.Applied || s.ProfileApply.LastError != "" {
 				t.Fatalf("TUN outcome changed successful profile or core state: %+v; %+v", s.ProfileApply, core.Status())
 			}
 			if rt := readRuntime(t, s); !strings.Contains(rt, "enable: true") {
@@ -401,16 +429,230 @@ func TestEffectiveCoreSettingsReflectInheritedLiveCoreConfig(t *testing.T) {
 	if s.EffectiveCoreMode() != "rule" {
 		t.Fatalf("expected explicit mode rule, got %q", s.EffectiveCoreMode())
 	}
+	s.SetAllowLAN(false)
+	s.SetIPv6(false)
+	s.SetLogLevel("debug")
+	if s.EffectiveAllowLAN() || s.EffectiveIPv6() || s.EffectiveLogLevel() != "debug" {
+		t.Fatalf("expected explicit UI overrides to win, got allowLAN=%v ipv6=%v logLevel=%q",
+			s.EffectiveAllowLAN(), s.EffectiveIPv6(), s.EffectiveLogLevel())
+	}
+}
+
+func TestRapidAllowLANToggleAppliesLatestValueLast(t *testing.T) {
+	s, _, h := newApplyTest(t)
+	startApplyCore(t, s)
+
+	var mu sync.Mutex
+	var seen []bool
+	firstEntered := make(chan struct{})
+	firstRelease := make(chan struct{})
+	allDone := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && r.URL.Path == "/configs" {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			val, _ := body["allow-lan"].(bool)
+			mu.Lock()
+			n := len(seen)
+			seen = append(seen, val)
+			mu.Unlock()
+			if n == 0 {
+				close(firstEntered)
+				<-firstRelease
+			} else if n == 1 {
+				close(allDone)
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	_ = h
+
+	s.StartStreams(mihomo.NewClient(mihomo.Endpoint{Addr: strings.TrimPrefix(srv.URL, "http://")}))
+	defer s.StopStreams()
+
+	s.SetAllowLAN(true)
+	waitSignal(t, firstEntered)
+	s.SetAllowLAN(false)
+	close(firstRelease)
+	waitSignal(t, allDone)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 2 || seen[len(seen)-1] {
+		t.Fatalf("final PATCH allow-lan should be false, got sequence %v", seen)
+	}
+}
+
+func TestProfileReloadAndAllowLANPatchShareOrder(t *testing.T) {
+	s, _, h := newApplyTest(t)
+	s.SetAllowLAN(true)
+	startApplyCore(t, s)
+
+	entered, release := h.blockNext()
+	patchDone := make(chan struct{})
+	h.mu.Lock()
+	h.patch = patchDone
+	h.mu.Unlock()
+
+	s.ReloadActiveProfileAsync()
+	waitSignal(t, entered)
+
+	// Toggle Allow LAN off while full PUT reload is in flight; PATCH must serialize after PUT.
+	s.SetAllowLAN(false)
+	select {
+	case <-patchDone:
+		t.Fatal("PATCH bypassed an in-flight full PUT reload")
+	case <-time.After(60 * time.Millisecond):
+	}
+	close(release)
+	waitApply(t, s)
+	waitSignal(t, patchDone)
+
+	h.mu.Lock()
+	reqs := append([]applyRequest(nil), h.requests...)
+	h.mu.Unlock()
+	if len(reqs) != 2 || reqs[0].method != http.MethodPut || reqs[1].method != http.MethodPatch {
+		t.Fatalf("expected [PUT, PATCH], got %+v", reqs)
+	}
+	if v, ok := reqs[1].body["allow-lan"].(bool); !ok || v {
+		t.Fatalf("final PATCH body = %+v, want allow-lan=false", reqs[1].body)
+	}
+}
+
+func TestCoreSettingsChangedDuringStartupAppliedWhenReady(t *testing.T) {
+	s, core, h := newApplyTest(t)
+	s.SetAllowLAN(true)
+
+	core.startEntered, core.startRelease = make(chan struct{}), make(chan struct{})
+	patchDone := make(chan struct{})
+	h.mu.Lock()
+	h.patch = patchDone
+	h.mu.Unlock()
+
+	s.StartCoreAsync()
+	waitSignal(t, core.startEntered)
+
+	// Change Allow LAN and Log Level while core startup is still waiting.
+	s.SetAllowLAN(false)
+	s.SetLogLevel("debug")
+	close(core.startRelease)
+	waitCoreTask(t, s)
+	waitSignal(t, patchDone)
+
+	h.mu.Lock()
+	reqs := append([]applyRequest(nil), h.requests...)
+	h.mu.Unlock()
+	if len(reqs) == 0 || reqs[len(reqs)-1].method != http.MethodPatch {
+		t.Fatalf("expected startup reconciliation PATCH, got %+v", reqs)
+	}
+	body := reqs[len(reqs)-1].body
+	if allow, ok := body["allow-lan"].(bool); !ok || allow {
+		t.Fatalf("startup reconciliation PATCH missing allow-lan=false: %+v", body)
+	}
+	if lvl, ok := body["log-level"].(string); !ok || lvl != "debug" {
+		t.Fatalf("startup reconciliation PATCH missing log-level=debug: %+v", body)
+	}
+}
+
+func TestCoreSettingsChangedDuringExternalConnectAppliedWhenReady(t *testing.T) {
+	s, core, h := newApplyTest(t)
 	if err := s.Store.Update(func(c *config.AppConfig) {
-		c.Core.SetAllowLAN(false)
-		c.Core.SetIPv6(false)
-		c.Core.SetLogLevel("debug")
+		c.Core.ExternalMode = true
+		c.Core.SetAllowLAN(true)
+		c.Core.SetLogLevel("warning")
 	}); err != nil {
 		t.Fatal(err)
 	}
 	s.Cfg = s.Store.Config()
-	if s.EffectiveAllowLAN() || s.EffectiveIPv6() || s.EffectiveLogLevel() != "debug" {
-		t.Fatalf("expected explicit UI overrides to win, got allowLAN=%v ipv6=%v logLevel=%q",
-			s.EffectiveAllowLAN(), s.EffectiveIPv6(), s.EffectiveLogLevel())
+
+	core.startEntered, core.startRelease = make(chan struct{}), make(chan struct{})
+	patchDone := make(chan struct{})
+	h.mu.Lock()
+	h.patch = patchDone
+	h.mu.Unlock()
+
+	s.StartCoreAsync()
+	waitSignal(t, core.startEntered)
+
+	// Toggle Allow LAN during external connect wait; unchanged pre-existing LogLevel must not be pushed.
+	s.SetAllowLAN(false)
+	close(core.startRelease)
+	waitCoreTask(t, s)
+	waitSignal(t, patchDone)
+
+	h.mu.Lock()
+	reqs := append([]applyRequest(nil), h.requests...)
+	h.mu.Unlock()
+	if len(reqs) != 1 || reqs[0].method != http.MethodPatch {
+		t.Fatalf("expected single external connect reconciliation PATCH, got %+v", reqs)
+	}
+	body := reqs[0].body
+	if allow, ok := body["allow-lan"].(bool); !ok || allow {
+		t.Fatalf("external connect PATCH missing allow-lan=false: %+v", body)
+	}
+	if _, leaked := body["log-level"]; leaked {
+		t.Fatalf("external connect PATCH unexpectedly pushed unchanged log-level: %+v", body)
+	}
+}
+
+func TestTUNReloadReportsFailureAndRecoveryWhenRuntimeWriteFails(t *testing.T) {
+	s, _, srv := newApplyTest(t)
+	srv.setConfigs(`{"tun":{"enable":true}}`)
+	s.SetTUNEnabled(true)
+	startApplyCore(t, s)
+
+	// Break WriteRuntimeConfig by replacing work/config.yaml with a directory.
+	rtPath := s.Store.RuntimeConfigPath()
+	if err := os.Remove(rtPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(rtPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(rtPath) })
+
+	// 1. TUN did not activate while disk save also failed: both errors must be reported.
+	srv.setConfigs(`{"tun":{"enable":false}}`)
+	s.ReloadActiveProfileAsync()
+	waitApply(t, s)
+	s.mu.Lock()
+	var titles []string
+	for _, toast := range s.inToasts {
+		titles = append(titles, toast.Title)
+	}
+	s.mu.Unlock()
+	applyDrain(s)
+
+	if !slices.Contains(titles, "Runtime Config Save Failed") || !slices.Contains(titles, "TUN Enable Failed") {
+		t.Fatalf("expected both save warning and TUN Enable Failed toast, got %v", titles)
+	}
+	if st := s.TUNStatus(); !st.ActualKnown || st.Active || st.LastError == "" {
+		t.Fatalf("expected TUN failure recorded despite write error, got %+v", st)
+	}
+	if !s.ProfileApply.Applied || s.ProfileApply.LastError == "" {
+		t.Fatalf("expected applied profile with write error, got %+v", s.ProfileApply)
+	}
+
+	// 2. TUN recovers while disk save still fails: stale TUN error must clear, without Config Reloaded toast.
+	srv.setConfigs(`{"tun":{"enable":true}}`)
+	s.ReloadActiveProfileAsync()
+	waitApply(t, s)
+	s.mu.Lock()
+	titles = nil
+	for _, toast := range s.inToasts {
+		titles = append(titles, toast.Title)
+	}
+	s.mu.Unlock()
+	applyDrain(s)
+
+	if !slices.Contains(titles, "Runtime Config Save Failed") || slices.Contains(titles, "Config Reloaded") {
+		t.Fatalf("expected save warning without Config Reloaded toast, got %v", titles)
+	}
+	if st := s.TUNStatus(); !st.ActualKnown || !st.Active || st.LastError != "" {
+		t.Fatalf("expected stale TUN error cleared on recovery despite write error, got %+v", st)
 	}
 }

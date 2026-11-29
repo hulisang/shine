@@ -229,14 +229,12 @@ func (m *Model) acceptSiderDrop(source, target gfx.ID) bool {
 func (m *Model) handleSiderDrop(source, target gfx.ID) {
 	fromID, okFrom := m.siderCardIDs[source]
 	toID, okTo := m.siderCardIDs[target]
-	if !okFrom || !okTo || fromID == toID {
+	if !okFrom || !okTo {
 		return
 	}
-	if err := m.App.Store.Update(func(cfg *config.AppConfig) {
+	m.updateConfig("Save Sidebar Order Failed", func(cfg *config.AppConfig) {
 		cfg.MoveSiderCard(fromID, toID)
-	}); err == nil {
-		m.App.Cfg = m.App.Store.Config()
-	}
+	})
 }
 
 func (m *Model) siderCard(c ui.C, id config.PageID) {
@@ -322,13 +320,10 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 			if items.Item("Hide Card").Clicked() {
 				cardID := id
 				c.After(func() {
-					if err := m.App.Store.Update(func(cfg *config.AppConfig) {
+					if m.updateConfig("Save Sidebar Failed", func(cfg *config.AppConfig) {
 						cfg.SetSiderCardHidden(cardID, true)
-					}); err == nil {
-						m.App.Cfg = m.App.Store.Config()
-						if m.Page == cardID {
-							m.Page = config.PageSettings
-						}
+					}) && m.Page == cardID {
+						m.Page = config.PageSettings
 					}
 				})
 			}

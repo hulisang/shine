@@ -16,9 +16,6 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// ErrConfigRejected indicates that Mihomo rejected a reload request with HTTP 400.
-var ErrConfigRejected = errors.New("mihomo config rejected")
-
 // ErrUnsupported indicates that the connected Mihomo core does not support the requested endpoint.
 var ErrUnsupported = errors.New("mihomo operation unsupported")
 
@@ -43,10 +40,6 @@ type Client struct {
 
 // NewClient constructs a Mihomo API client for the given Endpoint.
 func NewClient(ep Endpoint) *Client {
-	return newClient(ep, 0)
-}
-
-func newClient(ep Endpoint, pid int) *Client {
 	ep.Addr = strings.TrimSpace(ep.Addr)
 	ep.Addr = strings.TrimPrefix(ep.Addr, "http://")
 	ep.Addr = strings.TrimPrefix(ep.Addr, "https://")
@@ -64,32 +57,20 @@ func newClient(ep Endpoint, pid int) *Client {
 	ws := &websocket.Dialer{
 		HandshakeTimeout: 5 * time.Second,
 	}
-	if ep.IPCPath != "" || pid != 0 {
-		dialFn := func(ctx context.Context, network, address string) (net.Conn, error) {
-			var conn net.Conn
-			var err error
-			if ep.IPCPath != "" {
-				conn, err = dialIPC(ctx, ep.IPCPath)
-			} else {
-				conn, err = (&net.Dialer{}).DialContext(ctx, network, address)
-			}
-			if err == nil && pid != 0 {
-				if err = verifyControllerPeer(conn, pid); err != nil {
-					conn.Close()
-					return nil, err
-				}
-			}
-			return conn, err
+	if ep.IPCPath != "" {
+		dialFn := func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialIPC(ctx, ep.IPCPath)
 		}
 		tr.DialContext = dialFn
 		ws.NetDialContext = dialFn
 	}
 
-	httpClient := &http.Client{Transport: tr, Timeout: 15 * time.Second}
-	if pid != 0 {
-		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+	httpClient := &http.Client{
+		Transport: tr,
+		Timeout:   15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
-		}
+		},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Client{
@@ -167,9 +148,6 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, d
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		if method == http.MethodPut && path == "/configs?force=true" && resp.StatusCode == http.StatusBadRequest {
-			return fmt.Errorf("%w: mihomo %s %s: HTTP %d: %s", ErrConfigRejected, method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
-		}
 		if method == http.MethodPost && path == "/cache/fakeip/flush" && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented) {
 			return fmt.Errorf("%w: mihomo %s %s: HTTP %d: %s", ErrUnsupported, method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
 		}
