@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/ui"
 
 	"shine/internal/mihomo"
@@ -45,16 +44,15 @@ func (m *Model) pageConnections(c ui.C) {
 			return
 		}
 
-		cols := []components.TableColumn{
-			{Width: 240},
-			{Width: 130},
-			{Width: 160},
-			{Width: 90},
-			{Width: 90},
-			{},
+		cols := []ui.TableColumn{
+			{Title: "Host", Width: 240},
+			{Title: "Chain", Width: 130},
+			{Title: "Rule", Width: 160},
+			{Title: "Download", Width: 90},
+			{Title: "Upload", Width: 90},
+			{Title: "Age"},
 		}
 		t := ui.Table(c, &m.ConnTable, ui.TableSpec{
-			Headers:     []string{"Host", "Chain", "Rule", "Download", "Upload", "Age"},
 			Columns:     cols,
 			FitHeadings: true,
 			Striped:     true,

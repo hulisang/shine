@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 
-	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/ui"
 
 	"shine/internal/mihomo"
@@ -36,13 +35,12 @@ func (m *Model) pageRules(c ui.C) {
 			return
 		}
 
-		cols := []components.TableColumn{
-			{Width: 160},
-			{Width: 340},
-			{},
+		cols := []ui.TableColumn{
+			{Title: "Type", Width: 160},
+			{Title: "Payload", Width: 340},
+			{Title: "Proxy"},
 		}
 		t := ui.Table(c, &m.RuleTable, ui.TableSpec{
-			Headers:     []string{"Type", "Payload", "Proxy"},
 			Columns:     cols,
 			FitHeadings: true,
 			Striped:     true,

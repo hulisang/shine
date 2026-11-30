@@ -391,7 +391,7 @@ func (m *Model) profileEditModal(c ui.C) {
 		return
 	}
 	m.syncProfileEditorSnapshots()
-	ui.ModalWith(c, &m.EditModalOpen, "Edit Profile YAML", ui.ModalSpec{
+	ui.Modal(c, &m.EditModalOpen, "Edit Profile YAML", ui.ModalSpec{
 		Description: "Line numbers, YAML syntax highlighting, and Find & Replace (Ctrl+F / Ctrl+H). Validated before saving.",
 		Width:       780,
 	}, func() {
@@ -440,7 +440,7 @@ func (m *Model) profileScheduleModal(c ui.C) {
 	if !m.ScheduleModalOpen {
 		return
 	}
-	ui.ModalWith(c, &m.ScheduleModalOpen, "Profile Auto-Update Schedule", ui.ModalSpec{
+	ui.Modal(c, &m.ScheduleModalOpen, "Profile Auto-Update Schedule", ui.ModalSpec{
 		Description: "Set interval in minutes (0 disables automatic background updates).",
 		Width:       460,
 	}, func() {
