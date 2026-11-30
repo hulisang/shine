@@ -4,18 +4,18 @@
 >
 > **架构基线**：Windows 优先。托管模式由 Shine 管理独立 sidecar，控制器支持 Windows Named Pipe 和 TCP HTTP/WS；外部模式通过 HTTP/WS 连接已有控制器，不负责其进程生命周期。为 macOS/Linux 保留 `internal/sys` 接口和 Unix Socket 客户端支持。
 >
-> **最后更新**：2026-11-27
+> **最后更新**：2026-11-30
 
 ## 里程碑与依赖
 
 | 阶段 | 交付目标 | 状态 / 完成条件 |
 | :--- | :--- | :--- |
 | **Phase 1** | Windows MVP：导入订阅、启动内核、切换节点、接管并恢复系统代理 | **已完成（2026-11-26）**。1.2–1.4 自动化回归、Windows 原生实机验收及便携测试包闭环均已通过。 |
-| **Phase 2** | 配置合并规则、侧边栏/代理/订阅体验、DNS、Sniffer、Windows TUN | **进行中**。2.1 配置合并、2.2 高频交互原生补测及 2.3 DNS/Sniffer 回环实流量验收通过；2.4 TUN 已通过宿主机隔离实测，完整发布验收仍待补齐。 |
+| **Phase 2** | 配置合并规则、侧边栏/代理/订阅体验、DNS、Sniffer、Windows TUN | **已完成（2026-11-30）**。2.1–2.3 已通过，2.4 按 Windows 宿主机隔离实测与 Windows Sandbox 原生补验的分轮证据通过，含三个 TUN 栈、侧边栏开关、系统 DNS、UAC 和故障恢复。 |
 | **Phase 3** | Override、资源管理、内核版本切换、连接排序、PAC | **待开始**。复用 Phase 2 的配置合并规则与 Phase 1 的进程、系统代理恢复机制。 |
 | **Phase 4** | Windows 桌面打磨、正式分发与更新、macOS/Linux、WebDAV | **待开始**。按平台分别验收，不阻塞 Windows 测试包。 |
 
-**当前优先级**：单独验收 2.4 Windows TUN 的权限、转发和恢复；不把 2.3 的回环结果计入 TUN。
+**当前优先级**：进入 Phase 3，先补齐 Override 管理并验证实际生效配置。
 
 ## Phase 1：Windows MVP 与实机验收
 
@@ -136,9 +136,9 @@
 
 ### 2.4 Windows TUN（单独验收）
 
-- [ ] **先验证权限方案**：首版仅覆盖 Windows 托管内核。优先验证 UAC 提权内核能否可靠跟踪状态、建立 IPC 和停止，不提升整个 UI；若不满足，再评估 Windows Service，不并行实现两套方案。
-- [ ] **TUN 页面及侧边栏快捷开关**：启用、`stack`（`system` / `gvisor` / `mixed`）、`device`、MTU、`auto-route`、`strict-route`、`dns-hijack`。`tun.enable` 由 Shine 托管，默认关闭，不因导入订阅或覆写自动启用；UI 区分期望值与实际启用状态。
-- [ ] **发布条件**：真机验证实际转发和 DNS 解析、拒绝提权、启用失败、关闭、停核和进程异常退出；验证路由与 DNS 能恢复，不因 TUN 失败留下断网状态。
+- [x] **权限方案**：首版仅覆盖 Windows 托管内核。已实测 Shine UI 保持普通权限，经 Named Pipe 跟踪提权 Mihomo 的状态；正常退出或仅强退 UI 后，守护进程和 Mihomo 均被清理。普通桌面和安全桌面的 UAC 同意与拒绝均已验证，首版不引入 Windows Service。
+- [x] **TUN 页面及侧边栏快捷开关**：启用、`stack`（`system` / `gvisor` / `mixed`）、`device`、MTU、`auto-route`、`strict-route`、`dns-hijack`。`tun.enable` 由 Shine 托管，默认关闭，不因导入订阅或覆写自动启用（自动化已覆盖）；UI 区分期望值与实际状态。三个栈及启用、关闭、失败状态均已原生实测，`system` / `mixed` 逐一通过侧边栏开关补验。
+- [x] **发布条件**：分轮实测覆盖实际转发、Windows 系统 DNS 接管、拒绝提权、启用失败、关闭 TUN、停核和异常退出；在被测路径中，默认路由和 DNS 能恢复，未留下持续断网。Windows Sandbox 中运行的原生构建可作为验收环境，无需在物理机另行重跑。启用失败和显式 `Stop Core` 来自较早的宿主机隔离构建，未在 `ca22fe8` 重跑。
 
 **宿主机隔离验收与状态修复复验（2026-11-27）**：Windows amd64（Build 28000，150% 缩放），以 `0dbe174` 加本次 TUN 修复构建的原生 Release，托管官方 Mihomo `v1.19.34`（已校验 SHA-256）。使用隔离数据目录、回环测试服务和临时 `198.18.246.0/30` 网段；DNS 劫持仅针对测试对端的 UDP 53，未接管默认路由或系统 DNS。逐张核对最终构建的 8 张 WGC 原生截图。
 
@@ -157,13 +157,31 @@
 
 - **未启动 Shine / Mihomo**：沙盒已有 7 条 `dnsrslvr.dll` 崩溃记录（`0xC0000005`）。未经 Windows DNS 客户端、直接发往回环测试解析器的 UDP 查询返回 `192.0.2.123`；`Resolve-DnsName -Server 127.0.0.1` 查询测试域名却报 RPC `1722`，运行内核但关闭 TUN 时仍可复现。部分公共域名可正常解析。
 - **TUN 开启**：关闭和开启两次启动的原生界面分别显示 `Inactive` 和 `Active · gVisor`（Auto Route 开、Strict Route 关），TUN 网卡的 DNS 为 `198.18.0.2`。直接发往该地址的 UDP 查询到达测试解析器并返回 `192.0.2.123`；不指定服务器的 `Resolve-DnsName` 报 `1722`，Winsock 默认解析报 `11002`，测试解析器均未收到对应查询。
-- **退出与结论**：退出后 IPv4 默认路由和网卡 DNS 设置均回到基线，公共域名可解析；沙盒和临时文件已清理，宿主设置未改动。沙盒的 DNS 客户端在应用启动前已异常，现有结果不足以认定 Shine 有缺陷，也不能算系统 DNS 接管通过。Phase 2.4 保持未完成；下一步在 DNS 基线正常的独立 Windows 虚拟机复验，以不指定服务器的系统查询拿到预期记录、且测试解析器收到同一查询为通过条件。
+- **退出与结论**：退出后 IPv4 默认路由和网卡 DNS 设置均回到基线，公共域名可解析；沙盒和临时文件已清理，宿主设置未改动。沙盒的 DNS 客户端在应用启动前已异常，现有结果不足以认定 Shine 有缺陷，也不能算系统 DNS 接管通过。该次环境阻塞的结果与下方 2026-11-30 在健康沙盒中的通过结果分开记录。
 
 **仅强退 UI 的清理复验（2026-11-30，Windows Sandbox `28000.2956`）**：Windows amd64 原生 Release（对应 [TUN 守护进程](internal/mihomo/guard_windows.go) 提交 `fba51f8`），托管官方 Mihomo `v1.19.34`（已校验发布包 SHA-256）。
 
 - **强退前**：在沙盒普通桌面批准真实 UAC；Shine UI 保持普通权限，守护进程和 Mihomo 提权，Named Pipe 服务端 PID 与 Mihomo 一致。截图和 `/configs` 均确认 TUN 已启用（gVisor、Auto Route 开、Strict Route 关，SysProxy 关）。`ShinePhase24` 网卡为 Up，新增经 `198.18.0.2` 的 IPv4 默认路由，TUN 网卡 DNS 同为 `198.18.0.2`。
 - **强退后通过**：只强制结束 Shine UI，不重开 Shine、不手动关 TUN，采样期间保持沙盒运行。**3.1 秒和 15 秒**两次采样均确认原守护及 Mihomo 已退出、控制器不再监听，网卡、默认路由和网卡 DNS 设置恢复测试前基线。修复前的同类测试在 15 秒时仍有原 Mihomo 和 TUN 网络状态残留。
-- **范围**：已关闭测试沙盒并清理临时产物；宿主物理网卡的默认路由、DNS、WinINet 和 UAC 快照前后一致。此项不替代系统 DNS 解析验收，未验证安全桌面 UAC，Phase 2.4 仍未全部完成。
+- **范围**：已关闭测试沙盒并清理临时产物；宿主物理网卡的默认路由、DNS、WinINet 和 UAC 快照前后一致。本轮不覆盖系统 DNS 解析或安全桌面 UAC。
+
+**系统 DNS 接管与恢复通过（2026-11-30，全新 Windows Sandbox `28000.2956`）**：使用 `ca22fe8` 构建的 Windows amd64 原生 Release 和官方 Mihomo `v1.19.34`（发布包 SHA-256 与 GitHub 元数据一致）。未预先修改沙盒网卡的 DNS 设置。
+
+- **启动前基线**：沙盒重启前后均在未启动 Shine / Mihomo 时验证：`Resolve-DnsName -Server 127.0.0.1` 返回 `192.0.2.123`，回环解析器收到同名 A 查询；不指定服务器可解析 `example.com`。未观察到 `dnsrslvr.dll` 崩溃。
+- **TUN 开启后的系统查询**：在沙盒普通桌面批准真实 UAC，Shine UI 保持普通权限，Mihomo 提权。核对原生截图和 `/configs`，确认 TUN 已启用（gVisor、Auto Route 开、Strict Route 关、SysProxy 关），TUN 网卡 DNS 与新增 IPv4 默认路由的下一跳均为 `198.18.0.2`。`Resolve-DnsName` **未指定 DNS 服务器**，对唯一的 `tun-b2d1e519611745de812721e42c387bab.shine.invalid.` 执行 A 查询，返回 `192.0.2.123`；Mihomo 的回环上游 `127.0.0.1:15353` 记录了同名 A 查询。
+- **正常退出与恢复**：在沙盒仍运行时正常关闭 Shine，Mihomo 退出且控制器停止监听，TUN 网卡消失，默认路由、网卡 DNS 和 WinINet 回到启动前的状态。默认 DNS 可解析 `example.net`，显式查询回环解析器的系统请求再次返回预期地址，解析器也收到同名查询。已关闭沙盒并清理临时产物；宿主物理网卡的默认路由、DNS、WinINet 和 UAC 快照前后一致。安全桌面 UAC 在独立轮次验证。
+
+**安全桌面 UAC 同意与拒绝通过（2026-11-30，全新 Windows Sandbox `28000.2956`）**：使用 `ca22fe8` 构建的 Windows amd64 原生 Release 和官方 Mihomo `v1.19.34`。仅在沙盒内启用 UAC，保留 `PromptOnSecureDesktop=1`。两次均核对真实 `shine.exe` 的 UAC 提示截图；普通权限探针在提示期间无法打开当前输入桌面（Win32 `5`），处理后重新读到 `Default`。
+
+- **延迟同意**：提示出现后等 **36.3 秒**再点「是」，没有超时。Shine UI 保持普通权限，守护进程和 Mihomo 提权；原生界面显示 `Active · gVisor`，`/configs` 确认 `tun.enable: true`。正常关闭 Shine 后，守护进程和 Mihomo 均退出，控制器停止监听，TUN 网卡消失，默认路由和 DNS 设置回到启动前。
+- **拒绝**：独立启动后点「否」，Shine 保持运行和开启的期望值，实际状态显示 `Actual (Core): Failed`，并提示 `TUN Elevation Canceled`。未启动守护进程或 Mihomo，没有控制器监听，网卡、默认路由和 DNS 设置未变化。
+- **范围**：已关闭本轮沙盒并清理临时产物。宿主物理网卡的默认路由、DNS、WinINet 和 UAC 快照前后一致。本轮只验证安全桌面提权路径，转发和系统 DNS 另行记录。
+
+**侧边栏快捷开关与 `system` / `mixed` 栈通过（2026-11-30，全新 Windows Sandbox `28000.2956`）**：Shine `ca22fe8` Windows amd64 原生 Release，托管官方 Mihomo `v1.19.34`。使用沙盒默认管理员会话，未修改 UAC 或预设网卡 DNS；本轮不重跑提权场景。
+
+- **原生交互**：在 TUN 页分别选 `system` / `mixed` 并点 `Save & Apply`，保存不自动启用 TUN。每个栈均用侧边栏快捷开关开启再关闭；核对 6 张原生截图，侧边栏分别显示 `Active · System` / `Active · Mixed`，关闭后回到 `Off`；TUN 页的实际状态和 `/configs` 一致，开启时核心报告的栈与所选一致。
+- **两栈实流量**：Auto Route 开，Strict Route 和 SysProxy 关。两轮的目标选路均指向 Up 状态的 `ShineStackTest` 网卡；未显式指定代理的 TCP 请求经 TUN 和 Mihomo 到达回环 HTTP 夹具，收到与夹具日志吻合的唯一标记。夹具初测不支持 Mihomo 的 HTTP CONNECT，修正夹具后两栈均通过，应用和内核构建未变。两栈的 `Resolve-DnsName` 均未指定服务器，返回 `192.0.2.123`，回环上游 `127.0.0.1:15353` 收到对应的唯一 A 查询；直接发往 TUN DNS 的 UDP 查询也通过。
+- **关闭与退出**：两次关闭均保持同一 Mihomo PID 和创建时间，TUN 网卡消失，默认路由、网卡 DNS 和 WinINet 恢复到启动前；回环系统 DNS 对照通过。随后正常关闭 Shine，确认 Mihomo 和测试夹具退出、控制器及测试监听关闭，网络基线仍一致。测试沙盒与临时产物已清理；宿主物理网卡的默认路由、DNS、WinINet 和 UAC 快照前后一致。
 
 ## Phase 3：进阶定制、资源管理与内核运维
 
