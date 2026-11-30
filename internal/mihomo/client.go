@@ -40,6 +40,10 @@ type Client struct {
 
 // NewClient constructs a Mihomo API client for the given Endpoint.
 func NewClient(ep Endpoint) *Client {
+	return newClient(ep, nil)
+}
+
+func newClient(ep Endpoint, dial func(context.Context, string, string) (net.Conn, error)) *Client {
 	ep.Addr = strings.TrimSpace(ep.Addr)
 	ep.Addr = strings.TrimPrefix(ep.Addr, "http://")
 	ep.Addr = strings.TrimPrefix(ep.Addr, "https://")
@@ -57,13 +61,13 @@ func NewClient(ep Endpoint) *Client {
 	ws := &websocket.Dialer{
 		HandshakeTimeout: 5 * time.Second,
 	}
-	if ep.IPCPath != "" {
-		dialFn := func(ctx context.Context, _, _ string) (net.Conn, error) {
+	if dial == nil && ep.IPCPath != "" {
+		dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dialIPC(ctx, ep.IPCPath)
 		}
-		tr.DialContext = dialFn
-		ws.NetDialContext = dialFn
 	}
+	tr.DialContext = dial
+	ws.NetDialContext = dial
 
 	httpClient := &http.Client{
 		Transport: tr,

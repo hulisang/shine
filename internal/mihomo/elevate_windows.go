@@ -3,11 +3,12 @@
 package mihomo
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
-	"strings"
-	"syscall"
+	"path/filepath"
+	"strconv"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -23,6 +24,7 @@ const (
 	seeMaskFlagNoUI       = 0x00000400
 	seeMaskNoAsync        = 0x00000100
 	swHide                = 0
+	guardArg              = "--shine-tun-guardian"
 )
 
 type shellExecuteInfoW struct {
@@ -47,130 +49,66 @@ func isCurrentProcessElevated() bool {
 	return windows.GetCurrentProcessToken().IsElevated()
 }
 
-type elevatedSidecarProc struct {
-	handle windows.Handle
-	pid    int
-}
-
-func startElevatedSidecarProcess(binaryPath, workDir, configPath string) (sidecarProcess, error) {
-	verb, err := windows.UTF16PtrFromString("runas")
+func startElevatedSidecarProcess(ctx context.Context, binaryPath, workDir, configPath string, ep Endpoint) (sidecarProcess, error) {
+	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	file, err := windows.UTF16PtrFromString(binaryPath)
-	if err != nil {
-		return nil, err
-	}
-	params := fmt.Sprintf("-d %s -f %s", quoteWindowsArg(workDir), quoteWindowsArg(configPath))
-	paramsPtr, err := windows.UTF16PtrFromString(params)
-	if err != nil {
-		return nil, err
-	}
-	dirPtr, err := windows.UTF16PtrFromString(workDir)
-	if err != nil {
-		return nil, err
-	}
-
-	sei := shellExecuteInfoW{
-		cbSize:       uint32(unsafe.Sizeof(shellExecuteInfoW{})),
-		fMask:        seeMaskNoCloseProcess | seeMaskNoAsync | seeMaskFlagNoUI,
-		lpVerb:       verb,
-		lpFile:       file,
-		lpParameters: paramsPtr,
-		lpDirectory:  dirPtr,
-		nShow:        swHide,
-	}
-	r, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&sei)))
-	if r == 0 {
-		if errors.Is(callErr, windows.ERROR_CANCELLED) {
-			return nil, ErrElevationDenied
-		}
-		return nil, fmt.Errorf("elevated start mihomo: %w", callErr)
-	}
-	if sei.hProcess == 0 {
-		return nil, errors.New("elevated start mihomo: OS did not return a process handle")
-	}
-	pid, err := windows.GetProcessId(sei.hProcess)
-	if err != nil || pid == 0 {
-		_ = windows.CloseHandle(sei.hProcess)
-		if err == nil {
-			err = errors.New("missing PID")
-		}
-		return nil, fmt.Errorf("elevated start mihomo: resolve PID: %w", err)
-	}
-	return &elevatedSidecarProc{handle: sei.hProcess, pid: int(pid)}, nil
+	request := guardLaunch{BinaryPath: binaryPath, WorkDir: workDir, ConfigPath: configPath, Endpoint: ep}
+	return startGuardedSidecar(ctx, request, func(pipe string, pid uint32, created uint64) (windows.Handle, error) {
+		args := []string{guardArg, pipe, strconv.FormatUint(uint64(pid), 10), strconv.FormatUint(created, 10)}
+		return runAsGuardian(exe, args)
+	})
 }
 
-func quoteWindowsArg(s string) string {
-	// Quote paths for CreateProcess / ShellExecuteEx parameter parsing.
-	if s == "" {
-		return `""`
-	}
-	escaped := strings.ReplaceAll(s, `"`, `\"`)
-	if strings.HasSuffix(escaped, `\`) {
-		escaped += `\`
-	}
-	return `"` + escaped + `"`
-}
-
-func (p *elevatedSidecarProc) Pid() int { return p.pid }
-
-func (p *elevatedSidecarProc) Wait() error {
-	defer func() { _ = windows.CloseHandle(p.handle) }()
-	event, err := windows.WaitForSingleObject(p.handle, windows.INFINITE)
+func runAsGuardian(exe string, args []string) (windows.Handle, error) {
+	file, err := windows.UTF16PtrFromString(exe)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if event != windows.WAIT_OBJECT_0 {
-		return fmt.Errorf("wait elevated mihomo: unexpected wait result %d", event)
+	dir, err := windows.UTF16PtrFromString(filepath.Dir(exe))
+	if err != nil {
+		return 0, err
 	}
-	var code uint32
-	if err := windows.GetExitCodeProcess(p.handle, &code); err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("exit status %d", code)
-	}
-	return nil
-}
-
-func (p *elevatedSidecarProc) SignalStop() error {
-	return errGracefulStopUnsupported
-}
-
-func (p *elevatedSidecarProc) Kill() error {
-	if err := windows.TerminateProcess(p.handle, 1); err == nil {
-		return nil
-	} else if !errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, syscall.EACCES) {
-		var code uint32
-		if getErr := windows.GetExitCodeProcess(p.handle, &code); getErr == nil && code != 259 {
-			return os.ErrProcessDone
-		}
-		return err
-	}
-
-	// A non-elevated UI cannot call TerminateProcess on an elevated sidecar directly.
 	verb, _ := windows.UTF16PtrFromString("runas")
-	file, _ := windows.UTF16PtrFromString("taskkill.exe")
-	params, _ := windows.UTF16PtrFromString(fmt.Sprintf("/PID %d /T /F", p.pid))
+	params, _ := windows.UTF16PtrFromString(windows.ComposeCommandLine(args))
 	sei := shellExecuteInfoW{
 		cbSize:       uint32(unsafe.Sizeof(shellExecuteInfoW{})),
 		fMask:        seeMaskNoCloseProcess | seeMaskNoAsync | seeMaskFlagNoUI,
 		lpVerb:       verb,
 		lpFile:       file,
 		lpParameters: params,
+		lpDirectory:  dir,
 		nShow:        swHide,
 	}
 	r, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&sei)))
 	if r == 0 {
 		if errors.Is(callErr, windows.ERROR_CANCELLED) {
-			return ErrElevationDenied
+			return 0, ErrElevationDenied
 		}
-		return fmt.Errorf("elevated stop mihomo: %w", callErr)
+		return 0, fmt.Errorf("elevated start TUN guardian: %w", callErr)
 	}
-	if sei.hProcess != 0 {
-		_, _ = windows.WaitForSingleObject(sei.hProcess, 5000)
-		_ = windows.CloseHandle(sei.hProcess)
+	if sei.hProcess == 0 {
+		return 0, errors.New("elevated start TUN guardian: OS did not return a process handle")
 	}
-	return nil
+	return sei.hProcess, nil
+}
+
+// RunSidecarGuard handles the private Windows entry point before the UI starts.
+func RunSidecarGuard(args []string) (bool, error) {
+	if len(args) == 0 || args[0] != guardArg {
+		return false, nil
+	}
+	if !isCurrentProcessElevated() {
+		return true, errors.New("TUN guardian requires elevation")
+	}
+	if len(args) != 4 {
+		return true, errors.New("invalid TUN guardian arguments")
+	}
+	pid, pidErr := strconv.ParseUint(args[2], 10, 32)
+	created, createdErr := strconv.ParseUint(args[3], 10, 64)
+	if pidErr != nil || createdErr != nil || pid == 0 || created == 0 {
+		return true, errors.New("invalid TUN guardian parent identity")
+	}
+	return true, runSidecarGuard(args[1], uint32(pid), created)
 }

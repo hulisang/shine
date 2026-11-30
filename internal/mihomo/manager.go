@@ -90,6 +90,7 @@ type Manager struct {
 type sidecar struct {
 	proc       sidecarProcess
 	elevated   bool
+	guarded    bool
 	done       chan struct{}
 	probeErr   error // published by closing done
 	stopFailed bool  // protected by Manager.mu
@@ -251,7 +252,7 @@ func (m *Manager) startSidecar(ctx context.Context, binaryPath, workDir, configP
 	)
 	if useRunAs {
 		var err error
-		proc, err = startElevatedSidecarProcess(binaryPath, workDir, configPath)
+		proc, err = startElevatedSidecarProcess(ctx, binaryPath, workDir, configPath, ep)
 		if err != nil {
 			m.mu.Lock()
 			st.State, st.LastError, st.Elevated = StateError, err.Error(), false
@@ -278,7 +279,7 @@ func (m *Manager) startSidecar(ctx context.Context, binaryPath, workDir, configP
 		proc = &execSidecarProc{cmd: cmd}
 	}
 
-	child := &sidecar{proc: proc, elevated: elevate || alreadyElevated, done: make(chan struct{})}
+	child := &sidecar{proc: proc, elevated: elevate || alreadyElevated, guarded: useRunAs, done: make(chan struct{})}
 	readyCtx, cancelReady := context.WithTimeout(ctx, 8*time.Second)
 	defer cancelReady()
 	m.mu.Lock()
@@ -287,7 +288,12 @@ func (m *Manager) startSidecar(ctx context.Context, binaryPath, workDir, configP
 	m.mu.Unlock()
 	go m.wait(child, output, cancelReady)
 
-	cli := NewClient(ep)
+	var cli *Client
+	if child.guarded {
+		cli = guardedControllerClient(ep, proc.Pid())
+	} else {
+		cli = NewClient(ep)
+	}
 	attached := false
 	defer func() {
 		if !attached {
@@ -301,8 +307,9 @@ func (m *Manager) startSidecar(ctx context.Context, binaryPath, workDir, configP
 		probeCtx, pCancel := context.WithTimeout(readyCtx, 800*time.Millisecond)
 		var ver VersionInfo
 		var err error
-		if ep.IPCPath == "" {
-			// Verify TCP listener ownership before sending the Bearer secret over HTTP.
+		if ep.IPCPath == "" && !child.guarded {
+			// Guarded clients check ownership in the dialer. Verify other TCP
+			// listeners here, before sending the Bearer secret.
 			err = verifyTCPControllerOwner(ep.Addr, child.proc.Pid())
 		}
 		if err == nil {
@@ -312,7 +319,7 @@ func (m *Manager) startSidecar(ctx context.Context, binaryPath, workDir, configP
 			err = errors.New("mihomo controller returned no version")
 		}
 		if err == nil && ep.IPCPath == "" && ep.Secret != "" {
-			err = controllerRequiresAuth(probeCtx, cli.baseHTTP())
+			err = controllerRequiresAuth(probeCtx, cli)
 		}
 		pCancel()
 		if err == nil {
@@ -413,14 +420,16 @@ func (m *Manager) Stop() error {
 	return m.stop()
 }
 
+const tunOffTimeout = 1500 * time.Millisecond
+
 func (m *Manager) stop() error {
 	m.mu.Lock()
 	cli := m.client
 	child := m.child
-	if child != nil && child.elevated && cli != nil {
-		// Release client after disabling TUN outside the lock so OS routes/DNS restore cleanly.
+	if child != nil && child.elevated && !child.guarded && cli != nil {
+		// Guarded children disable TUN themselves before closing their job.
 		m.mu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), tunOffTimeout)
 		_ = cli.PatchConfig(ctx, map[string]any{"tun": map[string]any{"enable": false}})
 		cancel()
 		m.mu.Lock()
@@ -460,7 +469,11 @@ func (m *Manager) stop() error {
 	m.mu.Unlock()
 	err := child.proc.Kill()
 	if err == nil || errors.Is(err, os.ErrProcessDone) {
-		if waitForExit(child.done, 2*time.Second) {
+		timeout := 2 * time.Second
+		if child.guarded {
+			timeout += tunOffTimeout
+		}
+		if waitForExit(child.done, timeout) {
 			return nil
 		}
 		err = errors.New("timed out waiting for process exit after forced termination")
@@ -488,18 +501,12 @@ func verifyTCPControllerOwner(addr string, pid int) error {
 	return sys.CheckTCPListenerOwner(host, port, pid)
 }
 
-func controllerRequiresAuth(ctx context.Context, baseURL string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/version", nil)
+func controllerRequiresAuth(ctx context.Context, cli *Client) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cli.baseHTTP()+"/version", nil)
 	if err != nil {
 		return err
 	}
-	client := &http.Client{
-		Timeout: 800 * time.Millisecond,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	resp, err := client.Do(req)
+	resp, err := cli.http.Do(req)
 	if err != nil {
 		return err
 	}

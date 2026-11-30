@@ -4,17 +4,25 @@ package main
 
 import (
 	"log"
+	"os"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 
 	"shine/internal/config"
+	"shine/internal/mihomo"
 	"shine/internal/state"
 	"shine/internal/sys"
 	shineui "shine/internal/ui"
 )
 
 func main() {
+	if handled, err := mihomo.RunSidecarGuard(os.Args[1:]); handled {
+		if err != nil {
+			log.Fatalf("shine: TUN guardian: %v", err)
+		}
+		return
+	}
 	platform := sys.Default()
 	proxyRecovery := platform.RecoverSysProxy()
 	if proxyRecovery != nil {
