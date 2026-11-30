@@ -151,22 +151,26 @@ func checkListenerTable(buf []byte, family uintptr, ip net.IP, port, pid int, un
 	found := false
 	for i := range count {
 		row := buf[4+i*rowSize : 4+(i+1)*rowSize]
-		var addr net.IP
-		var state, owner uint32
-		var p int
+		var addr, remoteAddr net.IP
+		var owner uint32
+		var p, remotePort int
 		if family == windows.AF_INET {
-			state = binary.LittleEndian.Uint32(row)
 			addr = net.IP(row[4:8])
 			p = int(binary.BigEndian.Uint16(row[8:10]))
+			remoteAddr = net.IP(row[12:16])
+			remotePort = int(binary.BigEndian.Uint16(row[16:18]))
 			owner = binary.LittleEndian.Uint32(row[20:24])
 		} else {
 			addr = net.IP(row[:16])
 			p = int(binary.BigEndian.Uint16(row[20:22]))
-			state = binary.LittleEndian.Uint32(row[48:52])
+			remoteAddr = net.IP(row[24:40])
+			remotePort = int(binary.BigEndian.Uint16(row[44:46]))
 			owner = binary.LittleEndian.Uint32(row[52:56])
 		}
-		// TCP_TABLE_OWNER_PID_LISTENER returns listener rows; some Windows environments report state 0.
-		if state != mibTCPStateListen && state != 0 {
+		// TCP_TABLE_OWNER_PID_LISTENER returns only listener rows; newer Windows builds
+		// (e.g. 26300) may populate dwState with values other than 2 or 0, so guard on
+		// an unspecified remote endpoint instead of dwState.
+		if !remoteAddr.IsUnspecified() || remotePort != 0 {
 			continue
 		}
 		if p != port {

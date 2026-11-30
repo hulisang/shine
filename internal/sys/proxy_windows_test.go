@@ -16,7 +16,7 @@ import (
 )
 
 func TestListenerTableAmbiguousOwners(t *testing.T) {
-	for _, state := range []uint32{mibTCPStateListen, 0} {
+	for _, state := range []uint32{mibTCPStateListen, 0, 1, 6} {
 		buf := make([]byte, 4+2*24)
 		binary.LittleEndian.PutUint32(buf, 2)
 		for i, pid := range []uint32{100, 101} {
@@ -34,6 +34,20 @@ func TestListenerTableAmbiguousOwners(t *testing.T) {
 		if err != nil || !found {
 			t.Fatalf("state=%d: owned listener rejected: found=%v err=%v", state, found, err)
 		}
+	}
+
+	// Non-listener rows with a connected remote endpoint must be ignored.
+	buf := make([]byte, 4+24)
+	binary.LittleEndian.PutUint32(buf, 1)
+	row := buf[4 : 4+24]
+	binary.LittleEndian.PutUint32(row, mibTCPStateListen)
+	copy(row[4:8], []byte{127, 0, 0, 1})
+	binary.BigEndian.PutUint16(row[8:10], 7890)
+	copy(row[12:16], []byte{127, 0, 0, 1})
+	binary.BigEndian.PutUint16(row[16:18], 51234)
+	binary.LittleEndian.PutUint32(row[20:24], 100)
+	if found, err := checkListenerTable(buf, windows.AF_INET, net.ParseIP("127.0.0.1"), 7890, 100, false); err != nil || found {
+		t.Fatalf("connected row treated as listener: found=%v err=%v", found, err)
 	}
 }
 
