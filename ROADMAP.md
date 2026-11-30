@@ -159,6 +159,12 @@
 - **TUN 开启**：关闭和开启两次启动的原生界面分别显示 `Inactive` 和 `Active · gVisor`（Auto Route 开、Strict Route 关），TUN 网卡的 DNS 为 `198.18.0.2`。直接发往该地址的 UDP 查询到达测试解析器并返回 `192.0.2.123`；不指定服务器的 `Resolve-DnsName` 报 `1722`，Winsock 默认解析报 `11002`，测试解析器均未收到对应查询。
 - **退出与结论**：退出后 IPv4 默认路由和网卡 DNS 设置均回到基线，公共域名可解析；沙盒和临时文件已清理，宿主设置未改动。沙盒的 DNS 客户端在应用启动前已异常，现有结果不足以认定 Shine 有缺陷，也不能算系统 DNS 接管通过。Phase 2.4 保持未完成；下一步在 DNS 基线正常的独立 Windows 虚拟机复验，以不指定服务器的系统查询拿到预期记录、且测试解析器收到同一查询为通过条件。
 
+**仅强退 UI 的清理复验（2026-11-30，Windows Sandbox `28000.2956`）**：Windows amd64 原生 Release（对应 [TUN 守护进程](internal/mihomo/guard_windows.go) 提交 `fba51f8`），托管官方 Mihomo `v1.19.34`（已校验发布包 SHA-256）。
+
+- **强退前**：在沙盒普通桌面批准真实 UAC；Shine UI 保持普通权限，守护进程和 Mihomo 提权，Named Pipe 服务端 PID 与 Mihomo 一致。截图和 `/configs` 均确认 TUN 已启用（gVisor、Auto Route 开、Strict Route 关，SysProxy 关）。`ShinePhase24` 网卡为 Up，新增经 `198.18.0.2` 的 IPv4 默认路由，TUN 网卡 DNS 同为 `198.18.0.2`。
+- **强退后通过**：只强制结束 Shine UI，不重开 Shine、不手动关 TUN，采样期间保持沙盒运行。**3.1 秒和 15 秒**两次采样均确认原守护及 Mihomo 已退出、控制器不再监听，网卡、默认路由和网卡 DNS 设置恢复测试前基线。修复前的同类测试在 15 秒时仍有原 Mihomo 和 TUN 网络状态残留。
+- **范围**：已关闭测试沙盒并清理临时产物；宿主物理网卡的默认路由、DNS、WinINet 和 UAC 快照前后一致。此项不替代系统 DNS 解析验收，未验证安全桌面 UAC，Phase 2.4 仍未全部完成。
+
 ## Phase 3：进阶定制、资源管理与内核运维
 
 - [ ] **Override**：新建/导入 YAML 覆写，可全局生效或绑定订阅，支持排序；直接复用 2.1 规则。显示实际送给内核的生效配置与差异（Viva `ui/codeeditor.DiffView`），默认遮盖控制器密钥和代理凭据。
