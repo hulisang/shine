@@ -13,11 +13,11 @@ type AccentPreset struct {
 }
 
 var AccentPresets = []AccentPreset{
-	{Name: "Sky", Hex: 0x0EA5E9},
-	{Name: "Indigo", Hex: 0x6366F1},
-	{Name: "Emerald", Hex: 0x10B981},
-	{Name: "Amber", Hex: 0xF59E0B},
-	{Name: "Rose", Hex: 0xF43F5E},
+	{Name: "天蓝", Hex: 0x0EA5E9},
+	{Name: "靛蓝", Hex: 0x6366F1},
+	{Name: "翠绿", Hex: 0x10B981},
+	{Name: "琥珀", Hex: 0xF59E0B},
+	{Name: "玫红", Hex: 0xF43F5E},
 }
 
 // BuildTheme constructs a Sparkle-inspired Light or Dark gfx.Theme with the chosen accent color.

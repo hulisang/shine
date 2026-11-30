@@ -14,7 +14,7 @@ import (
 	"shine/internal/state"
 )
 
-var outboundModeLabels = []string{"Rule", "Global", "Direct"}
+var outboundModeLabels = []string{"规则", "全局", "直连"}
 
 // View renders the entire Shine application window (Sparkle-inspired 2-column layout).
 func (m *Model) View(c ui.C) {
@@ -112,7 +112,7 @@ func (m *Model) paintToasts(c ui.C, limit int) {
 						ui.Text(c, description).FontSize(11).Muted().Ellipsis()
 					})
 				}
-				closeButton := ui.Button(c, "Close toast").Ghost().XSmall().Icon(IconClose).IconOnly()
+				closeButton := ui.Button(c, "关闭通知").Ghost().XSmall().Icon(IconClose).IconOnly()
 				closeID := closeButton.N().ID
 				held = held || canvas.Hovered() == rowID || canvas.Hovered() == closeID || canvas.Focused() == closeID
 				if closeButton.Clicked() {
@@ -177,10 +177,10 @@ func (m *Model) titlebar(c ui.C) {
 
 			// Quick theme toggle
 			themeIcon := IconSun
-			themeLabel := "Switch to light theme"
+			themeLabel := "切换浅色主题"
 			if m.App.Cfg.Theme == config.ThemeLight {
 				themeIcon = IconMoon
-				themeLabel = "Switch to dark theme"
+				themeLabel = "切换深色主题"
 			}
 			if ui.Button(c, themeLabel).Ghost().XSmall().Icon(themeIcon).IconOnly().Clicked() {
 				m.ToggleDarkLight()
@@ -232,7 +232,7 @@ func (m *Model) handleSiderDrop(source, target gfx.ID) {
 	if !okFrom || !okTo {
 		return
 	}
-	m.updateConfig("Save Sidebar Order Failed", func(cfg *config.AppConfig) {
+	m.updateConfig("保存侧边栏排序失败", func(cfg *config.AppConfig) {
 		cfg.MoveSiderCard(fromID, toID)
 	})
 }
@@ -287,12 +287,12 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 				ui.Spacer(c)
 				if id == config.PageSysProxy {
 					enabled := m.App.Cfg.SysProxy.Enabled
-					if ui.Switch(c, &enabled, "").Small().Label("Toggle system proxy").Changed() {
+					if ui.Switch(c, &enabled, "").Small().Label("切换系统代理").Changed() {
 						m.App.ToggleSysProxy()
 					}
 				} else if id == config.PageTUN {
 					enabled := m.App.Cfg.TUN.Enable
-					if ui.Switch(c, &enabled, "").Small().Label("Toggle TUN mode").Changed() {
+					if ui.Switch(c, &enabled, "").Small().Label("切换虚拟网卡").Changed() {
 						m.TUNEnable = enabled
 						m.App.SetTUNEnabled(enabled)
 					}
@@ -317,17 +317,17 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 	}
 	if id != config.PageSettings {
 		ui.ContextMenu(c, card, func(items *ui.MenuItems) {
-			if items.Item("Hide Card").Clicked() {
+			if items.Item("隐藏卡片").Clicked() {
 				cardID := id
 				c.After(func() {
-					if m.updateConfig("Save Sidebar Failed", func(cfg *config.AppConfig) {
+					if m.updateConfig("保存侧边栏设置失败", func(cfg *config.AppConfig) {
 						cfg.SetSiderCardHidden(cardID, true)
 					}) && m.Page == cardID {
 						m.Page = config.PageSettings
 					}
 				})
 			}
-			if items.Item("Customize Sidebar...").Clicked() {
+			if items.Item("自定义侧边栏...").Clicked() {
 				c.After(func() { m.Page = config.PageSettings })
 			}
 		})
@@ -338,43 +338,43 @@ func (m *Model) siderCardInfo(id config.PageID) (title, sub string, icon gfx.Ico
 	switch id {
 	case config.PageSysProxy:
 		proxy := m.App.SystemProxyStatus()
-		return "SysProxy", m.sysProxySummary(proxy), IconGlobe, proxy.Port != 0
+		return "系统代理", m.sysProxySummary(proxy), IconGlobe, proxy.Port != 0
 	case config.PageTUN:
 		tun := m.App.TUNStatus()
-		return "TUN", m.tunSummary(tun), IconShield, tun.Active
+		return "虚拟网卡", m.tunSummary(tun), IconShield, tun.Active
 	case config.PageMihomo:
 		sub = coreStateLabel(m.App.CoreStatus.State)
 		if m.App.MemoryInuse > 0 {
 			sub = state.FormatBytes(m.App.MemoryInuse)
 			accentOn = true
 		}
-		return "Mihomo", sub, IconCore, accentOn
+		return "内核设置", sub, IconCore, accentOn
 	case config.PageProfiles:
-		sub = fmt.Sprintf("%d profiles", len(m.App.Cfg.Profiles))
+		sub = fmt.Sprintf("%d 个订阅", len(m.App.Cfg.Profiles))
 		if p, ok := m.App.ActiveProfileMeta(); ok {
 			sub = p.Name
 			accentOn = true
 		}
-		return "Profiles", sub, IconProfiles, accentOn
+		return "订阅管理", sub, IconProfiles, accentOn
 	case config.PageProxies:
-		sub = fmt.Sprintf("%d groups", len(m.App.ProxyGroups))
+		sub = fmt.Sprintf("%d 个分组", len(m.App.ProxyGroups))
 		if len(m.App.ProxyGroups) > 0 && m.App.ProxyGroups[0].Now != "" {
 			sub = m.App.ProxyGroups[0].Now
 			accentOn = true
 		}
-		return "Proxies", sub, IconProxy, accentOn
+		return "代理组", sub, IconProxy, accentOn
 	case config.PageRules:
-		return "Rules", fmt.Sprintf("%d rules", len(m.App.Rules)), IconRules, false
+		return "分流规则", fmt.Sprintf("%d 条规则", len(m.App.Rules)), IconRules, false
 	case config.PageConnections:
-		return "Connections", fmt.Sprintf("%d active", len(m.App.ActiveConns)), IconActivity, len(m.App.ActiveConns) > 0
+		return "连接", fmt.Sprintf("%d 个活动", len(m.App.ActiveConns)), IconActivity, len(m.App.ActiveConns) > 0
 	case config.PageLogs:
-		return "Logs", fmt.Sprintf("%d lines", len(m.App.Logs)), IconLogs, false
+		return "日志", fmt.Sprintf("%d 条日志", len(m.App.Logs)), IconLogs, false
 	case config.PageDNS:
 		return "DNS", m.dnsSummary(), IconDNS, m.App.Cfg.DNS.Control && m.App.Cfg.DNS.Enable
 	case config.PageSniffer:
-		return "Sniffer", m.snifferSummary(), IconSniffer, m.App.Cfg.Sniffer.Control && m.App.Cfg.Sniffer.Enable
+		return "域名嗅探", m.snifferSummary(), IconSniffer, m.App.Cfg.Sniffer.Control && m.App.Cfg.Sniffer.Enable
 	case config.PageSettings:
-		return "Settings", string(m.App.Cfg.Theme), IconSettings, false
+		return "应用设置", themeDisplayName(m.App.Cfg.Theme), IconSettings, false
 	default:
 		return string(id), "", IconSparkle, false
 	}
@@ -387,16 +387,16 @@ func (m *Model) trafficSparklineCard(c ui.C) {
 		Background(theme.Card).Border(1, theme.Border).
 		Children(func() {
 			ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
-				ui.Text(c, "Traffic").FontSize(12).Bold()
+				ui.Text(c, "实时流量").FontSize(12).Bold()
 				ui.Spacer(c)
 				ui.Text(c, "↓ "+state.FormatSpeed(m.App.TrafficDown)).FontSize(11).Color(theme.Chart[0]).Mono()
 			})
 			ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
-				ui.Text(c, "Total "+state.FormatBytes(m.App.TotalDown+m.App.TotalUp)).FontSize(10).Muted()
+				ui.Text(c, "总计 "+state.FormatBytes(m.App.TotalDown+m.App.TotalUp)).FontSize(10).Muted()
 				ui.Spacer(c)
 				ui.Text(c, "↑ "+state.FormatSpeed(m.App.TrafficUp)).FontSize(11).Color(theme.Chart[1]).Mono()
 			})
-			chart.View(c, "Sidebar traffic chart", &m.TrafficChart).FillWidth().Height(64)
+			chart.View(c, "侧边栏流量图", &m.TrafficChart).FillWidth().Height(64)
 		})
 }
 

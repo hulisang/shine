@@ -481,7 +481,7 @@ func TestSystemProxyCrashRestoreFailureBlocksTakeover(t *testing.T) {
 	s.mu.Lock()
 	reported := false
 	for _, toast := range s.inToasts {
-		reported = reported || (toast.Title == "System Proxy" && toast.Body == restoreErr.Error())
+		reported = reported || (toast.Title == "系统代理" && toast.Body == restoreErr.Error())
 	}
 	s.mu.Unlock()
 	s.Drain(nil)
@@ -564,7 +564,7 @@ func TestCancelStartStopsCoreThatBecameReady(t *testing.T) {
 	attached := s.streamCtx != nil || s.streamClient != nil
 	ready := false
 	for _, toast := range s.inToasts {
-		ready = ready || toast.Title == "Mihomo Ready"
+		ready = ready || toast.Title == "内核已就绪"
 	}
 	s.mu.Unlock()
 	if ready {

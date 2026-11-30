@@ -188,7 +188,7 @@ func (s *Store) CreateLocalProfile(name string, content []byte) (ProfileMeta, er
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
-		name = "Local Profile"
+		name = "本地配置"
 	}
 	id := NewID()
 	if err := writeStaged(s.ProfilePath(id), content); err != nil {
@@ -217,7 +217,7 @@ func (s *Store) ImportLocalProfile(name string, content []byte) (ProfileMeta, er
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
-		name = "Imported Profile"
+		name = "导入配置"
 	}
 	id := NewID()
 	if err := writeStaged(s.ProfilePath(id), content); err != nil {

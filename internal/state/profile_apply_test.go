@@ -458,7 +458,7 @@ func TestSubscriptionUpdateRetriesAfterDownloadFailure(t *testing.T) {
 		}
 	}
 
-	update(ToastMsg{Title: "Subscription Failed", Body: "subscription returned HTTP 503", Kind: ui.ToastError}, 2)
+	update(ToastMsg{Title: "订阅更新失败", Body: "subscription returned HTTP 503", Kind: ui.ToastError}, 2)
 	checkYAML(oldYAML)
 	if cfg := s.Store.Config(); cfg.ActiveProfile != p.ID || !reflect.DeepEqual(cfg.Profiles, []config.ProfileMeta{p}) {
 		t.Fatalf("failed update changed saved profile: active=%q profiles=%+v", cfg.ActiveProfile, cfg.Profiles)
@@ -467,7 +467,7 @@ func TestSubscriptionUpdateRetriesAfterDownloadFailure(t *testing.T) {
 		t.Fatalf("failed download changed active configuration: PUTs=%d (want %d), applied=%+v", n, putsBefore, s.ProfileApply)
 	}
 
-	update(ToastMsg{Title: "Profile Updated", Body: p.Name, Kind: ui.ToastSuccess}, 3)
+	update(ToastMsg{Title: "订阅已更新", Body: p.Name, Kind: ui.ToastSuccess}, 3)
 	checkYAML(newYAML)
 	got, ok := s.ActiveProfileMeta()
 	want := p
@@ -575,15 +575,15 @@ func TestSubscriptionUpdateRejectsInvalidYAML(t *testing.T) {
 		}
 		reported := false
 		for _, toast := range toasts {
-			if toast.Title == "Profile Updated" {
+			if toast.Title == "订阅已更新" {
 				t.Fatalf("invalid YAML reported success toast: %+v", toasts)
 			}
-			if toast.Title == "Subscription Failed" && toast.Kind == ui.ToastError && strings.Contains(toast.Body, wantErrPart) {
+			if toast.Title == "订阅更新失败" && toast.Kind == ui.ToastError && strings.Contains(toast.Body, wantErrPart) {
 				reported = true
 			}
 		}
 		if !reported {
-			t.Fatalf("toasts = %+v, want Subscription Failed containing %q", toasts, wantErrPart)
+			t.Fatalf("toasts = %+v, want 订阅更新失败 containing %q", toasts, wantErrPart)
 		}
 		checkYAML(oldYAML)
 		if cfg := s.Store.Config(); cfg.ActiveProfile != p.ID || !reflect.DeepEqual(cfg.Profiles, []config.ProfileMeta{p}) {
@@ -601,7 +601,7 @@ func TestSubscriptionUpdateRejectsInvalidYAML(t *testing.T) {
 	if got := requests.Load(); got != 4 {
 		t.Fatalf("requests = %d, want 4", got)
 	}
-	wantToast := ToastMsg{Title: "Profile Updated", Body: p.Name, Kind: ui.ToastSuccess}
+	wantToast := ToastMsg{Title: "订阅已更新", Body: p.Name, Kind: ui.ToastSuccess}
 	if !slices.Contains(toasts, wantToast) {
 		t.Fatalf("retry toasts = %+v, want %+v", toasts, wantToast)
 	}
@@ -683,7 +683,7 @@ func TestSubscriptionUpdateInactiveProfileDoesNotReloadCore(t *testing.T) {
 	if got := requests.Load(); got != 2 {
 		t.Fatalf("requests = %d, want 2", got)
 	}
-	wantFail := ToastMsg{Title: "Subscription Failed", Body: "subscription returned HTTP 503", Kind: ui.ToastError}
+	wantFail := ToastMsg{Title: "订阅更新失败", Body: "subscription returned HTTP 503", Kind: ui.ToastError}
 	if !slices.Contains(failToasts, wantFail) {
 		t.Fatalf("failed update toasts = %+v, want %+v", failToasts, wantFail)
 	}
@@ -699,7 +699,7 @@ func TestSubscriptionUpdateInactiveProfileDoesNotReloadCore(t *testing.T) {
 	if got := requests.Load(); got != 3 {
 		t.Fatalf("requests = %d, want 3", got)
 	}
-	wantOK := []ToastMsg{{Title: "Profile Updated", Body: inactive.Name, Kind: ui.ToastSuccess}}
+	wantOK := []ToastMsg{{Title: "订阅已更新", Body: inactive.Name, Kind: ui.ToastSuccess}}
 	if !slices.Equal(okToasts, wantOK) {
 		t.Fatalf("inactive retry toasts = %+v, want %+v", okToasts, wantOK)
 	}

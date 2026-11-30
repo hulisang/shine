@@ -11,10 +11,10 @@ import (
 
 func (m *Model) pageRules(c ui.C) {
 	theme := c.Theme()
-	subtitle := fmt.Sprintf("%d total routing rules", len(m.App.Rules))
+	subtitle := fmt.Sprintf("共 %d 条分流规则", len(m.App.Rules))
 
-	pageHeader(c, "Rules", subtitle, func() {
-		if ui.Button(c, "Refresh").Icon(IconRefresh).Outline().Small().Clicked() {
+	pageHeader(c, "分流规则", subtitle, func() {
+		if ui.Button(c, "刷新").Icon(IconRefresh).Outline().Small().Clicked() {
 			m.App.RefreshAllAsync()
 		}
 	})
@@ -22,23 +22,23 @@ func (m *Model) pageRules(c ui.C) {
 	ui.Column(c).Grow(1).FillWidth().Pad(16).Gap(10).Children(func() {
 		shown := m.prepareRuleRows()
 		ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-			ui.TextField(c, &m.RuleSearch, "Filter rules", "Search rule type, domain, IP CIDR, or target proxy...").
+			ui.TextField(c, &m.RuleSearch, "筛选规则", "搜索规则类型、域名、IP 段或目标代理...").
 				Icon(IconSearch).Grow(1)
-			ui.Text(c, fmt.Sprintf("%d matched", shown)).FontSize(12).Muted()
+			ui.Text(c, fmt.Sprintf("匹配 %d 条", shown)).FontSize(12).Muted()
 		})
 
 		if shown == 0 {
 			ui.Column(c).Grow(1).FillWidth().Center().Gap(8).Pad(24).Children(func() {
 				ui.Icon(c, IconRules).Size(28, 28).Color(theme.MutedForeground)
-				ui.Text(c, "No matching rules").FontSize(14).Muted()
+				ui.Text(c, "暂无匹配规则").FontSize(14).Muted()
 			})
 			return
 		}
 
 		cols := []ui.TableColumn{
-			{Title: "Type", Width: 160},
-			{Title: "Payload", Width: 340},
-			{Title: "Proxy"},
+			{Title: "类型", Width: 160},
+			{Title: "内容", Width: 340},
+			{Title: "代理"},
 		}
 		t := ui.Table(c, &m.RuleTable, ui.TableSpec{
 			Columns:     cols,

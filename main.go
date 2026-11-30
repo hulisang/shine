@@ -61,7 +61,7 @@ func main() {
 
 		// Register system tray icon & Sparkle-style quick menu.
 		_, _ = a.AddStatusItem(app.StatusItemConfig{
-			Tooltip: "Shine - Mihomo GUI",
+			Tooltip: "Shine - Mihomo 代理客户端",
 			Icon: app.StatusIcon{
 				Size: 32,
 				RGBA: sys.RenderShineIcon(32),
@@ -72,16 +72,16 @@ func main() {
 			Menu: func() []app.MenuItem {
 				cfg := appState.Store.Config()
 				proxy := appState.SystemProxyStatus()
-				proxyTitle := "System Proxy"
+				proxyTitle := "系统代理"
 				if proxy.RecoveryPending {
-					proxyTitle += " (Recovery Pending)"
+					proxyTitle += "（待恢复）"
 				} else if cfg.SysProxy.Enabled && proxy.Port == 0 {
-					proxyTitle += " (Waiting for Core)"
+					proxyTitle += "（等待内核）"
 				}
 				return []app.MenuItem{
 					{
 						ID:    "show",
-						Title: "Show Shine",
+						Title: "显示窗口",
 						OnSelect: func() {
 							mainWin.Show()
 						},
@@ -95,7 +95,7 @@ func main() {
 					},
 					{
 						ID:      "tun",
-						Title:   "TUN Mode",
+						Title:   "虚拟网卡",
 						Checked: appState.TUNStatus().Active,
 						OnSelect: func() {
 							appState.SetTUNEnabled(!cfg.TUN.Enable)
@@ -104,11 +104,11 @@ func main() {
 					},
 					{
 						ID:    "mode",
-						Title: "Outbound Mode",
+						Title: "出站模式",
 						Submenu: []app.MenuItem{
 							{
 								ID:      "mode-rule",
-								Title:   "Rule",
+								Title:   "规则模式",
 								Checked: appState.EffectiveCoreMode() == "rule",
 								OnSelect: func() {
 									appState.SetOutboundMode("rule")
@@ -117,7 +117,7 @@ func main() {
 							},
 							{
 								ID:      "mode-global",
-								Title:   "Global",
+								Title:   "全局模式",
 								Checked: appState.EffectiveCoreMode() == "global",
 								OnSelect: func() {
 									appState.SetOutboundMode("global")
@@ -126,7 +126,7 @@ func main() {
 							},
 							{
 								ID:      "mode-direct",
-								Title:   "Direct",
+								Title:   "直连模式",
 								Checked: appState.EffectiveCoreMode() == "direct",
 								OnSelect: func() {
 									appState.SetOutboundMode("direct")
@@ -138,7 +138,7 @@ func main() {
 					{Separator: true},
 					{
 						ID:    "quit",
-						Title: "Quit Shine",
+						Title: "退出应用",
 						OnSelect: func() {
 							appState.Shutdown()
 							a.Quit()

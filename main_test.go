@@ -147,48 +147,58 @@ func TestNavigationAndCoreInteractions(t *testing.T) {
 	}
 
 	// 2. Seeded UI status is not a verified-managed listener.
-	clickControl(t, driver, "Toggle system proxy")
+	clickControl(t, driver, "切换系统代理")
 	if !m.App.Store.Config().SysProxy.Enabled || plat.proxySpec.Enabled {
 		t.Fatal("quick switch should save the preference without taking over the OS proxy")
 	}
 	m.OnWake()
-	clickControl(t, driver, "SysProxy")
-	if !screenContains(driver, "Waiting for core") {
+	clickControl(t, driver, "系统代理")
+	if !screenContains(driver, "等待内核") {
 		t.Fatal("pending takeover was not distinguished from an active system proxy")
 	}
-	clickControl(t, driver, "Enable system proxy")
+	clickControl(t, driver, "开启系统代理")
 	if m.App.Store.Config().SysProxy.Enabled || plat.proxySpec.Enabled {
 		t.Fatal("system proxy page did not cancel the pending preference")
 	}
 
 	// 3. Profiles page creates a blank profile and opens YAML modal.
-	clickControl(t, driver, "Profiles")
-	if !screenContains(driver, "No Profiles Yet") {
+	clickControl(t, driver, "订阅管理")
+	if !screenContains(driver, "暂无订阅配置") {
 		t.Fatal("Profiles empty state not shown")
 	}
-	clickControl(t, driver, "New Blank")
-	if !screenContains(driver, "Profile 1") {
-		t.Fatal("New Blank did not create Profile 1")
+	clickControl(t, driver, "新建空白")
+	if !screenContains(driver, "空白订阅 1") {
+		t.Fatal("新建空白 did not create 空白订阅 1")
 	}
-	clickControl(t, driver, "Edit Profile 1")
-	if !m.EditModalOpen || !screenContains(driver, "Save YAML") {
+	clickControl(t, driver, "编辑 空白订阅 1")
+	if !m.EditModalOpen || !screenContains(driver, "保存 YAML") {
 		t.Fatal("YAML editor modal did not open")
 	}
-	clickControl(t, driver, "Cancel")
+	clickControl(t, driver, "取消")
 	if m.EditModalOpen {
 		t.Fatal("YAML editor modal did not close")
 	}
 
 	// 4. Connections, Rules, Logs, SysProxy, Mihomo, Settings pages all render cleanly.
-	for _, pageName := range []string{"Connections", "Rules", "Logs", "SysProxy", "Mihomo", "Settings"} {
-		clickControl(t, driver, pageName)
-		if !screenContains(driver, pageName) {
-			t.Fatalf("failed to navigate to %q page", pageName)
+	for _, tc := range []struct {
+		card   string
+		header string
+	}{
+		{"连接", "连接"},
+		{"分流规则", "分流规则"},
+		{"日志", "实时日志"},
+		{"系统代理", "系统代理设置"},
+		{"内核设置", "内核设置"},
+		{"应用设置", "应用设置"},
+	} {
+		clickControl(t, driver, tc.card)
+		if !screenContains(driver, tc.header) {
+			t.Fatalf("failed to navigate to %q page (missing %q)", tc.card, tc.header)
 		}
 	}
 
 	// 5. Settings theme switch toggles Light mode.
-	clickControl(t, driver, "Light")
+	clickControl(t, driver, "浅色")
 	if m.App.Cfg.Theme != config.ThemeLight {
 		t.Fatalf("expected light theme, got %q", m.App.Cfg.Theme)
 	}
@@ -203,13 +213,13 @@ func TestProfileSelectionAndAppliedStatus(t *testing.T) {
 		want    []string
 		notWant []string
 	}{
-		{"offline", mihomo.StateStopped, state.ProfileApplySnapshot{Name: "Stale"}, []string{"Selected", "No managed profile applied", "Core offline"}, []string{"Applied: Stale"}},
-		{"external", mihomo.StateExternal, state.ProfileApplySnapshot{}, []string{"Selected", "No managed profile applied", "External core"}, nil},
-		{"applied", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision}, []string{"Selected", "Applied: First"}, []string{"previous revision"}},
-		{"pending revision", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision.Add(-time.Hour), Pending: true}, []string{"Selected", "Applied: First (previous revision)", "Applying selected profile"}, nil},
-		{"rejected revision", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision.Add(-time.Hour), LastError: "error"}, []string{"previous revision", "Apply failed"}, nil},
-		{"deleted applied, fallback rejected", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "deleted", Name: "Old profile", LastError: "error"}, []string{"Selected", "Applied: Old profile · Apply failed"}, []string{"Applied: First"}},
-		{"default applied", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, Name: "Default"}, []string{"Selected", "Applied: Default"}, []string{"previous revision"}},
+		{"offline", mihomo.StateStopped, state.ProfileApplySnapshot{Name: "Stale"}, []string{"当前使用", "未应用托管配置", "内核未运行"}, []string{"已应用：Stale"}},
+		{"external", mihomo.StateExternal, state.ProfileApplySnapshot{}, []string{"当前使用", "未应用托管配置", "外部内核"}, nil},
+		{"applied", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision}, []string{"当前使用", "已应用：First"}, []string{"旧版本"}},
+		{"pending revision", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision.Add(-time.Hour), Pending: true}, []string{"当前使用", "已应用：First（旧版本）", "正在应用选中配置"}, nil},
+		{"rejected revision", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "one", Name: "First", UpdatedAt: revision.Add(-time.Hour), LastError: "error"}, []string{"旧版本", "应用失败"}, nil},
+		{"deleted applied, fallback rejected", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, ID: "deleted", Name: "Old profile", LastError: "error"}, []string{"当前使用", "已应用：Old profile · 应用失败"}, []string{"已应用：First"}},
+		{"default applied", mihomo.StateRunning, state.ProfileApplySnapshot{Applied: true, Name: "Default"}, []string{"当前使用", "已应用：Default"}, []string{"旧版本"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -218,7 +228,7 @@ func TestProfileSelectionAndAppliedStatus(t *testing.T) {
 			m.App.Cfg.ActiveProfile = "one"
 			m.App.CoreStatus.State = tt.status
 			m.App.ProfileApply = tt.applied
-			clickControl(t, driver, "Profiles")
+			clickControl(t, driver, "订阅管理")
 			for _, text := range tt.want {
 				if !screenContains(driver, text) {
 					t.Errorf("missing %q", text)
@@ -238,11 +248,11 @@ func TestToastStackFitsAndExpires(t *testing.T) {
 	if err := driver.Resize(860, 560); err != nil {
 		t.Fatal(err)
 	}
-	clickControl(t, driver, "Profiles")
+	clickControl(t, driver, "订阅管理")
 	for _, notification := range []state.ToastMsg{
-		{Title: "Profile saved", Body: "Updated the local file.", Kind: ui.ToastSuccess},
-		{Title: "Subscription applied", Body: "Mihomo is running the selected profile.", Kind: ui.ToastInfo},
-		{Title: "Reload rejected", Body: strings.Repeat("Mihomo kept the previous configuration. ", 12), Kind: ui.ToastError},
+		{Title: "配置已保存", Body: "已更新本地配置文件。", Kind: ui.ToastSuccess},
+		{Title: "订阅已应用", Body: "Mihomo 正在运行当前选中的订阅。", Kind: ui.ToastInfo},
+		{Title: "重载被拒绝", Body: strings.Repeat("Mihomo 保留了上一次的有效配置。", 12), Kind: ui.ToastError},
 	} {
 		m.App.PushToast(notification.Title, notification.Body, notification.Kind)
 		m.OnWake()
@@ -251,7 +261,7 @@ func TestToastStackFitsAndExpires(t *testing.T) {
 		}
 	}
 	var right float32
-	for _, title := range []string{"Profile saved", "Subscription applied", "Reload rejected"} {
+	for _, title := range []string{"配置已保存", "订阅已应用", "重载被拒绝"} {
 		b := controlHit(t, driver, title).Bounds
 		if b.X < right || b.Y+b.Height > 560 || b.X+b.Width > 860 {
 			t.Errorf("toast %q overlaps its neighbor or exceeds the viewport: %+v", title, b)
@@ -261,8 +271,8 @@ func TestToastStackFitsAndExpires(t *testing.T) {
 	if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
 		t.Errorf("immediate toast layout: %+v", problems)
 	}
-	clickControl(t, driver, "Close toast")
-	if screenContains(driver, "Profile saved") || !screenContains(driver, "Subscription applied") {
+	clickControl(t, driver, "关闭通知")
+	if screenContains(driver, "配置已保存") || !screenContains(driver, "订阅已应用") {
 		t.Fatal("dismissing the first toast did not leave the other notices intact")
 	}
 	if err := driver.Move(300, 100); err != nil {
@@ -271,7 +281,7 @@ func TestToastStackFitsAndExpires(t *testing.T) {
 	if err := driver.Advance(10 * time.Second); err != nil {
 		t.Fatal(err)
 	}
-	for _, title := range []string{"Profile saved", "Subscription applied", "Reload rejected"} {
+	for _, title := range []string{"配置已保存", "订阅已应用", "重载被拒绝"} {
 		if screenContains(driver, title) {
 			t.Errorf("toast still visible after expiry: %q", title)
 		}
@@ -286,10 +296,10 @@ func TestToastStackKeepsNewestWhenFull(t *testing.T) {
 	if err := driver.Resize(860, 560); err != nil {
 		t.Fatal(err)
 	}
-	clickControl(t, driver, "Profiles")
-	titles := []string{"Oldest notification", "Second notification", "Third notification", "Newest notification"}
+	clickControl(t, driver, "订阅管理")
+	titles := []string{"最早的通知", "第二条通知", "第三条通知", "最新的通知"}
 	for _, title := range titles {
-		m.App.PushToast(title, strings.Repeat("Long configuration diagnostic. ", 30), ui.ToastError)
+		m.App.PushToast(title, strings.Repeat("较长的配置诊断说明。", 30), ui.ToastError)
 	}
 	m.OnWake()
 	if err := driver.Paint(); err != nil {
@@ -321,26 +331,26 @@ func TestToastsLeaveProfileMenuAndSaveUsable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	clickControl(t, driver, "Profiles")
-	for _, title := range []string{"First notice", "Second notice", "Latest notice"} {
-		m.Toaster.Show(title, "A notice that must leave controls usable.", ui.ToastInfo)
+	clickControl(t, driver, "订阅管理")
+	for _, title := range []string{"第一条通知", "第二条通知", "最新通知"} {
+		m.Toaster.Show(title, "通知不应遮挡页面操作控件。", ui.ToastInfo)
 	}
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}
-	card := controlHit(t, driver, "Profile "+profile.Name).Bounds
+	card := controlHit(t, driver, "订阅 "+profile.Name).Bounds
 	if err := driver.ClickButton(card.X+card.Width-20, card.Y+20, gfx.PointerButtonSecondary); err != nil {
 		t.Fatal(err)
 	}
-	if controlHit(t, driver, "Edit YAML").Layer <= controlHit(t, driver, "Latest notice").Layer {
+	if controlHit(t, driver, "编辑文件").Layer <= controlHit(t, driver, "最新通知").Layer {
 		t.Fatal("the notification layer can obscure the profile context menu")
 	}
-	clickControl(t, driver, "Edit YAML")
+	clickControl(t, driver, "编辑文件")
 	if !m.EditModalOpen {
-		t.Fatal("the Edit YAML menu action did not open the editor")
+		t.Fatal("the 编辑文件 menu action did not open the editor")
 	}
-	toast := controlHit(t, driver, "Latest notice")
-	for _, label := range []string{"Cancel", "Save YAML"} {
+	toast := controlHit(t, driver, "最新通知")
+	for _, label := range []string{"取消", "保存 YAML"} {
 		button := controlHit(t, driver, label)
 		if toast.Layer != button.Layer || toast.Bounds.X+toast.Bounds.Width > button.Bounds.X {
 			t.Errorf("toast does not fit beside %s: toast=%+v button=%+v", label, toast.Bounds, button.Bounds)
@@ -349,9 +359,9 @@ func TestToastsLeaveProfileMenuAndSaveUsable(t *testing.T) {
 	if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
 		t.Errorf("editor layout with a toast: %+v", problems)
 	}
-	clickControl(t, driver, "Save YAML")
-	if m.EditModalOpen || !screenContains(driver, "Saved") {
-		t.Fatal("Save YAML did not close the editor and report success")
+	clickControl(t, driver, "保存 YAML")
+	if m.EditModalOpen || !screenContains(driver, "已保存") {
+		t.Fatal("保存 YAML did not close the editor and report success")
 	}
 }
 
@@ -369,25 +379,25 @@ func TestScheduleValidationNoticeLeavesSaveUsable(t *testing.T) {
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}
-	clickControl(t, driver, "Save Schedule")
+	clickControl(t, driver, "保存设置")
 	if !m.ScheduleModalOpen {
 		t.Fatal("an invalid interval closed the schedule form")
 	}
-	feedback := controlHit(t, driver, "Invalid Interval").Bounds
-	if !screenContains(driver, "Invalid Interval") {
+	feedback := controlHit(t, driver, "无效的更新间隔").Bounds
+	if !screenContains(driver, "无效的更新间隔") {
 		t.Errorf("validation notice does not show its title: %+v", feedback)
 	}
-	save := controlHit(t, driver, "Save Schedule").Bounds
+	save := controlHit(t, driver, "保存设置").Bounds
 	if feedback.X+feedback.Width > save.X {
-		t.Errorf("validation notice overlaps Save Schedule: notice=%+v button=%+v", feedback, save)
+		t.Errorf("validation notice overlaps 保存设置: notice=%+v button=%+v", feedback, save)
 	}
 	if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
 		t.Errorf("schedule layout with a toast: %+v", problems)
 	}
-	clickControl(t, driver, "6h")
-	clickControl(t, driver, "Save Schedule")
+	clickControl(t, driver, "6 小时")
+	clickControl(t, driver, "保存设置")
 	if m.ScheduleModalOpen || m.App.Store.Config().Profiles[0].UpdateMinutes != 360 {
-		t.Fatal("Save Schedule did not persist the corrected interval")
+		t.Fatal("保存设置 did not persist the corrected interval")
 	}
 }
 
@@ -405,7 +415,7 @@ func TestProfileCardActionsFitWithLongName(t *testing.T) {
 	}
 	m.App.Cfg.Profiles = []config.ProfileMeta{local, remote}
 	m.App.Cfg.ActiveProfile = local.ID
-	clickControl(t, driver, "Profiles")
+	clickControl(t, driver, "订阅管理")
 
 	findHit := func(snapshot app.Snapshot, label string) gfx.Hit {
 		for _, hit := range snapshot.Hits {
@@ -425,7 +435,7 @@ func TestProfileCardActionsFitWithLongName(t *testing.T) {
 			t.Fatal(err)
 		}
 		snapshot := driver.Snapshot()
-		activate := findHit(snapshot, "Activate "+remote.Name).Bounds
+		activate := findHit(snapshot, "启用 "+remote.Name).Bounds
 		// Use the inactive card's painted background, not just the viewport edge.
 		var card gfx.Rect
 		for _, p := range snapshot.Primitives {
@@ -441,7 +451,7 @@ func TestProfileCardActionsFitWithLongName(t *testing.T) {
 		}
 		window := gfx.Rect{Width: float32(width), Height: float32(height)}
 		right := card.X
-		for _, verb := range []string{"Activate", "Update", "Edit", "Delete"} {
+		for _, verb := range []string{"启用", "更新", "编辑", "删除"} {
 			hit := findHit(snapshot, verb+" "+remote.Name)
 			b := hit.Bounds
 			if hit.ID.IsZero() || hit.Disabled || b.Width <= 0 || b.Height <= 0 ||
@@ -450,19 +460,19 @@ func TestProfileCardActionsFitWithLongName(t *testing.T) {
 				continue
 			}
 			right = b.X + b.Width
-			if verb != "Delete" && !slices.ContainsFunc(snapshot.Labels, func(label app.Label) bool {
+			if verb != "删除" && !slices.ContainsFunc(snapshot.Labels, func(label app.Label) bool {
 				return label.Value == verb && contains(b, label.Bounds)
 			}) {
 				t.Errorf("width %d: %s caption not visible inside its button", width, verb)
 			}
 		}
-		for _, verb := range []string{"Activate", "Update"} {
+		for _, verb := range []string{"启用", "更新"} {
 			if !findHit(snapshot, verb+" "+local.Name).ID.IsZero() {
 				t.Errorf("width %d: unexpected %s on selected local card", width, verb)
 			}
 		}
 		if !slices.ContainsFunc(snapshot.Labels, func(label app.Label) bool {
-			return label.Value == remote.Type && contains(card, label.Bounds)
+			return label.Value == "远程" && contains(card, label.Bounds)
 		}) {
 			t.Errorf("width %d: remote badge not visible inside its card", width)
 		}
@@ -470,7 +480,7 @@ func TestProfileCardActionsFitWithLongName(t *testing.T) {
 			t.Errorf("width %d: profile layout: %+v", width, problems)
 		}
 
-		clickControl(t, driver, "Edit "+remote.Name)
+		clickControl(t, driver, "编辑 "+remote.Name)
 		if !m.EditModalOpen || m.EditProfileID != remote.ID || m.EditYAML != remoteYAML {
 			t.Fatal("remote Edit did not open the correct profile")
 		}
@@ -478,7 +488,7 @@ func TestProfileCardActionsFitWithLongName(t *testing.T) {
 		closeButton := findHit(snapshot, "Close dialog")
 		titleFits := false
 		for i, text := range snapshot.Texts {
-			if text.Value == "Edit Profile YAML" && text.Layer == closeButton.Layer {
+			if text.Value == "编辑配置 YAML" && text.Layer == closeButton.Layer {
 				titleFits = text.Bounds.X+snapshot.TextWidths[i] <= closeButton.Bounds.X
 				break
 			}
@@ -505,8 +515,8 @@ func TestProfileCardActionsFitWithLongName(t *testing.T) {
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}
-	if hit := findHit(driver.Snapshot(), "Update "+remote.Name); hit.ID.IsZero() || !hit.Disabled {
-		t.Fatal("Update should stay visible but be disabled while this profile is busy")
+	if hit := findHit(driver.Snapshot(), "更新 "+remote.Name); hit.ID.IsZero() || !hit.Disabled {
+		t.Fatal("更新 should stay visible but be disabled while this profile is busy")
 	}
 }
 
@@ -528,8 +538,8 @@ func TestProfilesHeaderWithLongDataDir(t *testing.T) {
 		if err := driver.Resize(width, height); err != nil {
 			t.Fatal(err)
 		}
-		clickControl(t, driver, "Profiles")
-		for _, text := range []string{"0 saved profiles · Work dir:", "New Blank", "Reload Core"} {
+		clickControl(t, driver, "订阅管理")
+		for _, text := range []string{"共 0 个订阅 · 数据目录：", "新建空白", "重载内核"} {
 			if !screenContains(driver, text) {
 				t.Errorf("width %d: missing %q", width, text)
 			}
@@ -554,6 +564,11 @@ func TestPhase2PagesRenderCleanLayout(t *testing.T) {
 			config.PageSettings,
 			config.PageProxies,
 			config.PageProfiles,
+			config.PageConnections,
+			config.PageRules,
+			config.PageLogs,
+			config.PageSysProxy,
+			config.PageMihomo,
 		} {
 			m.Page = page
 			if err := driver.Paint(); err != nil {
@@ -582,8 +597,8 @@ func TestSidebarDragReorderAndVisibility(t *testing.T) {
 		}
 		return gfx.Hit{}
 	}
-	firstHit := hitNamed("SysProxy")
-	secondHit := hitNamed("TUN")
+	firstHit := hitNamed("系统代理")
+	secondHit := hitNamed("虚拟网卡")
 	if firstHit.ID.IsZero() || secondHit.ID.IsZero() {
 		t.Fatalf("missing sidebar hits: first=%+v second=%+v", firstHit, secondHit)
 	}
@@ -608,7 +623,7 @@ func TestSidebarDragReorderAndVisibility(t *testing.T) {
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}
-	clickControl(t, driver, "Show TUN")
+	clickControl(t, driver, "显示 虚拟网卡")
 	if !m.App.Store.Config().IsSiderCardHidden(config.PageTUN) {
 		t.Fatal("TUN card should be hidden after toggling switch")
 	}
@@ -617,9 +632,9 @@ func TestSidebarDragReorderAndVisibility(t *testing.T) {
 	}
 
 	// Reset Sidebar restores default order and unhides all cards.
-	clickControl(t, driver, "Reset Sidebar")
+	clickControl(t, driver, "重置侧边栏")
 	if !slices.Equal(m.App.Store.Config().SiderOrder, config.DefaultSiderCards()) || len(m.App.Store.Config().HiddenSiderCards) != 0 {
-		t.Fatalf("Reset Sidebar failed: order=%v hidden=%v", m.App.Store.Config().SiderOrder, m.App.Store.Config().HiddenSiderCards)
+		t.Fatalf("重置侧边栏 failed: order=%v hidden=%v", m.App.Store.Config().SiderOrder, m.App.Store.Config().HiddenSiderCards)
 	}
 }
 
@@ -637,29 +652,29 @@ func TestProxiesHideUnavailableExpandCollapseAndLocate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !screenContains(driver, "DeadNode") {
-		t.Fatal("DeadNode should be visible before Hide Unavailable is enabled")
+		t.Fatal("DeadNode should be visible before 隐藏不可用 is enabled")
 	}
 
-	// Toggle Hide Unavailable -> DeadNode disappears while healthy nodes remain.
-	clickControl(t, driver, "Hide Unavailable")
+	// Toggle 隐藏不可用 -> DeadNode disappears while healthy nodes remain.
+	clickControl(t, driver, "隐藏不可用")
 	if screenContains(driver, "DeadNode") {
-		t.Fatal("DeadNode should be hidden when Hide Unavailable is enabled")
+		t.Fatal("DeadNode should be hidden when 隐藏不可用 is enabled")
 	}
 
 	// Collapse All / Expand All.
-	clickControl(t, driver, "Collapse All")
+	clickControl(t, driver, "全部折叠")
 	if !m.CollapsedGroups[m.App.ProxyGroups[0].Name] {
-		t.Fatal("Collapse All did not collapse group")
+		t.Fatal("全部折叠 did not collapse group")
 	}
 	// Locate expands the collapsed group and highlights the selected node.
-	clickControl(t, driver, "Locate "+m.App.ProxyGroups[0].Name)
+	clickControl(t, driver, "定位 "+m.App.ProxyGroups[0].Name)
 	if m.CollapsedGroups[m.App.ProxyGroups[0].Name] || m.ProxyLocateNode != m.App.ProxyGroups[0].Now {
-		t.Fatalf("Locate failed: collapsed=%v located=%q want=%q", m.CollapsedGroups[m.App.ProxyGroups[0].Name], m.ProxyLocateNode, m.App.ProxyGroups[0].Now)
+		t.Fatalf("定位 failed: collapsed=%v located=%q want=%q", m.CollapsedGroups[m.App.ProxyGroups[0].Name], m.ProxyLocateNode, m.App.ProxyGroups[0].Now)
 	}
-	clickControl(t, driver, "Collapse All")
-	clickControl(t, driver, "Expand All")
+	clickControl(t, driver, "全部折叠")
+	clickControl(t, driver, "全部展开")
 	if m.CollapsedGroups[m.App.ProxyGroups[0].Name] {
-		t.Fatal("Expand All did not expand group")
+		t.Fatal("全部展开 did not expand group")
 	}
 }
 
@@ -675,11 +690,11 @@ func TestProfileCodeEditorFindReplaceAndFileDrop(t *testing.T) {
 	}
 
 	// Open codeeditor modal, open Find & Replace bar, replace DIRECT -> REJECT, save.
-	clickControl(t, driver, "Edit "+meta.Name)
+	clickControl(t, driver, "编辑 "+meta.Name)
 	if !m.EditModalOpen {
 		t.Fatal("Edit modal did not open")
 	}
-	clickControl(t, driver, "Replace")
+	clickControl(t, driver, "替换")
 	if !m.EditFindOpen || !m.EditFind.Snapshot.Replacing {
 		t.Fatal("Find & Replace bar did not open")
 	}
@@ -695,9 +710,9 @@ func TestProfileCodeEditorFindReplaceAndFileDrop(t *testing.T) {
 	if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
 		t.Fatalf("codeeditor modal with FindBar layout problems: %+v", problems)
 	}
-	clickControl(t, driver, "Save YAML")
+	clickControl(t, driver, "保存 YAML")
 	if m.EditModalOpen {
-		t.Fatal("Save YAML did not close modal")
+		t.Fatal("保存 YAML did not close modal")
 	}
 	saved, err := m.App.Store.ReadProfileYAML(meta.ID)
 	if err != nil || !strings.Contains(saved, "REJECT") {
@@ -739,12 +754,12 @@ func TestInheritedLiveCoreModeAllowsSwitchingBackToRule(t *testing.T) {
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}
-	if !screenContains(driver, "Mode: Global") {
+	if !screenContains(driver, "模式：全局") {
 		t.Fatal("Proxies header did not reflect inherited Global mode")
 	}
-	clickControl(t, driver, "Rule")
+	clickControl(t, driver, "规则")
 	if m.App.Cfg.Core.Explicit.Mode == nil || *m.App.Cfg.Core.Explicit.Mode != "rule" {
-		t.Fatalf("clicking Rule from inherited Global mode did not set explicit mode: %+v", m.App.Cfg.Core.Explicit.Mode)
+		t.Fatalf("clicking 规则 from inherited Global mode did not set explicit mode: %+v", m.App.Cfg.Core.Explicit.Mode)
 	}
 }
 
@@ -755,12 +770,12 @@ func TestDNSEnhancedModeLockedWhenUncontrolled(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, hit := range driver.Snapshot().Hits {
-		if hit.Label == "redir-host" {
-			t.Fatal("redir-host choice should not be interactive while DNS override is off")
+		if hit.Label == "真实 IP" {
+			t.Fatal("真实 IP choice should not be interactive while DNS override is off")
 		}
 	}
-	clickControl(t, driver, "Override profile DNS")
-	clickControl(t, driver, "redir-host")
+	clickControl(t, driver, "接管订阅 DNS")
+	clickControl(t, driver, "真实 IP")
 	if m.DNSEnhancedMode != "redir-host" {
 		t.Fatalf("DNSEnhancedMode = %q, want redir-host", m.DNSEnhancedMode)
 	}
@@ -786,7 +801,7 @@ func TestSysProxyDraftPreservedOnSaveFailure(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(cfgFile) })
 
-	clickControl(t, driver, "Save & Apply")
+	clickControl(t, driver, "保存并应用")
 	if m.SysProxyHost != "127.0.0.2" || m.SysProxyBypass != "custom.local" {
 		t.Fatalf("failed save overwrote user draft: host=%q bypass=%q", m.SysProxyHost, m.SysProxyBypass)
 	}

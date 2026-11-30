@@ -51,13 +51,13 @@ func (m *Model) initProfileEditor() {
 	m.EditFind.Snapshot = components.FindBarSnapshot{
 		Find: components.InputSnapshot{
 			ID:          codeeditor.Shown,
-			Label:       "Find in YAML",
-			Placeholder: "Find...",
+			Label:       "在 YAML 中查找",
+			Placeholder: "查找...",
 		},
 		Replacement: components.InputSnapshot{
 			ID:          codeeditor.Shown,
-			Label:       "Replace in YAML",
-			Placeholder: "Replace...",
+			Label:       "在 YAML 中替换",
+			Placeholder: "替换为...",
 		},
 		PreviousID:      codeeditor.Shown,
 		NextID:          codeeditor.Shown,
@@ -69,18 +69,18 @@ func (m *Model) initProfileEditor() {
 		ReplaceOneID:    codeeditor.Shown,
 		ReplaceAllID:    codeeditor.Shown,
 		Labels: components.FindBarLabels{
-			Previous:      "Previous match",
-			Next:          "Next match",
-			Close:         "Close find bar",
-			MatchCase:     "Match case",
-			WholeWord:     "Whole word",
-			Regexp:        "Regular expression",
-			ToggleReplace: "Toggle replace",
-			ReplaceOne:    "Replace",
-			ReplaceAll:    "Replace all",
+			Previous:      "上一个匹配",
+			Next:          "下一个匹配",
+			Close:         "关闭查找栏",
+			MatchCase:     "区分大小写",
+			WholeWord:     "全词匹配",
+			Regexp:        "正则表达式",
+			ToggleReplace: "切换替换",
+			ReplaceOne:    "替换",
+			ReplaceAll:    "全部替换",
 		},
-		ReplaceOneText: "Replace",
-		ReplaceAllText: "All",
+		ReplaceOneText: "替换",
+		ReplaceAllText: "全部",
 	}
 	m.EditFind.Key = m.handleEditFindKey
 	m.EditFind.Pointer = m.handleEditFindPointer
@@ -143,11 +143,11 @@ func (m *Model) syncProfileEditorSnapshots() {
 			snap.NoResults = false
 			snap.Disabled = true
 		case m.EditFindSession.Err() != nil:
-			snap.Status = "Invalid regex"
+			snap.Status = "无效正则"
 			snap.NoResults = true
 			snap.Disabled = true
 		case total == 0:
-			snap.Status = "No results"
+			snap.Status = "无匹配项"
 			snap.NoResults = true
 			snap.Disabled = true
 		default:
@@ -155,7 +155,7 @@ func (m *Model) syncProfileEditorSnapshots() {
 			if m.EditFindSession.Truncated() {
 				suffix = "+"
 			}
-			snap.Status = fmt.Sprintf("%d of %d%s", cur, total, suffix)
+			snap.Status = fmt.Sprintf("第 %d / %d 项%s", cur, total, suffix)
 			snap.NoResults = false
 			snap.Disabled = false
 		}
@@ -352,7 +352,7 @@ func (m *Model) handleEditFindPointer(event gfx.PointerEvent) gfx.EventResult {
 	case parts.At(codeeditor.PartReplaceAll):
 		m.EditFindSession.Update(m.EditDoc.String())
 		if count := m.EditFindSession.ReplaceAll(m.EditDoc); count > 0 {
-			m.Toaster.Show("Replaced", fmt.Sprintf("%d occurrences", count), ui.ToastInfo)
+			m.Toaster.Show("已替换", fmt.Sprintf("共替换 %d 处", count), ui.ToastInfo)
 		}
 		m.revealEditorCaret()
 		return gfx.EventResult{Handled: true, Repaint: true}
@@ -503,16 +503,16 @@ func (m *Model) OnFileDrop(event gfx.FileDropEvent) gfx.EventResult {
 				}
 				_ = file.Read(0, size, func(data []byte, err error) {
 					if err != nil {
-						m.App.PushToast("Import Failed", err.Error(), ui.ToastError)
+						m.App.PushToast("导入失败", err.Error(), ui.ToastError)
 						return
 					}
 					name := strings.TrimSuffix(filepath.Base(file.Name()), filepath.Ext(file.Name()))
 					m.App.Inv.Post(func() {
 						if meta, err := m.App.ImportLocalProfile(name, data); err != nil {
-							m.Toaster.Show("Import Failed", err.Error(), ui.ToastError)
+							m.Toaster.Show("导入失败", err.Error(), ui.ToastError)
 						} else {
 							m.Page = config.PageProfiles
-							m.Toaster.Show("Profile Imported", meta.Name, ui.ToastSuccess)
+							m.Toaster.Show("已导入订阅", meta.Name, ui.ToastSuccess)
 						}
 					})
 				})
@@ -526,17 +526,17 @@ func (m *Model) OnFileDrop(event gfx.FileDropEvent) gfx.EventResult {
 		if imported > 0 {
 			m.Page = config.PageProfiles
 			if imported == 1 {
-				m.Toaster.Show("Profile Imported", "Added local YAML profile", ui.ToastSuccess)
+				m.Toaster.Show("已导入订阅", "已添加本地 YAML 配置", ui.ToastSuccess)
 			} else {
-				m.Toaster.Show("Profiles Imported", fmt.Sprintf("Added %d local YAML profiles", imported), ui.ToastSuccess)
+				m.Toaster.Show("已导入订阅", fmt.Sprintf("已添加 %d 个本地 YAML 配置", imported), ui.ToastSuccess)
 			}
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
 		if firstErr != nil {
-			m.Toaster.Show("Import Failed", firstErr.Error(), ui.ToastError)
+			m.Toaster.Show("导入失败", firstErr.Error(), ui.ToastError)
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
-		m.Toaster.Show("Unsupported File", "Drop a .yaml or .yml profile file to import.", ui.ToastWarning)
+		m.Toaster.Show("不支持的文件类型", "请拖入 .yaml 或 .yml 配置文件进行导入。", ui.ToastWarning)
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	return gfx.EventResult{}

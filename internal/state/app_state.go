@@ -172,8 +172,8 @@ func newAppState(store *config.Store, platform sys.Platform, inv *app.Invalidato
 
 	if !preview {
 		if err := initGeoFiles(store.WorkDir()); err != nil {
-			s.pushLog(mihomo.LogEntry{Time: time.Now(), Type: "warning", Payload: "GEO resource setup: " + err.Error()})
-			s.PushToast("GEO Resource Setup Failed", err.Error(), ui.ToastWarning)
+			s.pushLog(mihomo.LogEntry{Time: time.Now(), Type: "warning", Payload: "GEO 资源初始化：" + err.Error()})
+			s.PushToast("GEO 资源初始化失败", err.Error(), ui.ToastWarning)
 		}
 	}
 
@@ -617,7 +617,7 @@ func (s *AppState) syncStartupCoreSettings(startExplicit config.CoreExplicitSett
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		if err := cli.PatchConfig(ctx, patch); err != nil {
-			s.finishControllerOperation(session, ToastMsg{Title: "Apply Core Settings Failed", Body: err.Error(), Kind: ui.ToastError}, false, nil)
+			s.finishControllerOperation(session, ToastMsg{Title: "应用内核设置失败", Body: err.Error(), Kind: ui.ToastError}, false, nil)
 			return
 		}
 		s.finishControllerOperation(session, ToastMsg{}, true, nil)
@@ -658,7 +658,7 @@ func sameStringPtr(a, b *string) bool {
 // SetOutboundMode updates config + patches Mihomo's mode ("rule", "global", "direct").
 func (s *AppState) SetOutboundMode(mode string) {
 	s.updateCoreSetting(
-		"Mode Switch Failed",
+		"切换出站模式失败",
 		func(c *config.CoreSettings) { c.SetMode(mode) },
 		func(c config.CoreSettings) map[string]any { return map[string]any{"mode": c.Mode} },
 	)
@@ -667,7 +667,7 @@ func (s *AppState) SetOutboundMode(mode string) {
 // SetAllowLAN persists allow-lan and patches the active Mihomo core.
 func (s *AppState) SetAllowLAN(allow bool) {
 	s.updateCoreSetting(
-		"Allow LAN Failed",
+		"更新允许局域网连接失败",
 		func(c *config.CoreSettings) { c.SetAllowLAN(allow) },
 		func(c config.CoreSettings) map[string]any { return map[string]any{"allow-lan": c.AllowLAN} },
 	)
@@ -676,7 +676,7 @@ func (s *AppState) SetAllowLAN(allow bool) {
 // SetIPv6 persists ipv6 and patches the active Mihomo core.
 func (s *AppState) SetIPv6(enabled bool) {
 	s.updateCoreSetting(
-		"IPv6 Update Failed",
+		"更新 IPv6 设置失败",
 		func(c *config.CoreSettings) { c.SetIPv6(enabled) },
 		func(c config.CoreSettings) map[string]any { return map[string]any{"ipv6": c.IPv6} },
 	)
@@ -685,7 +685,7 @@ func (s *AppState) SetIPv6(enabled bool) {
 // SetLogLevel persists log-level and patches the active Mihomo core.
 func (s *AppState) SetLogLevel(level string) {
 	s.updateCoreSetting(
-		"Log Level Failed",
+		"更新日志等级失败",
 		func(c *config.CoreSettings) { c.SetLogLevel(level) },
 		func(c config.CoreSettings) map[string]any { return map[string]any{"log-level": c.LogLevel} },
 	)
@@ -708,7 +708,7 @@ func (s *AppState) SelectProxyAsync(group, node string) {
 		defer cancel()
 		var toast ToastMsg
 		if err := cli.SelectProxy(ctx, group, node); err != nil {
-			toast = ToastMsg{Title: "Switch Proxy Failed", Body: err.Error(), Kind: ui.ToastError}
+			toast = ToastMsg{Title: "切换节点失败", Body: err.Error(), Kind: ui.ToastError}
 		}
 		s.finishControllerOperation(session, toast, true, nil)
 	}()
@@ -718,7 +718,7 @@ func (s *AppState) SelectProxyAsync(group, node string) {
 func (s *AppState) TestProxyDelayAsync(name string) {
 	session, cli := s.controllerSession()
 	if cli == nil {
-		s.PushToast("Core Offline", "Start or connect Mihomo first", ui.ToastWarning)
+		s.PushToast("内核未运行", "请先启动或连接 Mihomo 内核", ui.ToastWarning)
 		return
 	}
 	s.TestingProxy, s.testingProxySession = name, session
@@ -729,9 +729,9 @@ func (s *AppState) testProxyDelay(session uint64, cli *mihomo.Client, name strin
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.DelayTimeoutMs+1500)*time.Millisecond)
 	defer cancel()
 	delay, err := cli.ProxyDelay(ctx, name, cfg.DelayTestURL, cfg.DelayTimeoutMs)
-	toast := ToastMsg{Title: name, Body: "Timeout / unreachable", Kind: ui.ToastWarning}
+	toast := ToastMsg{Title: name, Body: "超时或不可用", Kind: ui.ToastWarning}
 	if err == nil {
-		toast.Body, toast.Kind = fmt.Sprintf("Latency: %d ms", delay), ui.ToastSuccess
+		toast.Body, toast.Kind = fmt.Sprintf("延迟：%d ms", delay), ui.ToastSuccess
 	}
 	s.finishControllerOperation(session, toast, true, &s.inTestingPrx)
 }
@@ -740,7 +740,7 @@ func (s *AppState) testProxyDelay(session uint64, cli *mihomo.Client, name strin
 func (s *AppState) TestGroupDelayAsync(group string) {
 	session, cli := s.controllerSession()
 	if cli == nil {
-		s.PushToast("Core Offline", "Start or connect Mihomo first", ui.ToastWarning)
+		s.PushToast("内核未运行", "请先启动或连接 Mihomo 内核", ui.ToastWarning)
 		return
 	}
 	s.TestingGroup, s.testingGroupSession = group, session
@@ -751,9 +751,9 @@ func (s *AppState) TestGroupDelayAsync(group string) {
 		res, err := cli.GroupDelay(ctx, group, cfg.DelayTestURL, cfg.DelayTimeoutMs)
 		var toast ToastMsg
 		if err != nil {
-			toast = ToastMsg{Title: "Delay Test", Body: err.Error(), Kind: ui.ToastError}
+			toast = ToastMsg{Title: "延迟测试失败", Body: err.Error(), Kind: ui.ToastError}
 		} else {
-			toast = ToastMsg{Title: group, Body: fmt.Sprintf("Tested %d nodes", len(res)), Kind: ui.ToastSuccess}
+			toast = ToastMsg{Title: group, Body: fmt.Sprintf("已测试 %d 个节点", len(res)), Kind: ui.ToastSuccess}
 		}
 		s.finishControllerOperation(session, toast, true, &s.inTestingGrp)
 	}()
@@ -810,16 +810,16 @@ func (s *AppState) downloadProfileAsync(rawURL, name, existingID string, schedul
 		defer cancel()
 		meta, err := s.Store.DownloadProfile(ctx, rawURL, name, existingID)
 		if err != nil {
-			title := "Subscription Failed"
+			title := "订阅更新失败"
 			if scheduled {
-				title = "Scheduled Update Failed"
+				title = "定时更新订阅失败"
 			}
 			s.PushToast(title, err.Error(), ui.ToastError)
 			return
 		}
-		title := "Profile Updated"
+		title := "订阅已更新"
 		if scheduled {
-			title = "Profile Auto-Updated"
+			title = "订阅已自动更新"
 		}
 		s.PushToast(title, meta.Name, ui.ToastSuccess)
 		if s.Store.Config().ActiveProfile == meta.ID {
@@ -833,7 +833,7 @@ func (s *AppState) downloadProfileAsync(rawURL, name, existingID string, schedul
 func (s *AppState) FlushFakeIPAsync() {
 	session, cli := s.controllerSession()
 	if cli == nil {
-		s.PushToast("Core Offline", "Start or connect Mihomo first", ui.ToastWarning)
+		s.PushToast("内核未运行", "请先启动或连接 Mihomo 内核", ui.ToastWarning)
 		return
 	}
 	s.FlushingFakeIP, s.flushingFakeIPSession = true, session
@@ -845,19 +845,19 @@ func (s *AppState) flushFakeIP(session uint64, cli *mihomo.Client) {
 	defer cancel()
 	err := cli.FlushFakeIP(ctx)
 	toast := ToastMsg{
-		Title: "Fake-IP Cache Flushed",
-		Body:  "Cleared Mihomo fake-IP DNS mappings.",
+		Title: "已清除 Fake-IP 缓存",
+		Body:  "已清空 Mihomo 的 Fake-IP DNS 映射记录。",
 		Kind:  ui.ToastSuccess,
 	}
 	if errors.Is(err, mihomo.ErrUnsupported) {
 		toast = ToastMsg{
-			Title: "Fake-IP Flush Unsupported",
-			Body:  "Active Mihomo core does not support POST /cache/fakeip/flush.",
+			Title: "不支持清除 Fake-IP 缓存",
+			Body:  "当前 Mihomo 内核不支持清除 Fake-IP 缓存接口。",
 			Kind:  ui.ToastWarning,
 		}
 	} else if err != nil {
 		toast = ToastMsg{
-			Title: "Fake-IP Flush Failed",
+			Title: "清除 Fake-IP 缓存失败",
 			Body:  err.Error(),
 			Kind:  ui.ToastError,
 		}
@@ -887,9 +887,9 @@ func (s *AppState) CloseAllConnectionsAsync() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		toast := ToastMsg{Title: "Connections Closed", Body: "All active connections terminated", Kind: ui.ToastInfo}
+		toast := ToastMsg{Title: "连接已全部关闭", Body: "已断开所有活动连接", Kind: ui.ToastInfo}
 		if err := cli.CloseAllConnections(ctx); err != nil {
-			toast = ToastMsg{Title: "Close Connections", Body: err.Error(), Kind: ui.ToastError}
+			toast = ToastMsg{Title: "关闭连接失败", Body: err.Error(), Kind: ui.ToastError}
 		}
 		s.finishControllerOperation(session, toast, false, nil)
 	}()

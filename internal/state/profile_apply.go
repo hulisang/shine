@@ -23,7 +23,7 @@ type ProfileApplySnapshot struct {
 // ActivateProfile saves the selection separately from the running configuration.
 func (s *AppState) ActivateProfile(id string) {
 	if err := s.Store.Update(func(c *config.AppConfig) { c.ActiveProfile = id }); err != nil {
-		s.PushToast("Select Profile Failed", err.Error(), ui.ToastError)
+		s.PushToast("切换订阅失败", err.Error(), ui.ToastError)
 		return
 	}
 	s.Cfg = s.Store.Config()
@@ -172,21 +172,21 @@ func (s *AppState) applyProfiles() {
 		if live := s.manager.Status(); s.shutdownDone == nil && live.State == mihomo.StateRunning && live.Session == st.Session && s.managedSession == st.Session {
 			if err != nil {
 				s.profileApply.LastError = err.Error()
-				s.PushToast("Reload Failed", s.profileApply.LastError, ui.ToastError)
+				s.PushToast("重载配置失败", s.profileApply.LastError, ui.ToastError)
 			} else {
 				s.profileApply = appliedProfile(cfg)
 				s.refreshAllAsync(checkedConfig)
 				writeErr := s.Store.WriteRuntimeConfig(data)
 				if writeErr != nil {
 					s.profileApply.LastError = writeErr.Error()
-					s.PushToast("Runtime Config Save Failed", writeErr.Error(), ui.ToastWarning)
+					s.PushToast("保存运行时配置失败", writeErr.Error(), ui.ToastWarning)
 				}
 				tunOK := true
 				if !s.profilePending && checkedConfig != nil {
 					tunOK = s.Store.Config().TUN.Enable && s.reportTUNActivation(*checkedConfig, tunCheckErr)
 				}
 				if writeErr == nil && !s.profilePending && tunOK {
-					s.PushToast("Config Reloaded", s.profileApply.Name, ui.ToastSuccess)
+					s.PushToast("配置已重载", s.profileApply.Name, ui.ToastSuccess)
 				}
 			}
 		}
@@ -200,11 +200,11 @@ func (s *AppState) reportUnavailableApply(manual bool, coreState mihomo.CoreStat
 	if !manual {
 		return
 	}
-	msg := "Start the managed core to apply the selected profile."
+	msg := "请先启动内置内核以应用当前订阅。"
 	if coreState == mihomo.StateExternal {
-		msg = "Local profiles are not applied to external controllers."
+		msg = "外部控制器模式下不会应用本地订阅配置。"
 	}
-	s.PushToast("Profile Not Reloaded", msg, ui.ToastWarning)
+	s.PushToast("未重载订阅配置", msg, ui.ToastWarning)
 }
 
 func appliedProfile(cfg config.AppConfig) ProfileApplySnapshot {
@@ -214,7 +214,7 @@ func appliedProfile(cfg config.AppConfig) ProfileApplySnapshot {
 		}
 	}
 	if cfg.ActiveProfile == "" {
-		return ProfileApplySnapshot{Applied: true, Name: "Built-in blank profile"}
+		return ProfileApplySnapshot{Applied: true, Name: "内置空白配置"}
 	}
 	return ProfileApplySnapshot{Applied: true, ID: cfg.ActiveProfile, Name: cfg.ActiveProfile}
 }

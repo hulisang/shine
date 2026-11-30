@@ -79,17 +79,17 @@ func waitForTUNActivation(ctx context.Context, cli *mihomo.Client) (mihomo.CoreC
 func (s *AppState) reportTUNActivation(actual mihomo.CoreConfig, err error) bool {
 	if err != nil || actual.Tun.Enable == nil {
 		s.setTUNLastError("")
-		msg := "Mihomo did not report whether TUN is enabled."
+		msg := "Mihomo 未返回虚拟网卡启用状态。"
 		if err != nil {
-			msg = "Could not verify TUN status: " + err.Error()
+			msg = "无法验证虚拟网卡状态：" + err.Error()
 		}
-		s.PushToast("TUN Status Unverified", msg, ui.ToastWarning)
+		s.PushToast("虚拟网卡状态未验证", msg, ui.ToastWarning)
 		return false
 	}
 	if !actual.TUNEnabled() {
-		const msg = "Mihomo did not enable TUN. Check the Mihomo logs and TUN configuration."
+		const msg = "Mihomo 未能启用虚拟网卡，请检查内核日志和虚拟网卡配置。"
 		s.setTUNLastError(msg)
-		s.PushToast("TUN Enable Failed", msg, ui.ToastError)
+		s.PushToast("启用虚拟网卡失败", msg, ui.ToastError)
 		return false
 	}
 	s.setTUNLastError("")
@@ -125,7 +125,7 @@ func (s *AppState) SetTUNEnabled(enabled bool) {
 	tun := s.Store.Config().TUN
 	tun.Enable = enabled
 	if err := s.SaveTUNSettings(tun); err != nil {
-		s.PushToast("TUN Settings Failed", err.Error(), ui.ToastError)
+		s.PushToast("保存虚拟网卡设置失败", err.Error(), ui.ToastError)
 	}
 }
 
@@ -145,7 +145,7 @@ func (s *AppState) SaveTUNSettings(tun config.TUNSettings) error {
 	s.lifecycleMu.Unlock()
 
 	if s.Cfg.Core.ExternalMode {
-		s.PushToast("TUN Saved", "Managed TUN applies to sidecar cores only (external controller active).", ui.ToastInfo)
+		s.PushToast("虚拟网卡设置已保存", "虚拟网卡托管设置仅对内置内核生效（当前为外部控制器模式）。", ui.ToastInfo)
 		return nil
 	}
 

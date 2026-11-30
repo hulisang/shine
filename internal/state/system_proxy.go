@@ -52,13 +52,13 @@ func (s *AppState) reportProxyErrorLocked(err error) {
 		s.proxySuppressed = true
 		if s.Store.Config().SysProxy.Enabled {
 			if saveErr := s.saveProxyPreferencesLocked(func(c *config.SysProxyConfig) { c.Enabled = false }); saveErr != nil {
-				s.PushToast("System Proxy", saveErr.Error(), ui.ToastError)
+				s.PushToast("系统代理", saveErr.Error(), ui.ToastError)
 			}
 		}
-		s.PushToast("System Proxy", "Windows proxy settings changed outside Shine; automatic takeover was disabled.", ui.ToastWarning)
+		s.PushToast("系统代理", "检测到系统代理在 Shine 外部被修改，已自动停用接管。", ui.ToastWarning)
 		return
 	}
-	s.PushToast("System Proxy", err.Error(), ui.ToastError)
+	s.PushToast("系统代理", err.Error(), ui.ToastError)
 }
 
 func (s *AppState) saveProxyPreferencesLocked(update func(*config.SysProxyConfig)) error {
@@ -81,7 +81,7 @@ func (s *AppState) ToggleSysProxy() {
 	}
 	enabled := !s.Store.Config().SysProxy.Enabled || s.proxySuppressed
 	if err := s.saveProxyPreferencesLocked(func(c *config.SysProxyConfig) { c.Enabled = enabled }); err != nil {
-		s.PushToast("Save System Proxy", err.Error(), ui.ToastError)
+		s.PushToast("保存系统代理失败", err.Error(), ui.ToastError)
 		// The user asked to release the proxy; do not keep it active because saving failed.
 		if !enabled {
 			s.proxySuppressed = true
@@ -119,10 +119,10 @@ func (s *AppState) SaveSysProxySettings(host string, bypass []string) bool {
 	if err := s.saveProxyPreferencesLocked(func(c *config.SysProxyConfig) {
 		c.Host, c.Bypass = host, bypass
 	}); err != nil {
-		s.PushToast("Save System Proxy", err.Error(), ui.ToastError)
+		s.PushToast("保存系统代理失败", err.Error(), ui.ToastError)
 		return false
 	}
-	s.PushToast("System Proxy", "Settings saved.", ui.ToastSuccess)
+	s.PushToast("系统代理", "设置已保存。", ui.ToastSuccess)
 	if s.coreTask == nil {
 		s.applyRequestedProxyLocked()
 	}

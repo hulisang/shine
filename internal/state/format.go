@@ -39,16 +39,16 @@ func FormatSpeed(bps int64) string {
 // FormatRelativeTime formats a past timestamp concisely.
 func FormatRelativeTime(t time.Time) string {
 	if t.IsZero() {
-		return "Never"
+		return "从未"
 	}
 	d := time.Since(t)
 	switch {
 	case d < time.Minute:
-		return "Just now"
+		return "刚刚"
 	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+		return fmt.Sprintf("%d 分钟前", int(d.Minutes()))
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
+		return fmt.Sprintf("%d 小时前", int(d.Hours()))
 	default:
 		return t.Format("2006-01-02")
 	}
@@ -57,13 +57,13 @@ func FormatRelativeTime(t time.Time) string {
 // FormatExpire formats a subscription unix expiry timestamp.
 func FormatExpire(unixSec int64) string {
 	if unixSec <= 0 {
-		return "No expiry"
+		return "长期有效"
 	}
 	t := time.Unix(unixSec, 0)
 	if time.Now().After(t) {
-		return "Expired"
+		return "已过期"
 	}
-	return "Exp " + t.Format("2006-01-02")
+	return "到期 " + t.Format("2006-01-02")
 }
 
 // FormatDurationShort formats connection age concisely.
@@ -73,13 +73,13 @@ func FormatDurationShort(start time.Time) string {
 	}
 	d := time.Since(start)
 	if d < 0 {
-		return "0s"
+		return "0秒"
 	}
 	if d < time.Minute {
-		return fmt.Sprintf("%ds", int(d.Seconds()))
+		return fmt.Sprintf("%d秒", int(d.Seconds()))
 	}
 	if d < time.Hour {
-		return fmt.Sprintf("%dm%ds", int(d.Minutes()), int(d.Seconds())%60)
+		return fmt.Sprintf("%d分%d秒", int(d.Minutes()), int(d.Seconds())%60)
 	}
-	return fmt.Sprintf("%dh%dm", int(d.Hours()), int(d.Minutes())%60)
+	return fmt.Sprintf("%d时%d分", int(d.Hours()), int(d.Minutes())%60)
 }

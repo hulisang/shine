@@ -18,7 +18,7 @@ import (
 	shineui "shine/internal/ui"
 )
 
-var errPreviewPlatform = errors.New("UI preview does not change system settings; use go run .")
+var errPreviewPlatform = errors.New("界面预览模式不会修改系统设置，请使用 go run . 运行")
 
 type previewPlatform struct{ sys.Platform }
 
@@ -57,7 +57,7 @@ func runPreview() error {
 	model := shineui.NewModel(appState)
 
 	cfg := buildWindowConfig(model)
-	cfg.Title = "Shine UI Preview"
+	cfg.Title = "Shine 界面预览"
 	// The reload worker does not receive the native window's titlebar insets.
 	cfg.WindowMode = app.WindowTitled
 	cfg.TitlebarHeight = 0

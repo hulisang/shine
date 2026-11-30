@@ -139,10 +139,10 @@ func TestFlushFakeIPStatusHandling(t *testing.T) {
 		wantTitle string
 		wantKind  ui.ToastKind
 	}{
-		{name: "Success", status: http.StatusNoContent, wantTitle: "Fake-IP Cache Flushed", wantKind: ui.ToastSuccess},
-		{name: "Unsupported404", status: http.StatusNotFound, wantTitle: "Fake-IP Flush Unsupported", wantKind: ui.ToastWarning},
-		{name: "Unsupported501", status: http.StatusNotImplemented, wantTitle: "Fake-IP Flush Unsupported", wantKind: ui.ToastWarning},
-		{name: "ServerError", status: http.StatusInternalServerError, wantTitle: "Fake-IP Flush Failed", wantKind: ui.ToastError},
+		{name: "Success", status: http.StatusNoContent, wantTitle: "已清除 Fake-IP 缓存", wantKind: ui.ToastSuccess},
+		{name: "Unsupported404", status: http.StatusNotFound, wantTitle: "不支持清除 Fake-IP 缓存", wantKind: ui.ToastWarning},
+		{name: "Unsupported501", status: http.StatusNotImplemented, wantTitle: "不支持清除 Fake-IP 缓存", wantKind: ui.ToastWarning},
+		{name: "ServerError", status: http.StatusInternalServerError, wantTitle: "清除 Fake-IP 缓存失败", wantKind: ui.ToastError},
 	}
 
 	for _, tc := range tests {
@@ -350,7 +350,7 @@ func TestTUNDisableDuringStartupIsApplied(t *testing.T) {
 	}
 	s.mu.Lock()
 	for _, toast := range s.inToasts {
-		if toast.Title == "TUN Enable Failed" || toast.Title == "TUN Status Unverified" {
+		if toast.Title == "启用虚拟网卡失败" || toast.Title == "虚拟网卡状态未验证" {
 			s.mu.Unlock()
 			t.Fatalf("superseded startup reported %q", toast.Title)
 		}
@@ -373,10 +373,10 @@ func TestTUNReloadReportsActivationSeparately(t *testing.T) {
 		name, result, toast   string
 		known, active, failed bool
 	}{
-		{"disabled", `{"tun":{"enable":false}}`, "TUN Enable Failed", true, false, true},
-		{"recovered", `{"tun":{"enable":true}}`, "Config Reloaded", true, true, false},
-		{"missing", `{"tun":{}}`, "TUN Status Unverified", false, false, false},
-		{"unavailable", "", "TUN Status Unverified", false, false, false},
+		{"disabled", `{"tun":{"enable":false}}`, "启用虚拟网卡失败", true, false, true},
+		{"recovered", `{"tun":{"enable":true}}`, "配置已重载", true, true, false},
+		{"missing", `{"tun":{}}`, "虚拟网卡状态未验证", false, false, false},
+		{"unavailable", "", "虚拟网卡状态未验证", false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv.setConfigs(tc.result)
@@ -627,8 +627,8 @@ func TestTUNReloadReportsFailureAndRecoveryWhenRuntimeWriteFails(t *testing.T) {
 	s.mu.Unlock()
 	applyDrain(s)
 
-	if !slices.Contains(titles, "Runtime Config Save Failed") || !slices.Contains(titles, "TUN Enable Failed") {
-		t.Fatalf("expected both save warning and TUN Enable Failed toast, got %v", titles)
+	if !slices.Contains(titles, "保存运行时配置失败") || !slices.Contains(titles, "启用虚拟网卡失败") {
+		t.Fatalf("expected both save warning and 启用虚拟网卡失败 toast, got %v", titles)
 	}
 	if st := s.TUNStatus(); !st.ActualKnown || st.Active || st.LastError == "" {
 		t.Fatalf("expected TUN failure recorded despite write error, got %+v", st)
@@ -637,7 +637,7 @@ func TestTUNReloadReportsFailureAndRecoveryWhenRuntimeWriteFails(t *testing.T) {
 		t.Fatalf("expected applied profile with write error, got %+v", s.ProfileApply)
 	}
 
-	// 2. TUN recovers while disk save still fails: stale TUN error must clear, without Config Reloaded toast.
+	// 2. TUN recovers while disk save still fails: stale TUN error must clear, without 配置已重载 toast.
 	srv.setConfigs(`{"tun":{"enable":true}}`)
 	s.ReloadActiveProfileAsync()
 	waitApply(t, s)
@@ -649,8 +649,8 @@ func TestTUNReloadReportsFailureAndRecoveryWhenRuntimeWriteFails(t *testing.T) {
 	s.mu.Unlock()
 	applyDrain(s)
 
-	if !slices.Contains(titles, "Runtime Config Save Failed") || slices.Contains(titles, "Config Reloaded") {
-		t.Fatalf("expected save warning without Config Reloaded toast, got %v", titles)
+	if !slices.Contains(titles, "保存运行时配置失败") || slices.Contains(titles, "配置已重载") {
+		t.Fatalf("expected save warning without 配置已重载 toast, got %v", titles)
 	}
 	if st := s.TUNStatus(); !st.ActualKnown || !st.Active || st.LastError != "" {
 		t.Fatalf("expected stale TUN error cleared on recovery despite write error, got %+v", st)

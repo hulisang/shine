@@ -17,38 +17,38 @@ var logLevelSettings = []string{"debug", "info", "warning", "error", "silent"}
 func (m *Model) pageMihomo(c ui.C) {
 	theme := c.Theme()
 	st := m.App.CoreStatus
-	subtitle := fmt.Sprintf("State: %s", coreStateLabel(st.State))
+	subtitle := fmt.Sprintf("状态：%s", coreStateLabel(st.State))
 	if st.Version != "" {
 		subtitle += " · " + st.Version
 	}
 	if m.App.MemoryInuse > 0 {
-		subtitle += " · Memory " + state.FormatBytes(m.App.MemoryInuse)
+		subtitle += " · 内存 " + state.FormatBytes(m.App.MemoryInuse)
 	}
 
-	pageHeader(c, "Mihomo Core", subtitle, func() {
+	pageHeader(c, "内核设置", subtitle, func() {
 		if m.App.BusyCore {
 			ui.Spinner(c)
 		}
 		running := st.State == mihomo.StateRunning || st.State == mihomo.StateExternal
 		if running {
-			if ui.Button(c, "Restart Core").Icon(IconRefresh).Outline().Small().Disabled(m.App.BusyCore).Clicked() {
+			if ui.Button(c, "重启内核").Icon(IconRefresh).Outline().Small().Disabled(m.App.BusyCore).Clicked() {
 				m.App.StartCoreAsync()
 			}
-			if ui.Button(c, "Stop Core").DestructiveOutline().Small().Disabled(m.App.BusyCore).Clicked() {
+			if ui.Button(c, "停止内核").DestructiveOutline().Small().Disabled(m.App.BusyCore).Clicked() {
 				m.App.StopCoreAsync()
 			}
 		} else if st.State == mihomo.StateStarting && m.App.BusyCore {
-			if ui.Button(c, "Cancel Start").Outline().Small().Clicked() {
+			if ui.Button(c, "取消启动").Outline().Small().Clicked() {
 				m.App.StopCoreAsync()
 			}
 		} else if st.State == mihomo.StateStopping {
-			if ui.Button(c, "Retry Stop").DestructiveOutline().Small().Disabled(m.App.BusyCore).Clicked() {
+			if ui.Button(c, "重试停止").DestructiveOutline().Small().Disabled(m.App.BusyCore).Clicked() {
 				m.App.StopCoreAsync()
 			}
 		} else {
-			startLabel := "Start Core"
+			startLabel := "启动内核"
 			if m.App.Cfg.Core.ExternalMode {
-				startLabel = "Connect External"
+				startLabel = "连接外部内核"
 			}
 			if ui.Button(c, startLabel).Small().Disabled(m.App.BusyCore).Clicked() {
 				m.App.StartCoreAsync()
@@ -62,25 +62,25 @@ func (m *Model) pageMihomo(c ui.C) {
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
 				ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, "Core Runtime").FontSize(14).Bold()
+					ui.Text(c, "内核运行状态").FontSize(14).Bold()
 					ui.Spacer(c)
 					if st.PID > 0 {
 						ui.Text(c, fmt.Sprintf("PID %d", st.PID)).FontSize(11).Muted().Mono()
 					}
-					if ui.Button(c, "Open Cores Folder").Outline().XSmall().Clicked() {
+					if ui.Button(c, "打开内核目录").Outline().XSmall().Clicked() {
 						_ = m.App.Platform.OpenFolder(m.App.Store.CoresDir())
 					}
 				})
 				if st.Endpoint.IPCPath != "" {
-					ui.Text(c, "IPC: "+st.Endpoint.IPCPath).FontSize(12).Muted().Mono()
+					ui.Text(c, "IPC 通道："+st.Endpoint.IPCPath).FontSize(12).Muted().Mono()
 				} else {
-					ui.Text(c, "Controller: http://"+m.App.Cfg.Core.ControllerAddr).FontSize(12).Muted().Mono()
+					ui.Text(c, "控制器地址：http://"+m.App.Cfg.Core.ControllerAddr).FontSize(12).Muted().Mono()
 				}
 				if st.LastError != "" {
-					ui.Wrap(c, "Last error: "+st.LastError).FontSize(12).Color(theme.Danger)
+					ui.Wrap(c, "最近错误："+st.LastError).FontSize(12).Color(theme.Danger)
 				}
 				if st.StopMethod != "" {
-					ui.Text(c, "Stop method: "+string(st.StopMethod)).FontSize(12).Muted()
+					ui.Text(c, "停止方式："+string(st.StopMethod)).FontSize(12).Muted()
 				}
 			})
 
@@ -88,49 +88,49 @@ func (m *Model) pageMihomo(c ui.C) {
 		ui.Column(c).FillWidth().Pad(14).Gap(12).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
-				ui.Text(c, "Process & Controller").FontSize(14).Bold()
+				ui.Text(c, "进程与外部控制器").FontSize(14).Bold()
 
 				ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
 					ui.Column(c).Gap(2).Grow(1).Children(func() {
-						ui.Text(c, "External Controller Mode").FontSize(13)
-						ui.Text(c, "Attach to an already running Mihomo API instead of launching a sidecar process.").FontSize(11).Muted()
+						ui.Text(c, "外部控制器模式").FontSize(13)
+						ui.Text(c, "连接到已在运行的 Mihomo API，而不启动内置内核进程。").FontSize(11).Muted()
 					})
 					ext := m.App.Cfg.Core.ExternalMode
-					if ui.Switch(c, &ext, "").Label("External controller mode").Changed() {
-						m.updateConfig("Save Core Settings Failed", func(cfg *config.AppConfig) { cfg.Core.ExternalMode = ext })
+					if ui.Switch(c, &ext, "").Label("外部控制器模式").Changed() {
+						m.updateConfig("保存内核设置失败", func(cfg *config.AppConfig) { cfg.Core.ExternalMode = ext })
 					}
 				})
 
 				ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
 					ui.Column(c).Gap(2).Grow(1).Children(func() {
-						ui.Text(c, "Prefer Native IPC (Named Pipe / Unix Socket)").FontSize(13)
-						ui.Text(c, "Communicate with sidecar Mihomo over "+m.App.Platform.DefaultIPCPath()).FontSize(11).Muted()
+						ui.Text(c, "优先使用原生 IPC（命名管道 / Unix Socket）").FontSize(13)
+						ui.Text(c, "通过 "+m.App.Platform.DefaultIPCPath()+" 与内置 Mihomo 内核通信。").FontSize(11).Muted()
 					})
 					useIPC := m.App.Cfg.Core.UseIPC
-					if ui.Switch(c, &useIPC, "").Label("Prefer Native IPC").Changed() {
-						m.updateConfig("Save Core Settings Failed", func(cfg *config.AppConfig) { cfg.Core.UseIPC = useIPC })
+					if ui.Switch(c, &useIPC, "").Label("优先使用原生 IPC").Changed() {
+						m.updateConfig("保存内核设置失败", func(cfg *config.AppConfig) { cfg.Core.UseIPC = useIPC })
 					}
 				})
 
 				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-					ui.Text(c, "Binary Path").FontSize(13).Width(130)
-					ui.TextField(c, &m.CoreBinPath, "Mihomo Binary Path", "Auto-detect cores/mihomo.exe or PATH").Grow(1)
-					if ui.Button(c, "Auto Detect").Outline().Small().Clicked() {
+					ui.Text(c, "内核路径").FontSize(13).Width(110)
+					ui.TextField(c, &m.CoreBinPath, "Mihomo 内核路径", "自动检测 cores/mihomo.exe 或系统 PATH").Grow(1)
+					if ui.Button(c, "自动检测").Outline().Small().Clicked() {
 						found := mihomo.DetectBinary("", m.App.Store.CoresDir())
 						if found == "" {
-							m.Toaster.Show("Not Found", "Place mihomo.exe into "+m.App.Store.CoresDir(), ui.ToastWarning)
+							m.Toaster.Show("未找到内核", "请将 mihomo.exe 放入 "+m.App.Store.CoresDir(), ui.ToastWarning)
 						} else {
 							m.CoreBinPath = found
-							m.Toaster.Show("Detected", found, ui.ToastSuccess)
+							m.Toaster.Show("已检测到内核", found, ui.ToastSuccess)
 						}
 					}
 				})
 
 				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-					ui.Text(c, "Controller Addr").FontSize(13).Width(130)
-					ui.TextField(c, &m.CoreController, "Controller Address", "127.0.0.1:9090").Width(220)
-					ui.Text(c, "Secret").FontSize(13).Width(56)
-					ui.TextField(c, &m.CoreSecret, "Controller Secret", "Optional bearer secret").Secure().Grow(1)
+					ui.Text(c, "监听地址").FontSize(13).Width(110)
+					ui.TextField(c, &m.CoreController, "监听地址", "127.0.0.1:9090").Width(220)
+					ui.Text(c, "访问密钥").FontSize(13).Width(64)
+					ui.TextField(c, &m.CoreSecret, "访问密钥", "可选的 Bearer 密钥").Secure().Grow(1)
 				})
 			})
 
@@ -138,26 +138,26 @@ func (m *Model) pageMihomo(c ui.C) {
 		ui.Column(c).FillWidth().Pad(14).Gap(12).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
-				ui.Text(c, "Inbound & Network").FontSize(14).Bold()
+				ui.Text(c, "端口与网络设置").FontSize(14).Bold()
 
 				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-					ui.Text(c, "Mixed Port").FontSize(13).Width(130)
-					ui.TextField(c, &m.CoreMixedPort, "Mixed Port", "7890").Width(120)
-					ui.Text(c, "Log Level").FontSize(13).Width(70)
+					ui.Text(c, "混合端口").FontSize(13).Width(110)
+					ui.TextField(c, &m.CoreMixedPort, "混合端口", "7890").Width(120)
+					ui.Text(c, "日志等级").FontSize(13).Width(64)
 					lvl := m.App.EffectiveLogLevel()
-					if ui.Select(c, &lvl, logLevelSettings, nil).Placeholder("Log Level").Label("Log Level").Width(130).Changed() {
+					if ui.Select(c, &lvl, logLevelSettings, logLevelLabel).Placeholder("日志等级").Label("日志等级").Width(130).Changed() {
 						m.App.SetLogLevel(lvl)
 					}
 				})
 
 				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-					ui.Text(c, "Delay Test URL").FontSize(13).Width(130)
-					ui.TextField(c, &m.CoreDelayURL, "Delay Test URL", "https://www.gstatic.com/generate_204").Grow(1)
+					ui.Text(c, "测速链接").FontSize(13).Width(110)
+					ui.TextField(c, &m.CoreDelayURL, "测速链接", "https://www.gstatic.com/generate_204").Grow(1)
 				})
 
 				ui.Row(c).FillWidth().Gap(24).Items(ui.Center).Children(func() {
 					allowLAN := m.App.EffectiveAllowLAN()
-					if ui.Switch(c, &allowLAN, "Allow LAN").Changed() {
+					if ui.Switch(c, &allowLAN, "允许局域网连接").Changed() {
 						m.App.SetAllowLAN(allowLAN)
 					}
 					ipv6 := m.App.EffectiveIPv6()
@@ -167,20 +167,20 @@ func (m *Model) pageMihomo(c ui.C) {
 				})
 
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-					if ui.Button(c, "Save Core Settings").Clicked() {
+					if ui.Button(c, "保存内核设置").Clicked() {
 						port, err := strconv.Atoi(strings.TrimSpace(m.CoreMixedPort))
 						if err != nil || port < 1 || port > 65535 {
-							m.Toaster.Show("Invalid Port", "Mixed port must be between 1 and 65535", ui.ToastError)
+							m.Toaster.Show("无效端口", "混合端口必须在 1 到 65535 之间", ui.ToastError)
 							return
 						}
-						if m.updateConfig("Save Core Settings Failed", func(cfg *config.AppConfig) {
+						if m.updateConfig("保存内核设置失败", func(cfg *config.AppConfig) {
 							cfg.Core.BinaryPath = strings.TrimSpace(m.CoreBinPath)
 							cfg.Core.ControllerAddr = strings.TrimSpace(m.CoreController)
 							cfg.Core.Secret = strings.TrimSpace(m.CoreSecret)
 							cfg.Core.MixedPort = port
 							cfg.Core.DelayTestURL = strings.TrimSpace(m.CoreDelayURL)
 						}) {
-							m.Toaster.Show("Saved", "Core settings updated", ui.ToastSuccess)
+							m.Toaster.Show("已保存", "内核设置已更新", ui.ToastSuccess)
 						}
 					}
 				})

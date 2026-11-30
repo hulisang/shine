@@ -156,7 +156,7 @@ func TestOldProxyDelayCompletionDoesNotAffectNewSession(t *testing.T) {
 			toasts = slices.Clone(s.inToasts)
 			s.mu.Unlock()
 			s.Drain(nil)
-			if s.TestingProxy != "" || len(toasts) != 1 || toasts[0].Title != "new" || toasts[0].Body != "Latency: 42 ms" {
+			if s.TestingProxy != "" || len(toasts) != 1 || toasts[0].Title != "new" || toasts[0].Body != "延迟：42 ms" {
 				t.Fatalf("new completion was not delivered: testing=%q toasts=%+v", s.TestingProxy, toasts)
 			}
 		})

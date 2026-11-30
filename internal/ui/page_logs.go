@@ -10,21 +10,21 @@ import (
 	"shine/internal/state"
 )
 
-var logLevelChoices = []string{"All", "Info", "Warning", "Error", "Debug"}
+var logLevelChoices = []string{"全部", "信息", "警告", "错误", "调试"}
 
 func (m *Model) pageLogs(c ui.C) {
 	theme := c.Theme()
-	subtitle := fmt.Sprintf("%d buffered lines · Streaming %s", len(m.App.Logs), m.App.EffectiveLogLevel())
+	subtitle := fmt.Sprintf("已缓存 %d 条 · 日志等级：%s", len(m.App.Logs), logLevelLabel(m.App.EffectiveLogLevel()))
 
-	pageHeader(c, "Logs", subtitle, func() {
-		pauseLabel := "Pause"
+	pageHeader(c, "实时日志", subtitle, func() {
+		pauseLabel := "暂停"
 		if m.App.LogsPaused {
-			pauseLabel = "Resume"
+			pauseLabel = "继续"
 		}
 		if ui.Button(c, pauseLabel).Outline().Small().Clicked() {
 			m.App.LogsPaused = !m.App.LogsPaused
 		}
-		if ui.Button(c, "Clear").DestructiveOutline().Small().Clicked() {
+		if ui.Button(c, "清空").DestructiveOutline().Small().Clicked() {
 			m.App.Logs = nil
 		}
 	})
@@ -32,7 +32,7 @@ func (m *Model) pageLogs(c ui.C) {
 	ui.Column(c).Grow(1).FillWidth().Pad(16).Gap(10).Children(func() {
 		ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
 			ui.Choice(c, &m.LogLevel, logLevelChoices, nil)
-			ui.TextField(c, &m.LogSearch, "Filter logs", "Search log payload...").
+			ui.TextField(c, &m.LogSearch, "筛选日志", "搜索日志内容...").
 				Icon(IconSearch).Grow(1)
 		})
 
@@ -40,7 +40,7 @@ func (m *Model) pageLogs(c ui.C) {
 		if len(filtered) == 0 {
 			ui.Column(c).Grow(1).FillWidth().Center().Gap(8).Pad(24).Children(func() {
 				ui.Icon(c, IconLogs).Size(28, 28).Color(theme.MutedForeground)
-				ui.Text(c, "No log entries yet").FontSize(14).Muted()
+				ui.Text(c, "暂无日志记录").FontSize(14).Muted()
 			})
 			return
 		}
@@ -63,13 +63,28 @@ func (m *Model) pageLogs(c ui.C) {
 						PadSides(1, 6, 1, 6).Radius(4).Background(col.WithAlpha(0.14)).Width(58)
 					ui.Text(row.C, entry.Payload).FontSize(12).Mono().Ellipsis().Grow(1)
 				})
-			}).Label("Mihomo logs").Grow(1).FillWidth()
+			}).Label("Mihomo 日志").Grow(1).FillWidth()
 		})
 	})
 }
 
+func logFilterValue(label string) string {
+	switch label {
+	case "信息":
+		return "info"
+	case "警告":
+		return "warning"
+	case "错误":
+		return "error"
+	case "调试":
+		return "debug"
+	default:
+		return "all"
+	}
+}
+
 func (m *Model) filteredLogs() []mihomo.LogEntry {
-	wantLvl := strings.ToLower(m.LogLevel)
+	wantLvl := logFilterValue(m.LogLevel)
 	out := make([]mihomo.LogEntry, 0, len(m.App.Logs))
 	for _, e := range m.App.Logs {
 		if wantLvl != "all" && strings.ToLower(e.Type) != wantLvl {

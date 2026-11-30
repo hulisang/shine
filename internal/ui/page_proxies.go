@@ -11,24 +11,24 @@ import (
 	"shine/internal/state"
 )
 
-var proxySortOptions = []string{"Default", "Latency", "Name"}
+var proxySortOptions = []string{"默认", "延迟", "名称"}
 
 func (m *Model) pageProxies(c ui.C) {
 	theme := c.Theme()
-	subtitle := fmt.Sprintf("Mode: %s · %d groups", modeDisplayName(m.App.EffectiveCoreMode()), len(m.App.ProxyGroups))
+	subtitle := fmt.Sprintf("模式：%s · %d 个分组", modeDisplayName(m.App.EffectiveCoreMode()), len(m.App.ProxyGroups))
 
-	pageHeader(c, "Proxies", subtitle, func() {
-		if ui.Button(c, "Expand All").Outline().Small().Clicked() {
+	pageHeader(c, "代理组", subtitle, func() {
+		if ui.Button(c, "全部展开").Outline().Small().Clicked() {
 			for _, grp := range m.App.ProxyGroups {
 				m.CollapsedGroups[grp.Name] = false
 			}
 		}
-		if ui.Button(c, "Collapse All").Outline().Small().Clicked() {
+		if ui.Button(c, "全部折叠").Outline().Small().Clicked() {
 			for _, grp := range m.App.ProxyGroups {
 				m.CollapsedGroups[grp.Name] = true
 			}
 		}
-		if ui.Button(c, "Refresh").Icon(IconRefresh).Outline().Small().Clicked() {
+		if ui.Button(c, "刷新").Icon(IconRefresh).Outline().Small().Clicked() {
 			m.App.RefreshAllAsync()
 		}
 	})
@@ -36,9 +36,9 @@ func (m *Model) pageProxies(c ui.C) {
 	ui.Column(c).Grow(1).FillWidth().Pad(16).Gap(12).Children(func() {
 		// Search, sort, and unavailable filter toolbar
 		ui.Row(c).FillWidth().Gap(12).Items(ui.Center).Children(func() {
-			ui.TextField(c, &m.ProxySearch, "Search proxies", "Filter proxy nodes or groups...").
+			ui.TextField(c, &m.ProxySearch, "搜索代理", "筛选代理节点或分组...").
 				Icon(IconSearch).Grow(1).Basis(0)
-			ui.Switch(c, &m.ProxyHideUnavailable, "Hide Unavailable").Small().Shrink(0)
+			ui.Switch(c, &m.ProxyHideUnavailable, "隐藏不可用").Small().Shrink(0)
 			ui.Choice(c, &m.ProxySort, proxySortOptions, nil).Shrink(0)
 		})
 
@@ -70,14 +70,14 @@ func (m *Model) proxiesEmptyState(c ui.C) {
 		ui.Row(c).Size(52, 52).Radius(14).Background(theme.Muted).Center().Children(func() {
 			ui.Icon(c, IconProxy).Size(26, 26).Color(theme.Primary)
 		})
-		ui.Text(c, "No Proxy Groups Available").FontSize(16).Bold()
-		ui.Paragraph(c, "Start or connect to a Mihomo core and activate a profile to browse proxy groups and test latency.", 3).
+		ui.Text(c, "暂无可用代理组").FontSize(16).Bold()
+		ui.Paragraph(c, "请先启动或连接 Mihomo 内核并启用订阅，即可浏览代理组并测试节点延迟。", 3).
 			Muted().TextCenter().MaxWidth(420)
 		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c, "Configure Mihomo Core").Clicked() {
+			if ui.Button(c, "配置内核").Clicked() {
 				m.Page = config.PageMihomo
 			}
-			if ui.Button(c, "Manage Profiles").Outline().Clicked() {
+			if ui.Button(c, "管理订阅").Outline().Clicked() {
 				m.Page = config.PageProfiles
 			}
 		})
@@ -101,7 +101,7 @@ func (m *Model) proxyGroupCard(c ui.C, grp state.ProxyGroupView, areaWidth float
 				if collapsed {
 					chev = IconChevronRight
 				}
-				if ui.Button(c, "Toggle "+grp.Name).Ghost().XSmall().Icon(chev).IconOnly().Clicked() {
+				if ui.Button(c, "展开/折叠 "+grp.Name).Ghost().XSmall().Icon(chev).IconOnly().Clicked() {
 					m.CollapsedGroups[grp.Name] = !collapsed
 				}
 				ui.Text(c, grp.Name).FontSize(14).Bold()
@@ -114,14 +114,14 @@ func (m *Model) proxyGroupCard(c ui.C, grp state.ProxyGroupView, areaWidth float
 				ui.Spacer(c)
 				ui.Text(c, fmt.Sprintf("%d", len(members))).FontSize(11).Muted()
 				if grp.Now != "" {
-					if ui.Button(c, "Locate "+grp.Name).Icon(IconLocate).Ghost().XSmall().IconOnly().Clicked() {
+					if ui.Button(c, "定位 "+grp.Name).Icon(IconLocate).Ghost().XSmall().IconOnly().Clicked() {
 						m.locateSelectedProxy(grp, areaWidth)
 					}
 				}
 				if m.App.TestingGroup == grp.Name {
 					ui.Spinner(c)
 				}
-				if ui.Button(c, "Test "+grp.Name).Icon(IconZap).Outline().XSmall().
+				if ui.Button(c, "测速 "+grp.Name).Icon(IconZap).Outline().XSmall().
 					Disabled(m.App.TestingGroup != "").
 					Clicked() {
 					m.App.TestGroupDelayAsync(grp.Name)
@@ -259,7 +259,7 @@ func (m *Model) proxyNodeCard(c ui.C, grp state.ProxyGroupView, node mihomo.Prox
 						}
 					})
 				})
-			if ui.Button(c, "Test node "+grp.Name+" "+node.Name).Ghost().XSmall().Icon(IconZap).IconOnly().
+			if ui.Button(c, "测试节点 "+grp.Name+" "+node.Name).Ghost().XSmall().Icon(IconZap).IconOnly().
 				Disabled(m.App.TestingProxy != "").
 				Clicked() {
 				m.App.TestProxyDelayAsync(node.Name)
@@ -287,7 +287,7 @@ func (m *Model) filteredSortedMembers(grp state.ProxyGroupView) []mihomo.Proxy {
 		}
 	}
 	switch m.ProxySort {
-	case "Latency":
+	case "延迟":
 		sort.SliceStable(out, func(i, j int) bool {
 			di, dj := out[i].LastDelay(), out[j].LastDelay()
 			if di <= 0 {
@@ -298,7 +298,7 @@ func (m *Model) filteredSortedMembers(grp state.ProxyGroupView) []mihomo.Proxy {
 			}
 			return di < dj
 		})
-	case "Name":
+	case "名称":
 		sort.SliceStable(out, func(i, j int) bool {
 			return out[i].Name < out[j].Name
 		})

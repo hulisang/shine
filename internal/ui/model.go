@@ -33,7 +33,7 @@ type Model struct {
 
 	// Proxies page state
 	ProxySearch          string
-	ProxySort            string // "Default", "Latency", "Name"
+	ProxySort            string // "默认", "延迟", "名称"
 	ProxyHideUnavailable bool
 	CollapsedGroups      map[string]bool
 	ProxyLocateGroup     string
@@ -64,7 +64,7 @@ type Model struct {
 	ScheduleMinutesStr string
 
 	// Connections page state
-	ConnTab          string // "Active" or "Closed"
+	ConnTab          string // "活动中" or "已关闭"
 	ConnSearch       string
 	ConnTable        ui.TableState
 	ConnRows         connTableSource
@@ -78,7 +78,7 @@ type Model struct {
 
 	// Logs page state
 	LogSearch string
-	LogLevel  string // "All", "Info", "Warning", "Error", "Debug"
+	LogLevel  string // "全部", "信息", "警告", "错误", "调试"
 	LogList   ui.ListState
 
 	// SysProxy page draft fields
@@ -130,10 +130,10 @@ func NewModel(appState *state.AppState) *Model {
 		Theme:           BuildTheme(cfg.Theme, cfg.AccentHex),
 		Page:            config.PageProxies,
 		siderCardIDs:    map[gfx.ID]config.PageID{},
-		ProxySort:       "Default",
+		ProxySort:       "默认",
 		CollapsedGroups: map[string]bool{},
-		ConnTab:         "Active",
-		LogLevel:        "All",
+		ConnTab:         "活动中",
+		LogLevel:        "全部",
 		SysProxyHost:    cfg.SysProxy.Host,
 		SysProxyBypass:  strings.Join(cfg.SysProxy.Bypass, "\n"),
 		CoreBinPath:     cfg.Core.BinaryPath,
@@ -231,8 +231,8 @@ func (m *Model) OnWake() {
 func (m *Model) syncTrafficChart() {
 	m.TrafficChart.Chart = components.AreaChart{
 		Series: []components.ChartSeries{
-			{Key: "down", Label: "Down", Color: m.Theme.Chart[0]},
-			{Key: "up", Label: "Up", Color: m.Theme.Chart[1]},
+			{Key: "down", Label: "下载", Color: m.Theme.Chart[0]},
+			{Key: "up", Label: "上传", Color: m.Theme.Chart[1]},
 		},
 		Values:      [][]float32{m.App.DownHistory, m.App.UpHistory},
 		Curve:       components.ChartCurveMonotone,
@@ -243,7 +243,7 @@ func (m *Model) syncTrafficChart() {
 		Grid:        components.ChartGridNone,
 		Legend:      components.ChartLegendNone,
 		HideTooltip: true,
-		Label:       "Realtime network traffic",
+		Label:       "实时网络流量",
 		Version:     m.App.TrafficVer,
 	}
 }
@@ -259,7 +259,7 @@ func (m *Model) updateConfig(errTitle string, fn func(*config.AppConfig)) bool {
 
 // ApplyTheme updates the live gfx.Theme and persists the preference.
 func (m *Model) ApplyTheme(mode config.ThemeMode, accent uint32) {
-	if !m.updateConfig("Save Theme Failed", func(c *config.AppConfig) {
+	if !m.updateConfig("保存主题失败", func(c *config.AppConfig) {
 		c.Theme = mode
 		if accent != 0 {
 			c.AccentHex = accent
@@ -347,45 +347,73 @@ func (s *ruleTableSource) Cell(row, col int) string {
 func coreStateLabel(st mihomo.CoreState) string {
 	switch st {
 	case mihomo.StateRunning:
-		return "Running"
+		return "运行中"
 	case mihomo.StateExternal:
-		return "External"
+		return "外部内核"
 	case mihomo.StateStarting:
-		return "Starting"
+		return "启动中"
 	case mihomo.StateStopping:
-		return "Stopping"
+		return "停止中"
 	case mihomo.StateError:
-		return "Error"
+		return "异常"
 	default:
-		return "Stopped"
+		return "已停止"
 	}
 }
 
 func modeDisplayName(mode string) string {
 	switch mode {
 	case "global":
-		return "Global"
+		return "全局"
 	case "direct":
-		return "Direct"
+		return "直连"
 	default:
-		return "Rule"
+		return "规则"
 	}
 }
 
 func modeFromDisplay(label string) string {
 	switch label {
-	case "Global":
+	case "全局":
 		return "global"
-	case "Direct":
+	case "直连":
 		return "direct"
 	default:
 		return "rule"
 	}
 }
 
+func themeDisplayName(mode config.ThemeMode) string {
+	switch mode {
+	case config.ThemeLight:
+		return "浅色"
+	case config.ThemeSystem:
+		return "跟随系统"
+	default:
+		return "深色"
+	}
+}
+
+func logLevelLabel(level string) string {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "debug":
+		return "调试"
+	case "info":
+		return "信息"
+	case "warning":
+		return "警告"
+	case "error":
+		return "错误"
+	case "silent":
+		return "静默"
+	default:
+		return level
+	}
+}
+
 func formatUsageFraction(p config.ProfileMeta) (float32, string) {
 	if p.Total <= 0 {
-		return 0, "Local / Unlimited"
+		return 0, "本地 / 不限流量"
 	}
 	used := p.Upload + p.Download
 	frac := float32(used) / float32(p.Total)
