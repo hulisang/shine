@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -568,6 +569,7 @@ func TestPhase2PagesRenderCleanLayout(t *testing.T) {
 			config.PageOverrides,
 			config.PageConnections,
 			config.PageRules,
+			config.PageResources,
 			config.PageLogs,
 			config.PageSysProxy,
 			config.PageMihomo,
@@ -1096,4 +1098,172 @@ func TestOverrideEditorCaretMultilineAndCommentCopy(t *testing.T) {
 	if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
 		t.Errorf("override editor modal layout problems: %+v", problems)
 	}
+}
+
+func TestResourcesPageRendersProvidersGeoAndExternalMode(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+
+	// Seed local Geo files in managed WorkDir.
+	if err := os.WriteFile(filepath.Join(m.App.Store.WorkDir(), "geoip.dat"), []byte("geoip-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.App.Store.WorkDir(), "country.mmdb"), []byte("geolite-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.App.InspectGeoResources()
+	m.App.ProxyProviders = []mihomo.ProxyProvider{
+		{
+			Name:        "Airport-A",
+			VehicleType: "HTTP",
+			Proxies:     []mihomo.Proxy{{Name: "HK-1"}, {Name: "JP-1"}, {Name: "SG-1"}},
+			UpdatedAt:   time.Now().Add(-10 * time.Minute),
+			SubscriptionInfo: mihomo.ProviderSubscriptionInfo{
+				Upload:   1 << 30,
+				Download: 2 << 30,
+				Total:    10 << 30,
+				Expire:   1893456000,
+			},
+		},
+	}
+	m.App.RuleProviders = []mihomo.RuleProvider{
+		{
+			Name:        "reject-domains",
+			Behavior:    "domain",
+			Format:      "mrs",
+			RuleCount:   51200,
+			VehicleType: "HTTP",
+			UpdatedAt:   time.Now().Add(-2 * time.Hour),
+		},
+	}
+
+	clickControl(t, driver, "外部资源")
+	for _, want := range []string{"外部资源", "GeoIP", "GeoSite", "GeoLite", "ASN", "已就绪", "缺失", "Airport-A", "3 个节点"} {
+		if !screenContains(driver, want) {
+			t.Errorf("Resources page missing %q", want)
+		}
+	}
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+			t.Errorf("Resources page layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
+	if err := driver.Resize(1080, 700); err != nil {
+		t.Fatal(err)
+	}
+	// Scroll down into the Rule Providers section and verify its content and layout.
+	if err := driver.Scroll(gfx.ScrollEvent{X: 600, Y: 400, DeltaY: 400}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"reject-domains", "51200 条规则"} {
+		if !screenContains(driver, want) {
+			t.Errorf("Resources page after scroll missing %q", want)
+		}
+	}
+	if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+		t.Errorf("Resources page scrolled layout problems: %+v", problems)
+	}
+
+	// Scroll back up and verify external mode does not present local WorkDir files as remote core Geo status.
+	if err := driver.Scroll(gfx.ScrollEvent{X: 600, Y: 400, DeltaY: -400}); err != nil {
+		t.Fatal(err)
+	}
+	m.App.CoreStatus.State = mihomo.StateExternal
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !screenContains(driver, "外部控制器模式下无法直接读取远端内核的工作目录") || !screenContains(driver, "未知") {
+		t.Fatal("External mode did not mark Geo database status as unknown")
+	}
+	if screenContains(driver, "已就绪") {
+		t.Fatal("External mode falsely showed local WorkDir Geo files as ready")
+	}
+}
+
+func TestMihomoCoreDownloadAndSwitchPage(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	activeBin := filepath.Join(m.App.Store.CoresDir(), "mihomo-v1.19.9"+ext)
+	alphaBin := filepath.Join(m.App.Store.CoresDir(), "mihomo-alpha-8b7c9d0"+ext)
+	for _, p := range []string{activeBin, alphaBin} {
+		if err := os.WriteFile(p, []byte("fake-core-binary"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.App.Store.Update(func(c *config.AppConfig) {
+		c.Core.BinaryPath = activeBin
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m.App.Cfg = m.App.Store.Config()
+	m.App.RefreshInstalledCores()
+	m.App.CoreReleases[mihomo.ChannelStable] = &mihomo.ReleaseInfo{
+		Channel:     mihomo.ChannelStable,
+		TagName:     "v1.19.10",
+		Version:     "v1.19.10",
+		AssetName:   "mihomo-windows-amd64-compatible-v1.19.10.zip",
+		DownloadURL: "https://example.invalid/v1.19.10.zip",
+		Size:        12 << 20,
+		SHA256:      strings.Repeat("ab", 32),
+		PublishedAt: time.Now(),
+	}
+	m.App.Drain(nil)
+
+	checkCleanExcludingLongTextField := func(context string) {
+		t.Helper()
+		for _, p := range headless.CheckLayout(driver.Snapshot()) {
+			// Single-line TextField intentionally scrolls long temp paths horizontally.
+			if p.Kind == "clipped" && p.Text == activeBin {
+				continue
+			}
+			t.Errorf("%s layout problem: %+v", context, p)
+		}
+	}
+
+	clickControl(t, driver, "内核设置")
+	if m.CoreChannel != mihomo.ChannelStable {
+		t.Fatalf("expected default core channel to be stable, got %q", m.CoreChannel)
+	}
+	for _, want := range []string{"内核下载与切换", "检查版本", "下载此版本", "v1.19.10", "当前使用", "切换并验证", filepath.Base(activeBin), filepath.Base(alphaBin)} {
+		if !screenContains(driver, want) {
+			t.Errorf("Mihomo page missing %q", want)
+		}
+	}
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		checkCleanExcludingLongTextField("Mihomo page")
+	}
+	if err := driver.Resize(1080, 700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Explicitly switch to Alpha channel and verify warning hint appears.
+	clickControl(t, driver, "测试版 (Alpha)")
+	if m.CoreChannel != mihomo.ChannelAlpha {
+		t.Fatalf("expected channel alpha after click, got %q", m.CoreChannel)
+	}
+	if !screenContains(driver, "Prerelease-Alpha") {
+		t.Fatal("Alpha channel hint did not appear after explicit selection")
+	}
+	checkCleanExcludingLongTextField("Mihomo Alpha")
+
+	// Verify progress bar layout while downloading.
+	m.App.DownloadingCore = true
+	m.App.DownloadingChannel = mihomo.ChannelAlpha
+	m.App.CoreDownloadProgress = mihomo.DownloadProgress{Downloaded: 4 << 20, Total: 12 << 20}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !screenContains(driver, "取消下载") {
+		t.Fatal("missing 取消下载 button during active download")
+	}
+	checkCleanExcludingLongTextField("Mihomo downloading")
 }

@@ -63,6 +63,45 @@ type RulesResponse struct {
 	Rules []Rule `json:"rules"`
 }
 
+// ProviderSubscriptionInfo matches subscriptionInfo inside GET /providers/proxies.
+type ProviderSubscriptionInfo struct {
+	Upload   int64 `json:"Upload"`
+	Download int64 `json:"Download"`
+	Total    int64 `json:"Total"`
+	Expire   int64 `json:"Expire"`
+}
+
+// ProxyProvider matches one entry of GET /providers/proxies.
+type ProxyProvider struct {
+	Name             string                   `json:"name"`
+	Type             string                   `json:"type"`
+	VehicleType      string                   `json:"vehicleType"`
+	Proxies          []Proxy                  `json:"proxies"`
+	UpdatedAt        time.Time                `json:"updatedAt"`
+	SubscriptionInfo ProviderSubscriptionInfo `json:"subscriptionInfo"`
+}
+
+// ProxyProvidersResponse matches GET /providers/proxies.
+type ProxyProvidersResponse struct {
+	Providers map[string]ProxyProvider `json:"providers"`
+}
+
+// RuleProvider matches one entry of GET /providers/rules.
+type RuleProvider struct {
+	Name        string    `json:"name"`
+	Type        string    `json:"type"`
+	Behavior    string    `json:"behavior"`
+	Format      string    `json:"format"`
+	RuleCount   int       `json:"ruleCount"`
+	VehicleType string    `json:"vehicleType"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// RuleProvidersResponse matches GET /providers/rules.
+type RuleProvidersResponse struct {
+	Providers map[string]RuleProvider `json:"providers"`
+}
+
 // TrafficSample matches one frame from WS /traffic.
 type TrafficSample struct {
 	Up   int64 `json:"up"`
@@ -141,15 +180,16 @@ type CoreTUNConfig struct {
 
 // CoreConfig matches GET /configs.
 type CoreConfig struct {
-	Port      int           `json:"port"`
-	SocksPort int           `json:"socks-port"`
-	MixedPort int           `json:"mixed-port"`
-	AllowLAN  bool          `json:"allow-lan"`
-	BindAddr  string        `json:"bind-address"`
-	Mode      string        `json:"mode"`
-	LogLevel  string        `json:"log-level"`
-	IPv6      bool          `json:"ipv6"`
-	Tun       CoreTUNConfig `json:"tun"`
+	Port        int           `json:"port"`
+	SocksPort   int           `json:"socks-port"`
+	MixedPort   int           `json:"mixed-port"`
+	AllowLAN    bool          `json:"allow-lan"`
+	BindAddr    string        `json:"bind-address"`
+	Mode        string        `json:"mode"`
+	LogLevel    string        `json:"log-level"`
+	IPv6        bool          `json:"ipv6"`
+	GeodataMode bool          `json:"geodata-mode"`
+	Tun         CoreTUNConfig `json:"tun"`
 }
 
 // TUNEnabled reports whether the running Mihomo core currently has TUN enabled.

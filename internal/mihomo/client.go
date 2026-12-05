@@ -125,6 +125,16 @@ func (c *Client) authHeader() http.Header {
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, dst any) error {
+	return c.doJSONWithClient(ctx, c.http, method, path, reqBody, dst)
+}
+
+func (c *Client) doLongJSON(ctx context.Context, method, path string, reqBody any, dst any) error {
+	longHTTP := *c.http
+	longHTTP.Timeout = 90 * time.Second
+	return c.doJSONWithClient(ctx, &longHTTP, method, path, reqBody, dst)
+}
+
+func (c *Client) doJSONWithClient(ctx context.Context, httpClient *http.Client, method, path string, reqBody any, dst any) error {
 	ctx, cancel := c.sessionContext(ctx)
 	defer cancel()
 	var body io.Reader
@@ -145,14 +155,14 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, d
 	if c.endpoint.Secret != "" {
 		req.Header.Set("Authorization", "Bearer "+c.endpoint.Secret)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		if method == http.MethodPost && path == "/cache/fakeip/flush" && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented) {
+		if isOptionalUnsupportedEndpoint(method, path) && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented) {
 			return fmt.Errorf("%w: mihomo %s %s: HTTP %d: %s", ErrUnsupported, method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
 		}
 		return fmt.Errorf("mihomo %s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(msg)))
@@ -161,6 +171,13 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, d
 		return nil
 	}
 	return json.NewDecoder(resp.Body).Decode(dst)
+}
+
+func isOptionalUnsupportedEndpoint(method, path string) bool {
+	if method == http.MethodPost && (path == "/cache/fakeip/flush" || path == "/configs/geo") {
+		return true
+	}
+	return false
 }
 
 func (c *Client) Version(ctx context.Context) (VersionInfo, error) {
@@ -254,6 +271,36 @@ func (c *Client) CloseAllConnections(ctx context.Context) error {
 
 func (c *Client) FlushFakeIP(ctx context.Context) error {
 	return c.doJSON(ctx, http.MethodPost, "/cache/fakeip/flush", nil, nil)
+}
+
+func (c *Client) ProxyProviders(ctx context.Context) (map[string]ProxyProvider, error) {
+	var out ProxyProvidersResponse
+	if err := c.doJSON(ctx, http.MethodGet, "/providers/proxies", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Providers, nil
+}
+
+func (c *Client) UpdateProxyProvider(ctx context.Context, name string) error {
+	return c.doLongJSON(ctx, http.MethodPut, "/providers/proxies/"+url.PathEscape(name), nil, nil)
+}
+
+func (c *Client) RuleProviders(ctx context.Context) (map[string]RuleProvider, error) {
+	var out RuleProvidersResponse
+	if err := c.doJSON(ctx, http.MethodGet, "/providers/rules", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Providers, nil
+}
+
+func (c *Client) UpdateRuleProvider(ctx context.Context, name string) error {
+	return c.doLongJSON(ctx, http.MethodPut, "/providers/rules/"+url.PathEscape(name), nil, nil)
+}
+
+// UpdateGeoDatabases triggers Mihomo to refresh its GeoIP/GeoSite/MMDB/ASN databases.
+// It only triggers an update; callers must inspect Geo file status independently.
+func (c *Client) UpdateGeoDatabases(ctx context.Context) error {
+	return c.doLongJSON(ctx, http.MethodPost, "/configs/geo", nil, nil)
 }
 
 func (c *Client) streamWS(ctx context.Context, path string, onMessage func([]byte)) error {

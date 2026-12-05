@@ -163,3 +163,88 @@ func TestClientRESTAndWebSocket(t *testing.T) {
 		t.Fatal("timed out waiting for traffic WS sample")
 	}
 }
+
+func TestClientProvidersAndGeoEndpoints(t *testing.T) {
+	var proxyUpdated, ruleUpdated string
+	geoStatus := http.StatusNoContent
+	geoCalls := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/providers/proxies":
+			_ = json.NewEncoder(w).Encode(ProxyProvidersResponse{
+				Providers: map[string]ProxyProvider{
+					"my airport": {
+						Name:        "my airport",
+						Type:        "Proxy",
+						VehicleType: "HTTP",
+						Proxies:     []Proxy{{Name: "HK-1"}, {Name: "JP-1"}},
+					},
+				},
+			})
+		case r.Method == http.MethodPut && r.URL.RawPath == "/providers/proxies/my%20airport" ||
+			r.Method == http.MethodPut && r.URL.Path == "/providers/proxies/my airport":
+			proxyUpdated = r.URL.Path
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/providers/rules":
+			_ = json.NewEncoder(w).Encode(RuleProvidersResponse{
+				Providers: map[string]RuleProvider{
+					"reject": {
+						Name:        "reject",
+						Type:        "Rule",
+						Behavior:    "domain",
+						Format:      "mrs",
+						RuleCount:   1024,
+						VehicleType: "HTTP",
+					},
+				},
+			})
+		case r.Method == http.MethodPut && r.URL.Path == "/providers/rules/reject":
+			ruleUpdated = r.URL.Path
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/configs/geo":
+			geoCalls++
+			w.WriteHeader(geoStatus)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cli := NewClient(Endpoint{Addr: srv.Listener.Addr().String()})
+	ctx := context.Background()
+
+	pprovs, err := cli.ProxyProviders(ctx)
+	if err != nil || len(pprovs) != 1 || len(pprovs["my airport"].Proxies) != 2 {
+		t.Fatalf("ProxyProviders = %+v, err=%v", pprovs, err)
+	}
+	if err := cli.UpdateProxyProvider(ctx, "my airport"); err != nil {
+		t.Fatalf("UpdateProxyProvider: %v", err)
+	}
+	if proxyUpdated == "" {
+		t.Fatal("PUT /providers/proxies/{name} was not called")
+	}
+
+	rprovs, err := cli.RuleProviders(ctx)
+	if err != nil || len(rprovs) != 1 || rprovs["reject"].RuleCount != 1024 {
+		t.Fatalf("RuleProviders = %+v, err=%v", rprovs, err)
+	}
+	if err := cli.UpdateRuleProvider(ctx, "reject"); err != nil {
+		t.Fatalf("UpdateRuleProvider: %v", err)
+	}
+	if ruleUpdated == "" {
+		t.Fatal("PUT /providers/rules/{name} was not called")
+	}
+
+	if err := cli.UpdateGeoDatabases(ctx); err != nil {
+		t.Fatalf("UpdateGeoDatabases: %v", err)
+	}
+	if geoCalls != 1 {
+		t.Fatalf("geoCalls = %d, want 1", geoCalls)
+	}
+
+	geoStatus = http.StatusNotFound
+	if err := cli.UpdateGeoDatabases(ctx); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("expected ErrUnsupported on 404, got %v", err)
+	}
+}

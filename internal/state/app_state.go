@@ -43,97 +43,137 @@ type ProxyGroupView struct {
 // AppState owns persistent configuration, Mihomo sidecar/client, OS integration,
 // live streams, and thread-safe delivery to the Viva UI thread.
 type AppState struct {
-	Store    *config.Store
-	Platform sys.Platform
-	Inv      *app.Invalidator
-	manager  coreManager
-	preview  bool
+	Store             *config.Store
+	Platform          sys.Platform
+	Inv               *app.Invalidator
+	manager           coreManager
+	coreReleaseClient mihomo.ReleaseClient
+	preview           bool
 
 	// runtimeMu serializes core transitions and profile application. When both
 	// are needed, acquire runtimeMu before lifecycleMu.
-	runtimeMu        sync.Mutex
-	lifecycleMu      sync.Mutex
-	corePatchMu      sync.Mutex
-	coreTask         chan struct{}
-	cancelCoreStart  context.CancelFunc
-	shutdownDone     chan struct{}
-	managedSession   uint64
-	managedProxyPort int
-	managedEndpoint  mihomo.Endpoint
-	profileTask      chan struct{}
-	profilePending   bool
-	profileManual    bool
-	profileApply     ProfileApplySnapshot
-	proxyHold        bool
-	proxyRecovery    bool
-	proxySuppressed  bool
+	runtimeMu          sync.Mutex
+	lifecycleMu        sync.Mutex
+	corePatchMu        sync.Mutex
+	coreDownloadMu     sync.Mutex
+	coreDownloadTask   chan struct{}
+	cancelCoreDownload context.CancelFunc
+	coreTask           chan struct{}
+	cancelCoreStart    context.CancelFunc
+	shutdownDone       chan struct{}
+	managedSession     uint64
+	managedProxyPort   int
+	managedEndpoint    mihomo.Endpoint
+	profileTask        chan struct{}
+	profilePending     bool
+	profileManual      bool
+	profileApply       ProfileApplySnapshot
+	proxyHold          bool
+	proxyRecovery      bool
+	proxySuppressed    bool
 
 	// --- UI-thread-only fields (mutated ONLY in Drain or UI event handlers) ---
-	Cfg            config.AppConfig
-	CoreStatus     mihomo.StatusSnapshot
-	CoreConfig     mihomo.CoreConfig
-	ProfileApply   ProfileApplySnapshot
-	TrafficUp      int64
-	TrafficDown    int64
-	UpHistory      []float32
-	DownHistory    []float32
-	TrafficVer     uint32
-	MemoryInuse    int64
-	TotalUp        int64
-	TotalDown      int64
-	Proxies        map[string]mihomo.Proxy
-	ProxyGroups    []ProxyGroupView
-	Rules          []mihomo.Rule
-	ActiveConns    []mihomo.Connection
-	ClosedConns    []mihomo.Connection
-	Logs           []mihomo.LogEntry
-	LogsPaused     bool
-	TestingGroup   string
-	TestingProxy   string
-	FlushingFakeIP bool
-	BusyProfileID  string
-	BusyProfiles   map[string]bool
-	BusyOverrides  map[string]bool
-	BusyCore       bool
-	ConfigRev      uint64
+	Cfg                   config.AppConfig
+	CoreStatus            mihomo.StatusSnapshot
+	CoreConfig            mihomo.CoreConfig
+	ProfileApply          ProfileApplySnapshot
+	TrafficUp             int64
+	TrafficDown           int64
+	UpHistory             []float32
+	DownHistory           []float32
+	TrafficVer            uint32
+	MemoryInuse           int64
+	TotalUp               int64
+	TotalDown             int64
+	Proxies               map[string]mihomo.Proxy
+	ProxyGroups           []ProxyGroupView
+	Rules                 []mihomo.Rule
+	ProxyProviders        []mihomo.ProxyProvider
+	RuleProviders         []mihomo.RuleProvider
+	GeoResources          []geodata.ResourceStatus
+	ActiveConns           []mihomo.Connection
+	ClosedConns           []mihomo.Connection
+	Logs                  []mihomo.LogEntry
+	LogsPaused            bool
+	TestingGroup          string
+	TestingProxy          string
+	FlushingFakeIP        bool
+	UpdatingGeo           bool
+	RefreshingResources   bool
+	UpdatingProxyProvider map[string]bool
+	UpdatingRuleProvider  map[string]bool
+	BusyProfileID         string
+	BusyProfiles          map[string]bool
+	BusyOverrides         map[string]bool
+	BusyCore              bool
+	InstalledCores        []mihomo.InstalledCore
+	CoreReleases          map[mihomo.CoreChannel]*mihomo.ReleaseInfo
+	CoreReleaseErrors     map[mihomo.CoreChannel]string
+	CheckingCoreRelease   map[mihomo.CoreChannel]bool
+	DownloadingCore       bool
+	DownloadingChannel    mihomo.CoreChannel
+	CoreDownloadProgress  mihomo.DownloadProgress
+	SwitchingCorePath     string
+	ConfigRev             uint64
 
 	testingGroupSession   uint64
 	testingProxySession   uint64
 	flushingFakeIPSession uint64
+	updatingGeoSession    uint64
+	refreshingResSession  uint64
 
 	// --- Background-to-UI inbox (protected by mu) ---
-	mu                 sync.Mutex
-	proxyStatus        SysProxyStatus
-	tunLastError       string
-	inFlightProfiles   map[string]struct{}
-	inFlightOverrides  map[string]struct{}
-	schedulerStop      chan struct{}
-	schedulerDone      chan struct{}
-	streamSession      uint64
-	streamCancel       context.CancelFunc
-	streamCtx          context.Context
-	streamClient       *mihomo.Client
-	refreshCancel      context.CancelFunc
-	inResetCore        bool
-	dirtyCfg           bool
-	inCoreStatus       *mihomo.StatusSnapshot
-	inCoreConfig       *mihomo.CoreConfig
-	inProfileApply     *ProfileApplySnapshot
-	inTraffic          []mihomo.TrafficSample
-	inMemory           *mihomo.MemorySample
-	inProxies          map[string]mihomo.Proxy
-	inRules            []mihomo.Rule
-	inConns            *mihomo.ConnectionsSnapshot
-	inLogs             []mihomo.LogEntry
-	inToasts           []ToastMsg
-	inClearBusy        bool
-	inDirtyBusy        bool
-	inDirtyOvBusy      bool
-	inBusyCore         *bool
-	inTestingGrp       bool
-	inTestingPrx       bool
-	inClearFlushFakeIP bool
-	onStatusReady      func()
+	mu                     sync.Mutex
+	proxyStatus            SysProxyStatus
+	tunLastError           string
+	inFlightProfiles       map[string]struct{}
+	inFlightOverrides      map[string]struct{}
+	inFlightProxyProviders map[string]struct{}
+	inFlightRuleProviders  map[string]struct{}
+	inFlightCoreReleases   map[mihomo.CoreChannel]struct{}
+	schedulerStop          chan struct{}
+	schedulerDone          chan struct{}
+	streamSession          uint64
+	streamCancel           context.CancelFunc
+	streamCtx              context.Context
+	streamClient           *mihomo.Client
+	refreshCancel          context.CancelFunc
+	inResetCore            bool
+	dirtyCfg               bool
+	inCoreStatus           *mihomo.StatusSnapshot
+	inCoreConfig           *mihomo.CoreConfig
+	inProfileApply         *ProfileApplySnapshot
+	inTraffic              []mihomo.TrafficSample
+	inMemory               *mihomo.MemorySample
+	inProxies              map[string]mihomo.Proxy
+	inRules                []mihomo.Rule
+	inProxyProviders       []mihomo.ProxyProvider
+	inHasProxyProviders    bool
+	inRuleProviders        []mihomo.RuleProvider
+	inHasRuleProviders     bool
+	inGeoResources         []geodata.ResourceStatus
+	inHasGeoResources      bool
+	inConns                *mihomo.ConnectionsSnapshot
+	inLogs                 []mihomo.LogEntry
+	inToasts               []ToastMsg
+	inClearBusy            bool
+	inDirtyBusy            bool
+	inDirtyOvBusy          bool
+	inDirtyProxyProvBusy   bool
+	inDirtyRuleProvBusy    bool
+	inDirtyCoreReleaseBusy bool
+	inBusyCore             *bool
+	inInstalledCores       []mihomo.InstalledCore
+	inHasInstalledCores    bool
+	inCoreReleases         []coreReleaseUpdate
+	inCoreDownload         *coreDownloadSnapshot
+	inSwitchingCorePath    *string
+	inTestingGrp           bool
+	inTestingPrx           bool
+	inClearFlushFakeIP     bool
+	inClearUpdatingGeo     bool
+	inClearRefreshingRes   bool
+	onStatusReady          func()
 }
 
 // New creates an AppState wired to the given Store, Platform, and Invalidator.
@@ -155,18 +195,27 @@ func newAppState(store *config.Store, platform sys.Platform, inv *app.Invalidato
 	downHist := make([]float32, TrafficHistoryLen)
 
 	s := &AppState{
-		Store:             store,
-		Platform:          platform,
-		Inv:               inv,
-		preview:           preview,
-		Cfg:               cfg,
-		UpHistory:         upHist,
-		DownHistory:       downHist,
-		Proxies:           map[string]mihomo.Proxy{},
-		BusyProfiles:      map[string]bool{},
-		BusyOverrides:     map[string]bool{},
-		inFlightProfiles:  map[string]struct{}{},
-		inFlightOverrides: map[string]struct{}{},
+		Store:                  store,
+		Platform:               platform,
+		Inv:                    inv,
+		coreReleaseClient:      mihomo.DefaultReleaseClient(),
+		preview:                preview,
+		Cfg:                    cfg,
+		UpHistory:              upHist,
+		DownHistory:            downHist,
+		Proxies:                map[string]mihomo.Proxy{},
+		UpdatingProxyProvider:  map[string]bool{},
+		UpdatingRuleProvider:   map[string]bool{},
+		BusyProfiles:           map[string]bool{},
+		BusyOverrides:          map[string]bool{},
+		CoreReleases:           map[mihomo.CoreChannel]*mihomo.ReleaseInfo{},
+		CoreReleaseErrors:      map[mihomo.CoreChannel]string{},
+		CheckingCoreRelease:    map[mihomo.CoreChannel]bool{},
+		inFlightProfiles:       map[string]struct{}{},
+		inFlightOverrides:      map[string]struct{}{},
+		inFlightProxyProviders: map[string]struct{}{},
+		inFlightRuleProviders:  map[string]struct{}{},
+		inFlightCoreReleases:   map[mihomo.CoreChannel]struct{}{},
 	}
 	s.manager = mihomo.NewManager(func(line string) {
 		s.pushLog(mihomo.LogEntry{
@@ -204,6 +253,8 @@ func newAppState(store *config.Store, platform sys.Platform, inv *app.Invalidato
 		}
 	}
 	s.CoreStatus = s.manager.Status()
+	s.GeoResources = geodata.InspectStatus(store.WorkDir())
+	s.InstalledCores = mihomo.ListInstalledCores(store.CoresDir(), s.Cfg.Core.BinaryPath)
 	return s
 }
 
@@ -257,6 +308,15 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	s.inProxies = nil
 	rules := s.inRules
 	s.inRules = nil
+	hasProxyProviders := s.inHasProxyProviders
+	proxyProviders := s.inProxyProviders
+	s.inProxyProviders, s.inHasProxyProviders = nil, false
+	hasRuleProviders := s.inHasRuleProviders
+	ruleProviders := s.inRuleProviders
+	s.inRuleProviders, s.inHasRuleProviders = nil, false
+	hasGeoResources := s.inHasGeoResources
+	geoResources := s.inGeoResources
+	s.inGeoResources, s.inHasGeoResources = nil, false
 	conns := s.inConns
 	s.inConns = nil
 	logs := s.inLogs
@@ -269,12 +329,31 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	s.inDirtyBusy = false
 	dirtyOvBusy := s.inDirtyOvBusy
 	s.inDirtyOvBusy = false
+	dirtyProxyProvBusy := s.inDirtyProxyProvBusy
+	s.inDirtyProxyProvBusy = false
+	dirtyRuleProvBusy := s.inDirtyRuleProvBusy
+	s.inDirtyRuleProvBusy = false
+	dirtyCoreReleaseBusy := s.inDirtyCoreReleaseBusy
+	s.inDirtyCoreReleaseBusy = false
 	busyCore := s.inBusyCore
 	s.inBusyCore = nil
+	hasInstalledCores := s.inHasInstalledCores
+	installedCores := s.inInstalledCores
+	s.inInstalledCores, s.inHasInstalledCores = nil, false
+	coreReleases := s.inCoreReleases
+	s.inCoreReleases = nil
+	coreDownload := s.inCoreDownload
+	s.inCoreDownload = nil
+	switchingCorePath := s.inSwitchingCorePath
+	s.inSwitchingCorePath = nil
 	clearGroupDelay, clearProxyDelay := s.inTestingGrp, s.inTestingPrx
 	s.inTestingGrp, s.inTestingPrx = false, false
 	clearFlushFakeIP := s.inClearFlushFakeIP
 	s.inClearFlushFakeIP = false
+	clearUpdatingGeo := s.inClearUpdatingGeo
+	s.inClearUpdatingGeo = false
+	clearRefreshingRes := s.inClearRefreshingRes
+	s.inClearRefreshingRes = false
 	var busySnapshot map[string]bool
 	if dirtyBusy || clearBusy {
 		busySnapshot = make(map[string]bool, len(s.inFlightProfiles))
@@ -289,6 +368,27 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 			busyOvSnapshot[id] = true
 		}
 	}
+	var busyProxyProvSnapshot map[string]bool
+	if dirtyProxyProvBusy {
+		busyProxyProvSnapshot = make(map[string]bool, len(s.inFlightProxyProviders))
+		for name := range s.inFlightProxyProviders {
+			busyProxyProvSnapshot[name] = true
+		}
+	}
+	var busyRuleProvSnapshot map[string]bool
+	if dirtyRuleProvBusy {
+		busyRuleProvSnapshot = make(map[string]bool, len(s.inFlightRuleProviders))
+		for name := range s.inFlightRuleProviders {
+			busyRuleProvSnapshot[name] = true
+		}
+	}
+	var busyCoreReleaseSnapshot map[mihomo.CoreChannel]bool
+	if dirtyCoreReleaseBusy {
+		busyCoreReleaseSnapshot = make(map[mihomo.CoreChannel]bool, len(s.inFlightCoreReleases))
+		for ch := range s.inFlightCoreReleases {
+			busyCoreReleaseSnapshot[ch] = true
+		}
+	}
 	streamSession := s.streamSession
 	s.mu.Unlock()
 
@@ -297,6 +397,35 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	}
 	if busyOvSnapshot != nil {
 		s.BusyOverrides = busyOvSnapshot
+	}
+	if busyProxyProvSnapshot != nil {
+		s.UpdatingProxyProvider = busyProxyProvSnapshot
+	}
+	if busyRuleProvSnapshot != nil {
+		s.UpdatingRuleProvider = busyRuleProvSnapshot
+	}
+	if busyCoreReleaseSnapshot != nil {
+		s.CheckingCoreRelease = busyCoreReleaseSnapshot
+	}
+	if hasInstalledCores {
+		s.InstalledCores = installedCores
+	}
+	for _, upd := range coreReleases {
+		if upd.info != nil {
+			cp := *upd.info
+			s.CoreReleases[upd.channel] = &cp
+			delete(s.CoreReleaseErrors, upd.channel)
+		} else if upd.err != "" {
+			s.CoreReleaseErrors[upd.channel] = upd.err
+		}
+	}
+	if coreDownload != nil {
+		s.DownloadingCore = coreDownload.active
+		s.DownloadingChannel = coreDownload.channel
+		s.CoreDownloadProgress = coreDownload.progress
+	}
+	if switchingCorePath != nil {
+		s.SwitchingCorePath = *switchingCorePath
 	}
 	if dirtyCfg {
 		s.Cfg = s.Store.Config()
@@ -323,6 +452,12 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	if clearFlushFakeIP || s.flushingFakeIPSession != streamSession {
 		s.FlushingFakeIP, s.flushingFakeIPSession = false, 0
 	}
+	if clearUpdatingGeo || s.updatingGeoSession != streamSession {
+		s.UpdatingGeo, s.updatingGeoSession = false, 0
+	}
+	if clearRefreshingRes || s.refreshingResSession != streamSession {
+		s.RefreshingResources, s.refreshingResSession = false, 0
+	}
 	if coreStatus != nil {
 		s.CoreStatus = *coreStatus
 	}
@@ -336,6 +471,9 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 		clear(s.DownHistory)
 		s.TrafficVer++
 		s.Proxies, s.ProxyGroups, s.Rules = nil, nil, nil
+		s.ProxyProviders, s.RuleProviders = nil, nil
+		s.UpdatingProxyProvider = map[string]bool{}
+		s.UpdatingRuleProvider = map[string]bool{}
 		s.ActiveConns, s.ClosedConns = nil, nil
 	}
 	if coreConfig != nil {
@@ -364,6 +502,15 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	}
 	if rules != nil {
 		s.Rules = rules
+	}
+	if hasProxyProviders {
+		s.ProxyProviders = proxyProviders
+	}
+	if hasRuleProviders {
+		s.RuleProviders = ruleProviders
+	}
+	if hasGeoResources {
+		s.GeoResources = geoResources
 	}
 	if conns != nil {
 		s.updateConnections(*conns)
@@ -416,7 +563,13 @@ func (s *AppState) StopStreams() {
 	s.streamSession++
 	s.inResetCore = true
 	s.inTestingGrp, s.inTestingPrx, s.inClearFlushFakeIP = false, false, false
+	s.inClearUpdatingGeo, s.inClearRefreshingRes = false, false
+	clear(s.inFlightProxyProviders)
+	clear(s.inFlightRuleProviders)
+	s.inDirtyProxyProvBusy, s.inDirtyRuleProvBusy = true, true
 	s.inCoreConfig, s.inTraffic, s.inMemory, s.inProxies, s.inRules, s.inConns = nil, nil, nil, nil, nil, nil
+	s.inProxyProviders, s.inHasProxyProviders = nil, false
+	s.inRuleProviders, s.inHasRuleProviders = nil, false
 }
 
 // StartStreams opens resilient WebSocket loops for /traffic, /memory, /connections, and /logs.
@@ -532,6 +685,9 @@ func (s *AppState) refreshAllLocked(checkedConfig *mihomo.CoreConfig) {
 		}
 		proxies, proxyErr := cli.Proxies(ctx)
 		rules, rulesErr := cli.Rules(ctx)
+		rawProxyProvs, proxyProvErr := cli.ProxyProviders(ctx)
+		rawRuleProvs, ruleProvErr := cli.RuleProviders(ctx)
+		geoStatus := geodata.InspectStatus(s.Store.WorkDir())
 		s.mu.Lock()
 		// A request deadline can leave partial results; superseding or stopping cannot.
 		if refreshCtx.Err() != nil {
@@ -547,6 +703,16 @@ func (s *AppState) refreshAllLocked(checkedConfig *mihomo.CoreConfig) {
 		if rulesErr == nil {
 			s.inRules = rules
 		}
+		if proxyProvErr == nil {
+			s.inProxyProviders = normalizeProxyProviders(rawProxyProvs)
+			s.inHasProxyProviders = true
+		}
+		if ruleProvErr == nil {
+			s.inRuleProviders = normalizeRuleProviders(rawRuleProvs)
+			s.inHasRuleProviders = true
+		}
+		s.inGeoResources = geoStatus
+		s.inHasGeoResources = true
 		s.mu.Unlock()
 		s.wake()
 	}()

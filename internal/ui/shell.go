@@ -202,11 +202,11 @@ func (m *Model) sidebar(c ui.C) {
 
 		// Scrollable 2-column Sparkle feature card grid (drag cards to reorder)
 		clear(m.siderCardIDs)
-		ui.Scroll(c).Grow(1).FillWidth().Gap(8).Scrollbars().Children(func() {
+		ui.Scroll(c).Grow(1).FillWidth().Gap(6).Scrollbars().Children(func() {
 			order := m.App.Cfg.VisibleSiderCards()
 			for i := 0; i < len(order); i += 2 {
 				rowKey := fmt.Sprintf("sider-row-%d", i)
-				ui.Row(c.Key(rowKey)).FillWidth().Gap(8).Children(func() {
+				ui.Row(c.Key(rowKey)).FillWidth().Gap(6).Children(func() {
 					m.siderCard(c, order[i])
 					if i+1 < len(order) {
 						m.siderCard(c, order[i+1])
@@ -270,9 +270,9 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 	card := ui.Column(c.Key("card-"+string(id))).
 		Grow(1).
 		Basis(0).
-		Height(94).
-		Pad(10).
-		Gap(4).
+		Height(78).
+		Pad(8).
+		Gap(2).
 		Radius(12).
 		Background(bg).
 		Border(1, borderCol).
@@ -282,9 +282,9 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 		DragSource(&m.SiderDrag).
 		DropTarget(&m.SiderDrag, m.acceptSiderDrop, m.handleSiderDrop).
 		Children(func() {
-			ui.Row(c).FillWidth().Height(26).Items(ui.Center).Children(func() {
-				ui.Row(c).Size(26, 26).Radius(7).Background(iconBg).Center().Children(func() {
-					ui.Icon(c, icon).Size(14, 14).Color(iconCol)
+			ui.Row(c).FillWidth().Height(24).Items(ui.Center).Children(func() {
+				ui.Row(c).Size(24, 24).Radius(6).Background(iconBg).Center().Children(func() {
+					ui.Icon(c, icon).Size(13, 13).Color(iconCol)
 				})
 				ui.Spacer(c)
 				if id == config.PageSysProxy {
@@ -376,6 +376,8 @@ func (m *Model) siderCardInfo(id config.PageID) (title, sub string, icon gfx.Ico
 		return "代理组", sub, IconProxy, accentOn
 	case config.PageRules:
 		return "分流规则", fmt.Sprintf("%d 条规则", len(m.App.Rules)), IconRules, false
+	case config.PageResources:
+		return "外部资源", m.resourcesSummary(), IconResources, len(m.App.ProxyProviders)+len(m.App.RuleProviders) > 0
 	case config.PageConnections:
 		return "连接", fmt.Sprintf("%d 个活动", len(m.App.ActiveConns)), IconActivity, len(m.App.ActiveConns) > 0
 	case config.PageLogs:
@@ -424,6 +426,8 @@ func (m *Model) mainContent(c ui.C) {
 			m.pageConnections(c)
 		case config.PageRules:
 			m.pageRules(c)
+		case config.PageResources:
+			m.pageResources(c)
 		case config.PageLogs:
 			m.pageLogs(c)
 		case config.PageSysProxy:

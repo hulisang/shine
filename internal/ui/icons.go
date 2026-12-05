@@ -209,6 +209,12 @@ var (
 		gfx.MoveTo(4, 17), gfx.LineTo(4, 20), gfx.LineTo(20, 20), gfx.LineTo(20, 17),
 	)
 
+	IconDownload = strokeIcon(
+		gfx.MoveTo(12, 4), gfx.LineTo(12, 16),
+		gfx.MoveTo(7, 11), gfx.LineTo(12, 16), gfx.LineTo(17, 11),
+		gfx.MoveTo(4, 17), gfx.LineTo(4, 20), gfx.LineTo(20, 20), gfx.LineTo(20, 17),
+	)
+
 	IconOverride = strokeIcon(
 		gfx.MoveTo(12, 3), gfx.LineTo(21, 8), gfx.LineTo(12, 13), gfx.LineTo(3, 8), gfx.ClosePath(),
 		gfx.MoveTo(3, 12.5), gfx.LineTo(12, 17.5), gfx.LineTo(21, 12.5),
@@ -223,5 +229,20 @@ var (
 	IconArrowDown = strokeIcon(
 		gfx.MoveTo(12, 5), gfx.LineTo(12, 19),
 		gfx.MoveTo(6, 13), gfx.LineTo(12, 19), gfx.LineTo(18, 13),
+	)
+
+	IconResources = strokeIcon(
+		gfx.MoveTo(4, 6),
+		gfx.CubicTo(4, 4.3, 7.6, 3, 12, 3),
+		gfx.CubicTo(16.4, 3, 20, 4.3, 20, 6),
+		gfx.CubicTo(20, 7.7, 16.4, 9, 12, 9),
+		gfx.CubicTo(7.6, 9, 4, 7.7, 4, 6),
+		gfx.MoveTo(4, 6), gfx.LineTo(4, 18),
+		gfx.CubicTo(4, 19.7, 7.6, 21, 12, 21),
+		gfx.CubicTo(16.4, 21, 20, 19.7, 20, 18),
+		gfx.LineTo(20, 6),
+		gfx.MoveTo(4, 12),
+		gfx.CubicTo(4, 13.7, 7.6, 15, 12, 15),
+		gfx.CubicTo(16.4, 15, 20, 13.7, 20, 12),
 	)
 )

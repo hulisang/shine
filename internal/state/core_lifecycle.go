@@ -278,6 +278,7 @@ func (s *AppState) detachCoreLocked() error {
 // Shutdown fences queued starts and restores the OS proxy without changing the user's preference.
 func (s *AppState) Shutdown() {
 	s.stopProfileScheduler()
+	downloadTask := s.cancelCoreDownloadAndTakeTask()
 	s.lifecycleMu.Lock()
 	if done := s.shutdownDone; done != nil {
 		s.lifecycleMu.Unlock()
@@ -295,6 +296,9 @@ func (s *AppState) Shutdown() {
 		log.Printf("shine: system proxy on quit: %v", err)
 	}
 	s.lifecycleMu.Unlock()
+	if downloadTask != nil {
+		<-downloadTask
+	}
 	if task != nil {
 		<-task
 	}

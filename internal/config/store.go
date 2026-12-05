@@ -23,6 +23,7 @@ const (
 	PageOverrides   PageID = "overrides"
 	PageConnections PageID = "connections"
 	PageRules       PageID = "rules"
+	PageResources   PageID = "resources"
 	PageLogs        PageID = "logs"
 	PageSysProxy    PageID = "sysproxy"
 	PageTUN         PageID = "tun"
@@ -51,6 +52,7 @@ func DefaultSiderCards() []PageID {
 		PageOverrides,
 		PageProxies,
 		PageRules,
+		PageResources,
 		PageConnections,
 		PageLogs,
 		PageDNS,

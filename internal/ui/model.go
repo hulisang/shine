@@ -111,11 +111,13 @@ type Model struct {
 	SysProxyBypass string
 
 	// Mihomo Core page draft fields
-	CoreBinPath    string
-	CoreController string
-	CoreSecret     string
-	CoreMixedPort  string
-	CoreDelayURL   string
+	CoreChannel       mihomo.CoreChannel
+	CoreBinPath       string
+	syncedCoreBinPath string
+	CoreController    string
+	CoreSecret        string
+	CoreMixedPort     string
+	CoreDelayURL      string
 
 	// DNS page draft fields
 	DNSControl           bool
@@ -165,7 +167,9 @@ func NewModel(appState *state.AppState) *Model {
 		LogLevel:             "全部",
 		SysProxyHost:         cfg.SysProxy.Host,
 		SysProxyBypass:       strings.Join(cfg.SysProxy.Bypass, "\n"),
+		CoreChannel:          mihomo.ChannelStable,
 		CoreBinPath:          cfg.Core.BinaryPath,
+		syncedCoreBinPath:    cfg.Core.BinaryPath,
 		CoreController:       cfg.Core.ControllerAddr,
 		CoreSecret:           cfg.Core.Secret,
 		CoreMixedPort:        strconv.Itoa(cfg.Core.MixedPort),
@@ -255,6 +259,10 @@ func parseHostsMap(raw string) map[string]string {
 // OnWake drains background AppState inbox updates on the window thread before repaint.
 func (m *Model) OnWake() {
 	m.App.Drain(&m.Toaster)
+	if m.App.Cfg.Core.BinaryPath != m.syncedCoreBinPath {
+		m.CoreBinPath = m.App.Cfg.Core.BinaryPath
+		m.syncedCoreBinPath = m.App.Cfg.Core.BinaryPath
+	}
 	m.syncTrafficChart()
 }
 
