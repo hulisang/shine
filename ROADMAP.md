@@ -197,9 +197,9 @@
 - [x] **内核运维**：补独立 HTTP / SOCKS / Redir / TProxy 端口、`bind-address`、认证凭据、定时内存回收、可选崩溃自动重启。重启复用 Phase 1 的进程状态与代理恢复逻辑，避免持续失败时反复接管系统代理。
   - [x] **实现与自动化/无头回归（2026-12-05，`2dc9ab7`）**：在「内核设置」页与 Layer 4 合并中补齐独立 HTTP / SOCKS / Redir / TProxy 端口、`bind-address` 与 `authentication`（支持 `user:pass` 格式校验、留空继承与填 `0` 显式禁用，生效配置预览默认遮盖凭据）；补齐手动与定时 `PUT /debug/gc` 内存回收及可选崩溃自动重启（复用 Phase 1 进程生命周期与系统代理恢复，启动失败不接管代理，短时连续崩溃延迟代理接管直到稳定窗口通过，达上限自动熔断）。单测与 `-tags vivahead` 深浅色检查均通过。
   - [x] **Windows 沙箱实机与真实内核验收（2026-12-05，Windows Sandbox `26100` + 官方 Mihomo `v1.19.34`）**：原生窗口保存独立 HTTP `7891`、SOCKS `7892`、`bind-address: 127.0.0.1` 与认证凭据 `shineuser:shinepass` 后热重载至真实 Mihomo，`/configs` 确认生效且直连 `127.0.0.1:7891` 未认证返回 `HTTP 407`；确认 Mihomo 需在 `log-level: debug` 启动时才挂载 `PUT /debug/gc`，据此补充了 404 提示并在 `debug` 重启后实测「立即回收内存」返回成功；开启崩溃自动重启并启用系统代理（WinINet `ProxyEnable=1`）后强杀真实 `mihomo` 进程（PID `8596`），实测 1s 退避自动拉起新进程（PID `8532`）并恢复系统代理，正常关闭窗口后内核退出且 WinINet 恢复为 `0`。
-- [ ] **连接与系统代理**：连接表头按下载量、上传量、实时速率、连接时长、主机名排序，显示单连接实时速率；PAC 脚本模式与本地 PAC HTTP 服务复用 Phase 1 的系统代理恢复逻辑，验收手动/PAC 模式切换与服务停止后的恢复。
+- [x] **连接与系统代理**：连接表头按下载量、上传量、实时速率、连接时长、主机名排序，显示单连接实时速率；PAC 脚本模式与本地 PAC HTTP 服务复用 Phase 1 的系统代理恢复逻辑，验收手动/PAC 模式切换与服务停止后的恢复。
   - [x] **实现与自动化/无头回归（2026-12-06，`b8a6b52`）**：连接页新增「速率」列与详情抽屉单连接实时上下行速率，主机/速率/下载/上传/时长表头支持点击升降序排序并适配窄宽窗口布局；系统代理将 `AutoConfigURL` 纳入 Phase 1 四键日志、文件锁与外部冲突恢复控制器（兼容旧 v1 日志升级恢复），新增仅监听 `127.0.0.1` 的本地 PAC HTTP 服务（支持绕过列表自动生成与自定义模板占位符），切回手动模式、停止内核或 PAC 服务意外停止时均自动恢复原系统代理。`go vet ./...`、`viva vet`、全量 `go test -count=1 ./...` 及 `-tags vivahead` 深浅色检查通过。
-  - [ ] **Windows 沙箱实机补验**：待在 Windows 沙箱实测真实 WinINet 注册表 `AutoConfigURL` / `ProxyEnable` 手动与 PAC 模式热切换及服务停止恢复，以及真实流量下单连接速率与排序表现。
+  - [x] **Windows 沙箱实机验收（2026-12-06，Windows Sandbox `26100` + 官方 Mihomo `v1.19.34`）**：实测真实 WinINet 注册表在手动代理（`ProxyEnable=1`、`ProxyServer=127.0.0.1:7890`、无 `AutoConfigURL`）与 PAC 模式（`ProxyEnable=0`、`AutoConfigURL=http://127.0.0.1:<port>/proxy.pac?v=1`、HTTP 200 可达）间热切换，切回手动后旧 PAC 服务立即关闭；PAC 模式下停止内核实测 WinINet 恢复为 `ProxyEnable=0` 且 `AutoConfigURL` 清除、PAC 服务关闭，重启内核后 PAC 自动重新生效；连接页实测 3 条真实代理连接展示、表头排序（`速率 ↓` 等）与详情抽屉实时速率字段（沙箱内 PowerShell 回调流未产出非零下载字节，非零单连接速率与排序数值由单元测试覆盖）。
 
 ## Phase 4：桌面打磨、分平台发布与备份
 
