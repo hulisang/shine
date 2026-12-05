@@ -4,7 +4,7 @@
 >
 > **架构基线**：Windows 优先。托管模式由 Shine 管理独立 sidecar，控制器支持 Windows Named Pipe 和 TCP HTTP/WS；外部模式通过 HTTP/WS 连接已有控制器，不负责其进程生命周期。为 macOS/Linux 保留 `internal/sys` 接口和 Unix Socket 客户端支持。
 >
-> **最后更新**：2026-11-30
+> **最后更新**：2026-12-05
 
 ## 里程碑与依赖
 
@@ -12,10 +12,10 @@
 | :--- | :--- | :--- |
 | **Phase 1** | Windows MVP：导入订阅、启动内核、切换节点、接管并恢复系统代理 | **已完成（2026-11-26）**。1.2–1.4 自动化回归、Windows 原生实机验收及便携测试包闭环均已通过。 |
 | **Phase 2** | 配置合并规则、侧边栏/代理/订阅体验、DNS、Sniffer、Windows TUN | **已完成（2026-11-30）**。2.1–2.3 已通过，2.4 按 Windows 宿主机隔离实测与 Windows Sandbox 原生补验的分轮证据通过，含三个 TUN 栈、侧边栏开关、系统 DNS、UAC 和故障恢复。 |
-| **Phase 3** | Override、资源管理、内核版本切换、连接排序、PAC | **待开始**。复用 Phase 2 的配置合并规则与 Phase 1 的进程、系统代理恢复机制。 |
+| **Phase 3** | Override、资源管理、内核版本切换、连接排序、PAC | **进行中（2026-12-05）**。Viva 已升至 `v0.6.12`（`026eea6`）；Override 管理与生效配置对比已完成实现与自动化/无头回归（`80a085d`），待实机与真实内核补验。 |
 | **Phase 4** | Windows 桌面打磨、正式分发与更新、macOS/Linux、WebDAV | **待开始**。按平台分别验收，不阻塞 Windows 测试包。 |
 
-**当前优先级**：进入 Phase 3，先补齐 Override 管理并验证实际生效配置。
+**当前优先级**：完成 Override 的真实内核与 Windows 原生窗口补验，随后推进 Phase 3 的 Resources 管理。
 
 ## Phase 1：Windows MVP 与实机验收
 
@@ -186,6 +186,8 @@
 ## Phase 3：进阶定制、资源管理与内核运维
 
 - [ ] **Override**：新建/导入 YAML 覆写，可全局生效或绑定订阅，支持排序；直接复用 2.1 规则。显示实际送给内核的生效配置与差异（Viva `ui/codeeditor.DiffView`），默认遮盖控制器密钥和代理凭据。
+  - [x] **实现与自动化/无头回归（2026-12-05，`80a085d`，Viva `v0.6.12`）**：补齐 Clash Party 兼容的 YAML 覆写语法（`key!` 强制覆盖、`+key`/`key+` 列表前后插入、`<key>` 字面键名与 `null` 删除）、远程 URL/本地文件/拖入导入（默认不全局启用）、全局及订阅级覆写绑定与上下排序，以及基于 `codeeditor.DiffView` 的并排/统一生效配置差异视图（默认遮盖控制器 `secret`、认证、节点密码/UUID 与 provider 凭据）。同期修复了 Viva `codeeditor.View` 双 Hit 导致的输入行重影、多行输入失效、无光标及无法拖选复制注释问题。`go vet ./...`、`go vet -tags vivadev ./...`、`viva vet`、全量 `go test -count=1 ./...` 及 `-tags vivahead` 深浅色布局与命名检查均通过。
+  - [ ] **实机与真实内核补验**：待在 Windows 原生 GPU 窗口配合真实 Mihomo 内核验证文件对话框导入导出、中文 IME 编辑，以及覆写增删改排后的真实控制器重载生效。
 - [ ] **Resources**：展示 Proxy Providers 与 Rule Providers、节点/规则数和更新时间，支持单项刷新（`/providers/proxies`、`/providers/rules`）。GeoIP / GeoSite / GeoLite / ASN 的状态单独获取和展示；`POST /configs/geo` 只触发更新，不能当作状态查询。
 - [ ] **内核下载与切换**：先支持 GitHub Release，Alpha 显式选择。按平台与架构匹配产物，从上游发布元数据获取 SHA-256，缺失或不匹配时不启用。下载与生效分开；新内核通过真实控制器就绪检查后才提交切换，失败时保留或回退旧内核及配置。验收覆盖校验失败、下载中断和新内核起不来。
 - [ ] **内核运维**：补独立 HTTP / SOCKS / Redir / TProxy 端口、`bind-address`、认证凭据、定时内存回收、可选崩溃自动重启。重启复用 Phase 1 的进程状态与代理恢复逻辑，避免持续失败时反复接管系统代理。
