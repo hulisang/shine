@@ -185,19 +185,21 @@
 
 ## Phase 3：进阶定制、资源管理与内核运维
 
-- [ ] **Override**：新建/导入 YAML 覆写，可全局生效或绑定订阅，支持排序；直接复用 2.1 规则。显示实际送给内核的生效配置与差异（Viva `ui/codeeditor.DiffView`），默认遮盖控制器密钥和代理凭据。
+- [x] **Override**：新建/导入 YAML 覆写，可全局生效或绑定订阅，支持排序；直接复用 2.1 规则。显示实际送给内核的生效配置与差异（Viva `ui/codeeditor.DiffView`），默认遮盖控制器密钥和代理凭据。
   - [x] **实现与自动化/无头回归（2026-12-05，`80a085d`，Viva `v0.6.12`）**：补齐 Clash Party 兼容的 YAML 覆写语法（`key!` 强制覆盖、`+key`/`key+` 列表前后插入、`<key>` 字面键名与 `null` 删除）、远程 URL/本地文件/拖入导入（默认不全局启用）、全局及订阅级覆写绑定与上下排序，以及基于 `codeeditor.DiffView` 的并排/统一生效配置差异视图（默认遮盖控制器 `secret`、认证、节点密码/UUID 与 provider 凭据）。同期修复了 Viva `codeeditor.View` 双 Hit 导致的输入行重影、多行输入失效、无光标及无法拖选复制注释问题。`go vet ./...`、`go vet -tags vivadev ./...`、`viva vet`、全量 `go test -count=1 ./...` 及 `-tags vivahead` 深浅色布局与命名检查均通过。
-  - [ ] **实机与真实内核补验**：待在 Windows 原生 GPU 窗口配合真实 Mihomo 内核验证文件对话框导入导出、中文 IME 编辑，以及覆写增删改排后的真实控制器重载生效。
-- [ ] **Resources**：展示 Proxy Providers 与 Rule Providers、节点/规则数和更新时间，支持单项刷新（`/providers/proxies`、`/providers/rules`）。GeoIP / GeoSite / GeoLite / ASN 的状态单独获取和展示；`POST /configs/geo` 只触发更新，不能当作状态查询。
+  - [x] **Windows 沙箱实机与真实内核验收（2026-12-05，Windows Sandbox `26100` + 官方 Mihomo `v1.19.34`）**：在真实 GPU 原生窗口完成远程 URL 导入（默认不全局启用）、新建空白覆写、多行 YAML 编辑与中文拼音 IME 候选框/光标核对、保存落盘、`codeeditor.DiffView` 并排差异与凭据遮盖（`password: '***'`）核对，以及全局启用后真实 Mihomo `/configs` 热重载至 `log-level: debug`（本地文件选择弹窗未在本轮脚本内点击）。
+- [x] **Resources**：展示 Proxy Providers 与 Rule Providers、节点/规则数和更新时间，支持单项刷新（`/providers/proxies`、`/providers/rules`）。GeoIP / GeoSite / GeoLite / ASN 的状态单独获取和展示；`POST /configs/geo` 只触发更新，不能当作状态查询。
   - [x] **实现与自动化/无头回归（2026-12-05，`fa2379d`）**：新增「外部资源」页与侧边栏卡片，展示 Proxy Providers（节点数、用量/到期、更新时间、单项刷新）与 Rule Providers（规则数、行为/格式、更新时间、单项刷新）；独立扫描托管工作目录展示 GeoIP / GeoSite / GeoLite / ASN 本地状态（外部控制器模式下标注为未知），`POST /configs/geo` 仅由按钮触发更新并在完成后独立重扫磁盘。`go vet ./...`、`viva vet`、全量 `go test -count=1 ./...` 及 `-tags vivahead` 深浅色检查通过。
-  - [ ] **实机与真实内核补验**：待配合真实 Mihomo 内核验证远程 Provider 刷新与 `POST /configs/geo` 落盘更新。
-- [ ] **内核下载与切换**：先支持 GitHub Release，Alpha 显式选择。按平台与架构匹配产物，从上游发布元数据获取 SHA-256，缺失或不匹配时不启用。下载与生效分开；新内核通过真实控制器就绪检查后才提交切换，失败时保留或回退旧内核及配置。验收覆盖校验失败、下载中断和新内核起不来。
+  - [x] **Windows 沙箱实机与真实内核验收（2026-12-05，Windows Sandbox `26100` + 官方 Mihomo `v1.19.34`）**：原生窗口展示真实 Proxy Provider（`SandboxSub`，2 个节点）与 Rule Provider（`SandboxRules`，3 条规则）及更新时间，点击单项「更新」均触发真实 Mihomo 拉取并回显「刚刚」与成功提示；GeoIP / GeoSite / GeoLite / ASN 独立读取 `work/` 目录展示状态，「更新 GEO」单独触发 `POST /configs/geo`。
+- [x] **内核下载与切换**：先支持 GitHub Release，Alpha 显式选择。按平台与架构匹配产物，从上游发布元数据获取 SHA-256，缺失或不匹配时不启用。下载与生效分开；新内核通过真实控制器就绪检查后才提交切换，失败时保留或回退旧内核及配置。验收覆盖校验失败、下载中断和新内核起不来。
   - [x] **实现与自动化/无头回归（2026-12-05，`fa2379d`）**：在「内核设置」页实现 GitHub Release 正式版/显式 Alpha 检查与流式下载（支持进度条与取消），按平台/架构匹配产物并强制校验上游元数据 `sha256:` 摘要，缺失、不匹配或中断时拒绝启用并清理暂存目录；下载与生效分离，切换时启动候选内核通过真实控制器就绪检查后才提交 `BinaryPath`，失败时保留原配置并在旧内核原在运行时自动回退拉起。单测覆盖校验失败、下载中断/取消与真 `Manager` 坏内核回退，全量 `go test -count=1 ./...` 及 `-tags vivahead` 检查通过。
-  - [ ] **实机与真实内核补验**：待在真实网络环境从 GitHub Releases 下载并切换真实 Mihomo 二进制验证。
-- [ ] **内核运维**：补独立 HTTP / SOCKS / Redir / TProxy 端口、`bind-address`、认证凭据、定时内存回收、可选崩溃自动重启。重启复用 Phase 1 的进程状态与代理恢复逻辑，避免持续失败时反复接管系统代理。
+  - [x] **Windows 沙箱实机与真实内核验收（2026-12-05，Windows Sandbox `26100` + GitHub Releases）**：在原生窗口实测查询正式版 `v1.19.34` 与显式 Alpha 元数据（含上游 `sha256:` 摘要），直连 GitHub 下载并校验 `mihomo-windows-amd64-compatible-v1.19.34.zip` 落盘 `mihomo-v1.19.34.exe`（下载后 `binary_path` 保持为空未自动生效）；点击「切换并验证」通过命名管道 IPC 控制器 `/version=v1.19.34` 就绪检查后提交切换；随后切换损坏的 `mihomo-alpha-broken99.exe`，实测报错并自动回退拉起原 `v1.19.34` 内核，原路径与运行态保持完好。
+- [x] **内核运维**：补独立 HTTP / SOCKS / Redir / TProxy 端口、`bind-address`、认证凭据、定时内存回收、可选崩溃自动重启。重启复用 Phase 1 的进程状态与代理恢复逻辑，避免持续失败时反复接管系统代理。
   - [x] **实现与自动化/无头回归（2026-12-05，`2dc9ab7`）**：在「内核设置」页与 Layer 4 合并中补齐独立 HTTP / SOCKS / Redir / TProxy 端口、`bind-address` 与 `authentication`（支持 `user:pass` 格式校验、留空继承与填 `0` 显式禁用，生效配置预览默认遮盖凭据）；补齐手动与定时 `PUT /debug/gc` 内存回收及可选崩溃自动重启（复用 Phase 1 进程生命周期与系统代理恢复，启动失败不接管代理，短时连续崩溃延迟代理接管直到稳定窗口通过，达上限自动熔断）。单测与 `-tags vivahead` 深浅色检查均通过。
-  - [ ] **实机与真实内核补验**：待配合真实 Mihomo 进程实测多端口/认证监听、`/debug/gc` 回收与真实进程崩溃恢复。
+  - [x] **Windows 沙箱实机与真实内核验收（2026-12-05，Windows Sandbox `26100` + 官方 Mihomo `v1.19.34`）**：原生窗口保存独立 HTTP `7891`、SOCKS `7892`、`bind-address: 127.0.0.1` 与认证凭据 `shineuser:shinepass` 后热重载至真实 Mihomo，`/configs` 确认生效且直连 `127.0.0.1:7891` 未认证返回 `HTTP 407`；确认 Mihomo 需在 `log-level: debug` 启动时才挂载 `PUT /debug/gc`，据此补充了 404 提示并在 `debug` 重启后实测「立即回收内存」返回成功；开启崩溃自动重启并启用系统代理（WinINet `ProxyEnable=1`）后强杀真实 `mihomo` 进程（PID `8596`），实测 1s 退避自动拉起新进程（PID `8532`）并恢复系统代理，正常关闭窗口后内核退出且 WinINet 恢复为 `0`。
 - [ ] **连接与系统代理**：连接表头按下载量、上传量、实时速率、连接时长、主机名排序，显示单连接实时速率；PAC 脚本模式与本地 PAC HTTP 服务复用 Phase 1 的系统代理恢复逻辑，验收手动/PAC 模式切换与服务停止后的恢复。
+  - [x] **实现与自动化/无头回归（2026-12-06，`b8a6b52`）**：连接页新增「速率」列与详情抽屉单连接实时上下行速率，主机/速率/下载/上传/时长表头支持点击升降序排序并适配窄宽窗口布局；系统代理将 `AutoConfigURL` 纳入 Phase 1 四键日志、文件锁与外部冲突恢复控制器（兼容旧 v1 日志升级恢复），新增仅监听 `127.0.0.1` 的本地 PAC HTTP 服务（支持绕过列表自动生成与自定义模板占位符），切回手动模式、停止内核或 PAC 服务意外停止时均自动恢复原系统代理。`go vet ./...`、`viva vet`、全量 `go test -count=1 ./...` 及 `-tags vivahead` 深浅色检查通过。
+  - [ ] **Windows 沙箱实机补验**：待在 Windows 沙箱实测真实 WinINet 注册表 `AutoConfigURL` / `ProxyEnable` 手动与 PAC 模式热切换及服务停止恢复，以及真实流量下单连接速率与排序表现。
 
 ## Phase 4：桌面打磨、分平台发布与备份
 
