@@ -7,7 +7,7 @@ tool github.com/vivaui/viva/cmd/viva
 require (
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/gorilla/websocket v1.5.3
-	github.com/vivaui/viva v0.6.10
+	github.com/vivaui/viva v0.6.12
 	golang.org/x/sys v0.50.0
 	gopkg.in/yaml.v3 v3.0.1
 )

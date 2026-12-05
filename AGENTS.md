@@ -106,7 +106,8 @@ func (m *model) page(c ui.C) {
 - `c.Key("text")` / `c.KeyInt(id)` name the next element (a row); `c.Part("word")` names a part of a
   component. Everything else is named by its place in its parent: no names to declare.
 - Bind fields of the model (`&h.Done`). A copy (`v := m.viewed[id]; ui.Checkbox(c, &v, ...)`) works too:
-  write it back on `.Changed()`.
+  write it back on `.Changed()`. A control inside `c.Key` or named with `c.Part` keeps that name whatever it
+  is bound to.
 - `Changed()` reports the paint in which a bound control changed its value; `Clicked()` on a `Button`.
   `Popover` and `Modal` set their `*bool` to false when dismissed (Escape, a press outside, the close
   button) and give the focus back.
@@ -152,7 +153,10 @@ func (m *model) page(c ui.C) {
   up (and again when they scroll back down; `.Follow(m.autoScroll)` makes it a switch); `Following()` says whether it is
   attached to the end now, `Prepend(delta)` keeps the reader's rows in place when content above changes, and `Pinned()` says the next
   layout puts it at its end before `Offset` has caught up. `.Sideways()` scrolls left and right too (`OffsetX`,
-  `ContentWidth`, `ViewportWidth`, `MaxX()` and `ScrollToX(px)`), and `.Scrollbars()` draws draggable bars over the
+  `ContentWidth`, `ViewportWidth`, `MaxX()` and `ScrollToX(px)`). `.MinContentWidth(px)` sets a minimum content width
+  inside a sideways area's padding, even when it has no children: use it on a sideways List to keep its separate
+  column headers scrollable when the list is empty; wider children still set the width. Do not combine a List's
+  `RowWidth` with `.Sideways()`, since they keep independent offsets. `.Scrollbars()` draws draggable bars over the
   overflowing edges. The bars are the hover style: they appear while the pointer is over the area or the view
   moves, stay a moment after the pointer leaves, and fade out; `.AlwaysScrollbars()` keeps them drawn at rest
   instead of revealing them on hover. `.ScrollbarSize(px)` sets their thickness (a right `Pad` leaves the gutter
@@ -233,7 +237,7 @@ func (m *model) page(c ui.C) {
   `ui/chart`, `ui/sidebar`. Its state type is named by role, not by repeating the package: `calendar.State`,
   `message.Row`, `attachment.Card`. Use `cal`, `msg`, `pic` for locals; a model field may keep the noun
   (`m.calendar`) because a selector never shadows a package.
-- Editors and visuals: `ui/codeeditor`, `ui/textview`, `ui/chart`, `ui/markdown`, `ui/image`, `ui/calendar`, `ui/carousel`,
+- Editors and visuals: `ui/codeeditor`, `ui/textview`, `ui/chart`, `ui/markdown`, `ui/image`, `ui/video`, `ui/calendar`, `ui/carousel`,
   `ui/columnresize`, `ui/reordergrid`. Navigation and overlays: `ui/command`, `ui/menubar`, `ui/navigationmenu`,
   `ui/sidebar`, `ui/hovercard`. Data and inputs: `ui/avatar`, `ui/avatareditor`, `ui/attachment`, `ui/metriccard`,
   `ui/marker`, `ui/skeleton`, `ui/aspectratio`, `ui/questionnaire`, `ui/messagescroller`, `ui/message`,
@@ -267,6 +271,10 @@ func (m *model) page(c ui.C) {
   repaint that delivers Enter, not for a click; `OnKey` is not needed). The label (first string) is never empty.
 - Several rows: `ui.TextArea(c, &m.notes, "Notes", "").Height(120)` (Enter is a new line). Arrow keys and Page Up/Down
   move by row while the platform edits it, and the page routes them; no `OnKey` is needed.
+- A field that takes more than text (a chat box that attaches copied files or a screenshot) chains
+  `.OnPaste(func(text string) bool { ... })` on its TextField or TextArea: it sees every paste first, with the text the
+  paste would insert or "" when the clipboard has none; return true to take it (read `app.ClipboardFiles()` before the
+  text, then `app.ClipboardImagePNG()`), false to let the text paste.
 - Other fields: `ui.TextField(...).Icon(plus)` puts an icon before the text, `.Action(cross, "Clear")` a button at its end
   (`.ActionClicked()` reads it), `.AutoFocus()` takes the focus as it appears and `.Secure()` makes it a password field.
   A search box is a TextField with `.Icon(search)` and `.Action(cross, "Clear")`, as above.
@@ -433,7 +441,8 @@ func (m *model) page(c ui.C) {
   `Color`, `Ring`, `Shadow` and `Opacity`; looks combine field by field (Focus, then Hover, then Pressed win).
   `Transition()` fades between them over the theme's motion and schedules nothing while at rest. `StateFrom(row)` makes a
   child follow its row's state: a pencil that shows on hover is
-  `ui.Icon(c, edit).Opacity(0).StateFrom(row).Hover(ui.Look{}.Opacity(1))`.
+  `ui.Icon(c, edit).Opacity(0).StateFrom(row).Hover(ui.Look{}.Opacity(1))`. The row's state takes in what it holds (the
+  pencil stays while the pointer is on it); `row.StateWithin()` gives that state to a declaration.
 - Finished, themed examples to copy (settings row, list row with a hover action, avatar, badge, stat card, gradient hero, icon button, empty state): <https://github.com/vivaui/viva/tree/main/examples/recipes>, with guidance in <https://github.com/vivaui/viva/blob/main/docs/skills/building-with-viva/recipes.md>.
 - Icons move inside their box, not the box: `ui.Icon(c, glyph).IconTransform(gfx.IconTransform{Rotate: radians, Scale: 0.9, Offset: gfx.Point{X: 2, Y: 0}})`
   turns and scales the glyph about the center of its box and moves it after that, while the row keeps its place, its
@@ -530,7 +539,7 @@ func (m *model) page(c ui.C) {
   if col, ok := t.HeaderClicked(); ok { m.table.SortBy(col); m.sortData() } // Sort() returns (column, descending, ok)
   ```
 
-  A header cell is clickable only where the column is `Sortable`; a `Title` alone draws a heading nobody can click, and a table none of whose columns has a `Title` has no header row. In a
+  A header cell is clickable only where the column is `Sortable`; a `Title` alone draws a heading nobody can click, and a table none of whose columns has a `Title` has no header row. `m.table.GetSortDirection(column)` reports the accessible sort state for a header. In a
   `ui.Scroll` the table is as tall as its rows and only visible rows are read; with `Height`, `Fill` or `Grow` it scrolls
   its rows under a fixed header and draws its own hover bars: `Scrollbar` names the bar's hit, `ScrollbarLabel` names it
   for assistive technology, `ScrollbarSize` sets its thickness (else the page's `PageConfig.ScrollbarSize`) and
