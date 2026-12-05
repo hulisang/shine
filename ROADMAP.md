@@ -189,8 +189,14 @@
   - [x] **实现与自动化/无头回归（2026-12-05，`80a085d`，Viva `v0.6.12`）**：补齐 Clash Party 兼容的 YAML 覆写语法（`key!` 强制覆盖、`+key`/`key+` 列表前后插入、`<key>` 字面键名与 `null` 删除）、远程 URL/本地文件/拖入导入（默认不全局启用）、全局及订阅级覆写绑定与上下排序，以及基于 `codeeditor.DiffView` 的并排/统一生效配置差异视图（默认遮盖控制器 `secret`、认证、节点密码/UUID 与 provider 凭据）。同期修复了 Viva `codeeditor.View` 双 Hit 导致的输入行重影、多行输入失效、无光标及无法拖选复制注释问题。`go vet ./...`、`go vet -tags vivadev ./...`、`viva vet`、全量 `go test -count=1 ./...` 及 `-tags vivahead` 深浅色布局与命名检查均通过。
   - [ ] **实机与真实内核补验**：待在 Windows 原生 GPU 窗口配合真实 Mihomo 内核验证文件对话框导入导出、中文 IME 编辑，以及覆写增删改排后的真实控制器重载生效。
 - [ ] **Resources**：展示 Proxy Providers 与 Rule Providers、节点/规则数和更新时间，支持单项刷新（`/providers/proxies`、`/providers/rules`）。GeoIP / GeoSite / GeoLite / ASN 的状态单独获取和展示；`POST /configs/geo` 只触发更新，不能当作状态查询。
+  - [x] **实现与自动化/无头回归（2026-12-05，`fa2379d`）**：新增「外部资源」页与侧边栏卡片，展示 Proxy Providers（节点数、用量/到期、更新时间、单项刷新）与 Rule Providers（规则数、行为/格式、更新时间、单项刷新）；独立扫描托管工作目录展示 GeoIP / GeoSite / GeoLite / ASN 本地状态（外部控制器模式下标注为未知），`POST /configs/geo` 仅由按钮触发更新并在完成后独立重扫磁盘。`go vet ./...`、`viva vet`、全量 `go test -count=1 ./...` 及 `-tags vivahead` 深浅色检查通过。
+  - [ ] **实机与真实内核补验**：待配合真实 Mihomo 内核验证远程 Provider 刷新与 `POST /configs/geo` 落盘更新。
 - [ ] **内核下载与切换**：先支持 GitHub Release，Alpha 显式选择。按平台与架构匹配产物，从上游发布元数据获取 SHA-256，缺失或不匹配时不启用。下载与生效分开；新内核通过真实控制器就绪检查后才提交切换，失败时保留或回退旧内核及配置。验收覆盖校验失败、下载中断和新内核起不来。
+  - [x] **实现与自动化/无头回归（2026-12-05，`fa2379d`）**：在「内核设置」页实现 GitHub Release 正式版/显式 Alpha 检查与流式下载（支持进度条与取消），按平台/架构匹配产物并强制校验上游元数据 `sha256:` 摘要，缺失、不匹配或中断时拒绝启用并清理暂存目录；下载与生效分离，切换时启动候选内核通过真实控制器就绪检查后才提交 `BinaryPath`，失败时保留原配置并在旧内核原在运行时自动回退拉起。单测覆盖校验失败、下载中断/取消与真 `Manager` 坏内核回退，全量 `go test -count=1 ./...` 及 `-tags vivahead` 检查通过。
+  - [ ] **实机与真实内核补验**：待在真实网络环境从 GitHub Releases 下载并切换真实 Mihomo 二进制验证。
 - [ ] **内核运维**：补独立 HTTP / SOCKS / Redir / TProxy 端口、`bind-address`、认证凭据、定时内存回收、可选崩溃自动重启。重启复用 Phase 1 的进程状态与代理恢复逻辑，避免持续失败时反复接管系统代理。
+  - [x] **实现与自动化/无头回归（2026-12-05，`2dc9ab7`）**：在「内核设置」页与 Layer 4 合并中补齐独立 HTTP / SOCKS / Redir / TProxy 端口、`bind-address` 与 `authentication`（支持 `user:pass` 格式校验、留空继承与填 `0` 显式禁用，生效配置预览默认遮盖凭据）；补齐手动与定时 `PUT /debug/gc` 内存回收及可选崩溃自动重启（复用 Phase 1 进程生命周期与系统代理恢复，启动失败不接管代理，短时连续崩溃延迟代理接管直到稳定窗口通过，达上限自动熔断）。单测与 `-tags vivahead` 深浅色检查均通过。
+  - [ ] **实机与真实内核补验**：待配合真实 Mihomo 进程实测多端口/认证监听、`/debug/gc` 回收与真实进程崩溃恢复。
 - [ ] **连接与系统代理**：连接表头按下载量、上传量、实时速率、连接时长、主机名排序，显示单连接实时速率；PAC 脚本模式与本地 PAC HTTP 服务复用 Phase 1 的系统代理恢复逻辑，验收手动/PAC 模式切换与服务停止后的恢复。
 
 ## Phase 4：桌面打磨、分平台发布与备份
