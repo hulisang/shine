@@ -248,3 +248,31 @@ func TestClientProvidersAndGeoEndpoints(t *testing.T) {
 		t.Fatalf("expected ErrUnsupported on 404, got %v", err)
 	}
 }
+
+func TestClientTriggerGC(t *testing.T) {
+	status := http.StatusNoContent
+	calls := 0
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Path == "/debug/gc" {
+			calls++
+			gotAuth = r.Header.Get("Authorization")
+			w.WriteHeader(status)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	cli := NewClient(Endpoint{Addr: srv.Listener.Addr().String(), Secret: "gc-secret"})
+	if err := cli.TriggerGC(t.Context()); err != nil {
+		t.Fatalf("TriggerGC: %v", err)
+	}
+	if calls != 1 || gotAuth != "Bearer gc-secret" {
+		t.Fatalf("calls=%d auth=%q", calls, gotAuth)
+	}
+	status = http.StatusNotFound
+	if err := cli.TriggerGC(t.Context()); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("expected ErrUnsupported on 404, got %v", err)
+	}
+}

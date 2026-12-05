@@ -1267,3 +1267,72 @@ func TestMihomoCoreDownloadAndSwitchPage(t *testing.T) {
 	}
 	checkCleanExcludingLongTextField("Mihomo downloading")
 }
+
+func TestMihomoCoreOpsPageFieldsAndLayout(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+	clickControl(t, driver, "内核设置")
+
+	// Scroll down into Ports/Listen/Auth and Core Ops cards.
+	if err := driver.Scroll(gfx.ScrollEvent{X: 600, Y: 400, DeltaY: 600}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"端口、监听与认证", "HTTP 端口", "SOCKS 端口", "Redir 端口", "TProxy 端口", "绑定地址", "代理认证凭据（authentication）"} {
+		if !screenContains(driver, want) {
+			t.Errorf("Mihomo ports/auth card missing %q", want)
+		}
+	}
+
+	// Configure standalone ports, bind-address, and auth credentials, then save.
+	m.CoreHTTPPort = "7891"
+	m.CoreSocksPort = "7892"
+	m.CoreRedirPort = "7893"
+	m.CoreTProxyPort = "7894"
+	m.CoreBindAddress = "*"
+	m.CoreAuth = "alice:pass123"
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	clickControl(t, driver, "保存内核设置")
+
+	cfg := m.App.Store.Config().Core
+	if cfg.HTTPPort != 7891 || cfg.SocksPort != 7892 || cfg.RedirPort != 7893 || cfg.TProxyPort != 7894 || cfg.BindAddress != "*" {
+		t.Fatalf("saved core ports/bind-address mismatch: %+v", cfg)
+	}
+	if len(cfg.Authentication) != 1 || cfg.Authentication[0] != "alice:pass123" {
+		t.Fatalf("saved authentication mismatch: %+v", cfg.Authentication)
+	}
+
+	// Scroll further into Core Ops card, toggle AutoRestart, and save GC/retry settings.
+	if err := driver.Scroll(gfx.ScrollEvent{X: 600, Y: 400, DeltaY: 500}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"内核运维", "崩溃自动重启", "立即回收内存", "保存运维设置"} {
+		if !screenContains(driver, want) {
+			t.Errorf("Mihomo ops card missing %q", want)
+		}
+	}
+	clickControl(t, driver, "崩溃自动重启")
+	if !m.App.Store.Config().Core.AutoRestart {
+		t.Fatal("崩溃自动重启 switch did not persist true")
+	}
+	m.CoreAutoGCMinutes = "20"
+	m.CoreAutoRestartMax = "4"
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	clickControl(t, driver, "保存运维设置")
+	cfg = m.App.Store.Config().Core
+	if cfg.AutoGCMinutes != 20 || cfg.AutoRestartMax != 4 {
+		t.Fatalf("saved ops settings mismatch: gc=%d max=%d", cfg.AutoGCMinutes, cfg.AutoRestartMax)
+	}
+
+	// Verify clean layout at both 1080x700 and 860x560.
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+			t.Errorf("Mihomo ops scrolled layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
+}

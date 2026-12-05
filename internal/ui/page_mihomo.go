@@ -150,25 +150,47 @@ func (m *Model) pageMihomo(c ui.C) {
 				})
 			})
 
-		// Inbound & Network parameters
+		// Inbound, Listen & Authentication parameters
 		ui.Column(c).FillWidth().Pad(14).Gap(12).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
-				ui.Text(c, "端口与网络设置").FontSize(14).Bold()
+				ui.Text(c, "端口、监听与认证").FontSize(14).Bold()
 
 				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-					ui.Text(c, "混合端口").FontSize(13).Width(110)
-					ui.TextField(c, &m.CoreMixedPort, "混合端口", "7890").Width(120)
-					ui.Text(c, "日志等级").FontSize(13).Width(64)
+					ui.Text(c, "混合端口").FontSize(13).Width(88).Shrink(0)
+					ui.TextField(c, &m.CoreMixedPort, "混合端口", "7890").Width(96)
+					ui.Text(c, "日志等级").FontSize(13).Width(64).Shrink(0)
 					lvl := m.App.EffectiveLogLevel()
-					if ui.Select(c, &lvl, logLevelSettings, logLevelLabel).Placeholder("日志等级").Label("日志等级").Width(130).Changed() {
+					if ui.Select(c, &lvl, logLevelSettings, logLevelLabel).Placeholder("日志等级").Label("日志等级").Width(108).Changed() {
 						m.App.SetLogLevel(lvl)
 					}
+					ui.Text(c, "绑定地址").FontSize(13).Width(64).Shrink(0)
+					ui.TextField(c, &m.CoreBindAddress, "绑定地址", "* 或 127.0.0.1").Grow(1).Basis(0)
 				})
 
 				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-					ui.Text(c, "测速链接").FontSize(13).Width(110)
-					ui.TextField(c, &m.CoreDelayURL, "测速链接", "https://www.gstatic.com/generate_204").Grow(1)
+					ui.Text(c, "HTTP 端口").FontSize(13).Width(88).Shrink(0)
+					ui.TextField(c, &m.CoreHTTPPort, "HTTP 端口", "留空继承，0 禁用").Grow(1).Basis(0)
+					ui.Text(c, "SOCKS 端口").FontSize(13).Width(84).Shrink(0)
+					ui.TextField(c, &m.CoreSocksPort, "SOCKS 端口", "留空继承，0 禁用").Grow(1).Basis(0)
+				})
+
+				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
+					ui.Text(c, "Redir 端口").FontSize(13).Width(88).Shrink(0)
+					ui.TextField(c, &m.CoreRedirPort, "Redir 端口", "留空继承，0 禁用").Grow(1).Basis(0)
+					ui.Text(c, "TProxy 端口").FontSize(13).Width(84).Shrink(0)
+					ui.TextField(c, &m.CoreTProxyPort, "TProxy 端口", "留空继承，0 禁用").Grow(1).Basis(0)
+				})
+
+				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
+					ui.Text(c, "测速链接").FontSize(13).Width(88).Shrink(0)
+					ui.TextField(c, &m.CoreDelayURL, "测速链接", "https://www.gstatic.com/generate_204").Grow(1).Basis(0)
+				})
+
+				ui.Column(c).FillWidth().Gap(4).Children(func() {
+					ui.Text(c, "代理认证凭据（authentication）").FontSize(13)
+					ui.TextArea(c, &m.CoreAuth, "代理认证凭据", "每行一条 user:pass，留空继承配置").FillWidth().Height(64)
+					ui.Wrap(c, "独立端口填 0 表示显式禁用、留空继承订阅与覆写；认证凭据在生效配置差异视图中默认遮盖。").FontSize(11).Muted().FillWidth()
 				})
 
 				ui.Row(c).FillWidth().Gap(24).Items(ui.Center).Children(func() {
@@ -184,25 +206,13 @@ func (m *Model) pageMihomo(c ui.C) {
 
 				ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
 					if ui.Button(c, "保存内核设置").Clicked() {
-						port, err := strconv.Atoi(strings.TrimSpace(m.CoreMixedPort))
-						if err != nil || port < 1 || port > 65535 {
-							m.Toaster.Show("无效端口", "混合端口必须在 1 到 65535 之间", ui.ToastError)
-							return
-						}
-						if m.updateConfig("保存内核设置失败", func(cfg *config.AppConfig) {
-							cfg.Core.BinaryPath = strings.TrimSpace(m.CoreBinPath)
-							cfg.Core.ControllerAddr = strings.TrimSpace(m.CoreController)
-							cfg.Core.Secret = strings.TrimSpace(m.CoreSecret)
-							cfg.Core.MixedPort = port
-							cfg.Core.DelayTestURL = strings.TrimSpace(m.CoreDelayURL)
-						}) {
-							m.syncedCoreBinPath = m.App.Cfg.Core.BinaryPath
-							m.App.RefreshInstalledCores()
-							m.Toaster.Show("已保存", "内核设置已更新", ui.ToastSuccess)
-						}
+						m.saveMihomoCoreSettings()
 					}
 				})
 			})
+
+		// Core Operations card (periodic GC & optional crash auto-restart)
+		m.pageMihomoOpsCard(c)
 	})
 }
 
@@ -331,6 +341,172 @@ func (m *Model) pageMihomoVersionsCard(c ui.C) {
 							}
 						})
 				}
+			}
+		})
+}
+
+func parseOptionalPortField(raw, label string) (port int, set bool, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, false, nil
+	}
+	v, convErr := strconv.Atoi(trimmed)
+	if convErr != nil || v < 0 || v > 65535 {
+		return 0, false, fmt.Errorf("%s 必须在 0 到 65535 之间（留空继承）", label)
+	}
+	return v, true, nil
+}
+
+func (m *Model) saveMihomoCoreSettings() {
+	mixedPort, err := strconv.Atoi(strings.TrimSpace(m.CoreMixedPort))
+	if err != nil || mixedPort < 1 || mixedPort > 65535 {
+		m.Toaster.Show("无效端口", "混合端口必须在 1 到 65535 之间", ui.ToastError)
+		return
+	}
+	httpPort, httpSet, err := parseOptionalPortField(m.CoreHTTPPort, "HTTP 端口")
+	if err != nil {
+		m.Toaster.Show("无效端口", err.Error(), ui.ToastError)
+		return
+	}
+	socksPort, socksSet, err := parseOptionalPortField(m.CoreSocksPort, "SOCKS 端口")
+	if err != nil {
+		m.Toaster.Show("无效端口", err.Error(), ui.ToastError)
+		return
+	}
+	redirPort, redirSet, err := parseOptionalPortField(m.CoreRedirPort, "Redir 端口")
+	if err != nil {
+		m.Toaster.Show("无效端口", err.Error(), ui.ToastError)
+		return
+	}
+	tproxyPort, tproxySet, err := parseOptionalPortField(m.CoreTProxyPort, "TProxy 端口")
+	if err != nil {
+		m.Toaster.Show("无效端口", err.Error(), ui.ToastError)
+		return
+	}
+
+	authLines := parseLines(m.CoreAuth)
+	for _, entry := range authLines {
+		if err := config.ValidateAuthEntry(entry); err != nil {
+			m.Toaster.Show("无效认证凭据", err.Error(), ui.ToastError)
+			return
+		}
+	}
+
+	prevMixedPort := m.App.Cfg.Core.MixedPort
+	bindAddr := strings.TrimSpace(m.CoreBindAddress)
+	if !m.updateConfig("保存内核设置失败", func(cfg *config.AppConfig) {
+		cfg.Core.BinaryPath = strings.TrimSpace(m.CoreBinPath)
+		cfg.Core.ControllerAddr = strings.TrimSpace(m.CoreController)
+		cfg.Core.Secret = strings.TrimSpace(m.CoreSecret)
+		cfg.Core.MixedPort = mixedPort
+		cfg.Core.DelayTestURL = strings.TrimSpace(m.CoreDelayURL)
+		if httpSet {
+			cfg.Core.SetHTTPPort(httpPort)
+		} else {
+			cfg.Core.ClearHTTPPort()
+		}
+		if socksSet {
+			cfg.Core.SetSocksPort(socksPort)
+		} else {
+			cfg.Core.ClearSocksPort()
+		}
+		if redirSet {
+			cfg.Core.SetRedirPort(redirPort)
+		} else {
+			cfg.Core.ClearRedirPort()
+		}
+		if tproxySet {
+			cfg.Core.SetTProxyPort(tproxyPort)
+		} else {
+			cfg.Core.ClearTProxyPort()
+		}
+		if bindAddr != "" {
+			cfg.Core.SetBindAddress(bindAddr)
+		} else {
+			cfg.Core.ClearBindAddress()
+		}
+		if len(authLines) > 0 {
+			cfg.Core.SetAuthentication(authLines)
+		} else {
+			cfg.Core.ClearAuthentication()
+		}
+	}) {
+		return
+	}
+	m.syncedCoreBinPath = m.App.Cfg.Core.BinaryPath
+	m.App.RefreshInstalledCores()
+	if m.App.CoreStatus.State == mihomo.StateRunning {
+		m.App.ReloadActiveProfileAsync()
+		if mixedPort != prevMixedPort {
+			m.Toaster.Show("已保存", "端口与认证已重载；混合端口变更需重启内核生效", ui.ToastSuccess)
+			return
+		}
+	}
+	m.Toaster.Show("已保存", "内核设置已更新", ui.ToastSuccess)
+}
+
+func (m *Model) pageMihomoOpsCard(c ui.C) {
+	theme := c.Theme()
+	st := m.App.CoreStatus
+	coreRunning := st.State == mihomo.StateRunning || st.State == mihomo.StateExternal
+
+	ui.Column(c).FillWidth().Pad(14).Gap(12).Radius(12).
+		Background(theme.Card).Border(1, theme.Border).
+		Children(func() {
+			ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, "内核运维").FontSize(14).Bold()
+				ui.Spacer(c)
+				if ui.Button(c, "立即回收内存").Icon(IconRefresh).Outline().Small().
+					Loading(m.App.GCInFlight).Disabled(!coreRunning || m.App.GCInFlight).Shrink(0).Clicked() {
+					m.App.TriggerCoreGCAsync(true)
+				}
+			})
+
+			ui.Row(c).FillWidth().Items(ui.Center).Gap(10).Children(func() {
+				ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+					ui.Text(c, "崩溃自动重启").FontSize(13)
+					ui.Wrap(c, "托管内核意外退出时按退避间隔自动拉起；连续失败达上限后自动熔断，避免反复接管系统代理。").FontSize(11).Muted().FillWidth()
+				})
+				autoRestart := m.App.Cfg.Core.AutoRestart
+				if ui.Switch(c, &autoRestart, "").Label("崩溃自动重启").Shrink(0).Changed() {
+					m.App.SetAutoRestart(autoRestart)
+				}
+			})
+
+			ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
+				ui.Text(c, "定时回收(分)").FontSize(13).Width(88).Shrink(0)
+				ui.TextField(c, &m.CoreAutoGCMinutes, "定时内存回收周期", "0 = 关闭").Width(80)
+				ui.Text(c, "最大重试次数").FontSize(13).Width(88).Shrink(0)
+				ui.TextField(c, &m.CoreAutoRestartMax, "最大连续重启次数", "3").Width(64)
+				ui.Spacer(c)
+				if ui.Button(c, "保存运维设置").Outline().Small().Shrink(0).Clicked() {
+					gcMins, err := strconv.Atoi(strings.TrimSpace(m.CoreAutoGCMinutes))
+					if err != nil || gcMins < 0 {
+						m.Toaster.Show("无效回收周期", "定时内存回收周期必须为大于等于 0 的整数分钟数", ui.ToastError)
+						return
+					}
+					maxTries, err := strconv.Atoi(strings.TrimSpace(m.CoreAutoRestartMax))
+					if err != nil || maxTries < 1 || maxTries > 10 {
+						m.Toaster.Show("无效重试次数", "最大连续重启次数必须在 1 到 10 之间", ui.ToastError)
+						return
+					}
+					m.App.SaveCoreOpsSettings(gcMins, maxTries)
+				}
+			})
+
+			if !m.App.LastGCAt.IsZero() {
+				ui.Text(c, "上次内存回收："+m.App.LastGCAt.Local().Format("2006-01-02 15:04:05")).FontSize(11).Muted()
+			}
+			if m.App.LastGCError != "" {
+				ui.Wrap(c, "最近回收失败："+m.App.LastGCError).FontSize(11).Color(theme.Danger).FillWidth()
+			}
+			if m.App.AutoRestartPending {
+				ui.Wrap(c, fmt.Sprintf("内核异常退出，正在等待退避重启（第 %d/%d 次）...", m.App.AutoRestartCount, m.App.Cfg.Core.AutoRestartMax)).
+					FontSize(12).Color(theme.Primary).FillWidth()
+			}
+			if m.App.AutoRestartHalted {
+				ui.Wrap(c, fmt.Sprintf("内核连续失败已达上限（%d 次），已停止自动重启并保持系统代理释放；请检查日志后手动启动。", m.App.Cfg.Core.AutoRestartMax)).
+					FontSize(12).Color(theme.Danger).FillWidth()
 			}
 		})
 }

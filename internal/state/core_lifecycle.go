@@ -47,14 +47,15 @@ func (s *AppState) StartCoreAsync() {
 	if s.shutdownDone != nil || s.coreTask != nil {
 		return
 	}
+	s.cancelAutoRestartLocked(true)
 	s.postCoreBusy(true)
 	s.coreTask = make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancelCoreStart = cancel
-	go s.startCore(ctx)
+	go s.startCore(ctx, false)
 }
 
-func (s *AppState) startCore(ctx context.Context) {
+func (s *AppState) startCore(ctx context.Context, fromAutoRestart bool) {
 	s.runtimeMu.Lock()
 	defer s.runtimeMu.Unlock()
 
@@ -150,12 +151,15 @@ func (s *AppState) startCore(ctx context.Context) {
 				s.setTUNLastError(err.Error())
 			}
 		}
-		if st.LastError != "" {
+		if st.LastError != "" && !fromAutoRestart {
 			toastTitle := "Mihomo 内核"
 			if errors.Is(err, mihomo.ErrElevationDenied) {
 				toastTitle = "已取消虚拟网卡提权"
 			}
 			s.PushToast(toastTitle, st.LastError, ui.ToastError)
+		}
+		if fromAutoRestart && s.shutdownDone == nil {
+			s.scheduleAutoRestartLocked(st.LastError)
 		}
 		s.finishCoreTaskLocked(st)
 		return
@@ -182,7 +186,12 @@ func (s *AppState) startCore(ctx context.Context) {
 	if checkedConfig != nil && !tunSuperseded {
 		s.reportTUNActivation(*checkedConfig, tunCheckErr)
 	}
-	s.applyRequestedProxyLocked()
+	if !fromAutoRestart || !s.autoRestartDeferredProxy {
+		s.applyRequestedProxyLocked()
+	}
+	if fromAutoRestart && st.State == mihomo.StateRunning {
+		s.armAutoRestartStabilityLocked(st.Session)
+	}
 	s.finishCoreTaskLocked(s.manager.Status())
 }
 
@@ -193,6 +202,7 @@ func (s *AppState) StopCoreAsync() {
 	if s.shutdownDone != nil {
 		return
 	}
+	s.cancelAutoRestartLocked(true)
 	if s.coreTask != nil {
 		if s.cancelCoreStart != nil {
 			s.cancelCoreStart()
@@ -263,7 +273,16 @@ func (s *AppState) coreExited(st mihomo.StatusSnapshot) {
 		return
 	}
 	_ = s.detachCoreLocked()
+	if s.autoRestartStableTimer != nil {
+		s.autoRestartStableTimer.Stop()
+		s.autoRestartStableTimer = nil
+	}
 	s.postCoreStatus(st, false)
+	cfg := s.Store.Config()
+	if !s.preview && s.coreTask == nil && cfg.Core.AutoRestart && !cfg.Core.ExternalMode {
+		s.scheduleAutoRestartLocked(st.LastError)
+		return
+	}
 	s.PushToast("Mihomo 内核已停止", st.LastError, ui.ToastWarning)
 }
 
@@ -287,6 +306,7 @@ func (s *AppState) Shutdown() {
 	}
 	done := make(chan struct{})
 	s.shutdownDone = done
+	s.cancelAutoRestartLocked(true)
 	s.profilePending, s.profileManual = false, false
 	task, profileTask := s.coreTask, s.profileTask
 	if s.cancelCoreStart != nil {

@@ -111,13 +111,21 @@ type Model struct {
 	SysProxyBypass string
 
 	// Mihomo Core page draft fields
-	CoreChannel       mihomo.CoreChannel
-	CoreBinPath       string
-	syncedCoreBinPath string
-	CoreController    string
-	CoreSecret        string
-	CoreMixedPort     string
-	CoreDelayURL      string
+	CoreChannel        mihomo.CoreChannel
+	CoreBinPath        string
+	syncedCoreBinPath  string
+	CoreController     string
+	CoreSecret         string
+	CoreMixedPort      string
+	CoreHTTPPort       string
+	CoreSocksPort      string
+	CoreRedirPort      string
+	CoreTProxyPort     string
+	CoreBindAddress    string
+	CoreAuth           string
+	CoreDelayURL       string
+	CoreAutoGCMinutes  string
+	CoreAutoRestartMax string
 
 	// DNS page draft fields
 	DNSControl           bool
@@ -173,7 +181,15 @@ func NewModel(appState *state.AppState) *Model {
 		CoreController:       cfg.Core.ControllerAddr,
 		CoreSecret:           cfg.Core.Secret,
 		CoreMixedPort:        strconv.Itoa(cfg.Core.MixedPort),
+		CoreHTTPPort:         formatOptionalPort(cfg.Core.Explicit.HTTPPort),
+		CoreSocksPort:        formatOptionalPort(cfg.Core.Explicit.SocksPort),
+		CoreRedirPort:        formatOptionalPort(cfg.Core.Explicit.RedirPort),
+		CoreTProxyPort:       formatOptionalPort(cfg.Core.Explicit.TProxyPort),
+		CoreBindAddress:      cfg.Core.BindAddress,
+		CoreAuth:             strings.Join(cfg.Core.Authentication, "\n"),
 		CoreDelayURL:         cfg.Core.DelayTestURL,
+		CoreAutoGCMinutes:    strconv.Itoa(cfg.Core.AutoGCMinutes),
+		CoreAutoRestartMax:   strconv.Itoa(cfg.Core.AutoRestartMax),
 	}
 	m.initProfileEditor()
 	m.initOverrideDiff()
@@ -182,6 +198,13 @@ func NewModel(appState *state.AppState) *Model {
 	m.syncTUNDraft(cfg.TUN)
 	m.syncTrafficChart()
 	return m
+}
+
+func formatOptionalPort(p *int) string {
+	if p == nil {
+		return ""
+	}
+	return strconv.Itoa(*p)
 }
 
 func (m *Model) syncDNSDraft(dns config.DNSSettings) {

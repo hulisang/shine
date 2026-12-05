@@ -29,6 +29,7 @@ func (s *AppState) StartProfileScheduler() {
 				return
 			case now := <-ticker.C:
 				s.CheckDueProfileUpdates(now)
+				s.CheckDueCoreGC(now)
 			}
 		}
 	}()

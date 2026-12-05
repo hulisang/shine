@@ -100,10 +100,17 @@ type SysProxyConfig struct {
 // CoreExplicitSettings tracks Mihomo fields explicitly set by the user in Shine's UI.
 // Nil fields inherit values from lower layers (profile and overrides).
 type CoreExplicitSettings struct {
-	AllowLAN *bool   `json:"allow_lan,omitempty"`
-	IPv6     *bool   `json:"ipv6,omitempty"`
-	Mode     *string `json:"mode,omitempty"`
-	LogLevel *string `json:"log_level,omitempty"`
+	AllowLAN          *bool    `json:"allow_lan,omitempty"`
+	IPv6              *bool    `json:"ipv6,omitempty"`
+	Mode              *string  `json:"mode,omitempty"`
+	LogLevel          *string  `json:"log_level,omitempty"`
+	HTTPPort          *int     `json:"http_port,omitempty"`
+	SocksPort         *int     `json:"socks_port,omitempty"`
+	RedirPort         *int     `json:"redir_port,omitempty"`
+	TProxyPort        *int     `json:"tproxy_port,omitempty"`
+	BindAddress       *string  `json:"bind_address,omitempty"`
+	Authentication    []string `json:"authentication,omitempty"`
+	AuthenticationSet bool     `json:"authentication_set,omitempty"`
 }
 
 func (e CoreExplicitSettings) clone() CoreExplicitSettings {
@@ -124,6 +131,28 @@ func (e CoreExplicitSettings) clone() CoreExplicitSettings {
 		v := *e.LogLevel
 		out.LogLevel = &v
 	}
+	if e.HTTPPort != nil {
+		v := *e.HTTPPort
+		out.HTTPPort = &v
+	}
+	if e.SocksPort != nil {
+		v := *e.SocksPort
+		out.SocksPort = &v
+	}
+	if e.RedirPort != nil {
+		v := *e.RedirPort
+		out.RedirPort = &v
+	}
+	if e.TProxyPort != nil {
+		v := *e.TProxyPort
+		out.TProxyPort = &v
+	}
+	if e.BindAddress != nil {
+		v := *e.BindAddress
+		out.BindAddress = &v
+	}
+	out.Authentication = append([]string(nil), e.Authentication...)
+	out.AuthenticationSet = e.AuthenticationSet
 	return out
 }
 
@@ -141,6 +170,24 @@ type CoreSettings struct {
 	Secret string `json:"secret"`
 	// MixedPort is the Mihomo mixed HTTP/SOCKS5 inbound port.
 	MixedPort int `json:"mixed_port"`
+	// HTTPPort is the standalone HTTP proxy port (Mihomo "port"). 0 disables when explicitly set.
+	HTTPPort int `json:"http_port,omitempty"`
+	// SocksPort is the standalone SOCKS5 proxy port (Mihomo "socks-port").
+	SocksPort int `json:"socks_port,omitempty"`
+	// RedirPort is the transparent Redir proxy port (Mihomo "redir-port").
+	RedirPort int `json:"redir_port,omitempty"`
+	// TProxyPort is the transparent TProxy port (Mihomo "tproxy-port").
+	TProxyPort int `json:"tproxy_port,omitempty"`
+	// BindAddress controls Mihomo's "bind-address" (e.g. "*" or "127.0.0.1").
+	BindAddress string `json:"bind_address,omitempty"`
+	// Authentication holds Mihomo proxy credentials ("user:pass" per entry).
+	Authentication []string `json:"authentication,omitempty"`
+	// AutoGCMinutes schedules periodic PUT /debug/gc calls when > 0.
+	AutoGCMinutes int `json:"auto_gc_minutes,omitempty"`
+	// AutoRestart opts into automatic backoff restart when the managed core crashes unexpectedly.
+	AutoRestart bool `json:"auto_restart,omitempty"`
+	// AutoRestartMax caps consecutive crash-restart attempts before halting auto-restart.
+	AutoRestartMax int `json:"auto_restart_max,omitempty"`
 	// AllowLAN permits connections from local network devices.
 	AllowLAN bool `json:"allow_lan"`
 	// IPv6 enables IPv6 support in Mihomo.
@@ -177,6 +224,84 @@ func (c *CoreSettings) SetLogLevel(level string) {
 	c.Explicit.LogLevel = strPtr(level)
 }
 
+func (c *CoreSettings) SetHTTPPort(port int) {
+	c.HTTPPort = port
+	c.Explicit.HTTPPort = intPtr(port)
+}
+
+func (c *CoreSettings) ClearHTTPPort() {
+	c.HTTPPort = 0
+	c.Explicit.HTTPPort = nil
+}
+
+func (c *CoreSettings) SetSocksPort(port int) {
+	c.SocksPort = port
+	c.Explicit.SocksPort = intPtr(port)
+}
+
+func (c *CoreSettings) ClearSocksPort() {
+	c.SocksPort = 0
+	c.Explicit.SocksPort = nil
+}
+
+func (c *CoreSettings) SetRedirPort(port int) {
+	c.RedirPort = port
+	c.Explicit.RedirPort = intPtr(port)
+}
+
+func (c *CoreSettings) ClearRedirPort() {
+	c.RedirPort = 0
+	c.Explicit.RedirPort = nil
+}
+
+func (c *CoreSettings) SetTProxyPort(port int) {
+	c.TProxyPort = port
+	c.Explicit.TProxyPort = intPtr(port)
+}
+
+func (c *CoreSettings) ClearTProxyPort() {
+	c.TProxyPort = 0
+	c.Explicit.TProxyPort = nil
+}
+
+func (c *CoreSettings) SetBindAddress(addr string) {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		c.ClearBindAddress()
+		return
+	}
+	c.BindAddress = addr
+	c.Explicit.BindAddress = strPtr(addr)
+}
+
+func (c *CoreSettings) ClearBindAddress() {
+	c.BindAddress = ""
+	c.Explicit.BindAddress = nil
+}
+
+func (c *CoreSettings) SetAuthentication(entries []string) {
+	cleaned := cleanStringLines(entries)
+	c.Authentication = cleaned
+	c.Explicit.Authentication = append([]string(nil), cleaned...)
+	c.Explicit.AuthenticationSet = true
+}
+
+func (c *CoreSettings) ClearAuthentication() {
+	c.Authentication = nil
+	c.Explicit.Authentication = nil
+	c.Explicit.AuthenticationSet = false
+}
+
+// ValidateAuthEntry checks that an authentication entry has the "username:password" format.
+func ValidateAuthEntry(entry string) error {
+	trimmed := strings.TrimSpace(entry)
+	idx := strings.IndexByte(trimmed, ':')
+	if idx <= 0 || idx == len(trimmed)-1 {
+		return fmt.Errorf("无效认证条目 %q（需为 user:pass 格式）", trimmed)
+	}
+	return nil
+}
+
 // ExplicitPatchMap returns only the Mihomo YAML keys explicitly configured by the user.
 func (c CoreSettings) ExplicitPatchMap() map[string]any {
 	out := make(map[string]any)
@@ -192,10 +317,38 @@ func (c CoreSettings) ExplicitPatchMap() map[string]any {
 	if c.Explicit.LogLevel != nil && *c.Explicit.LogLevel != "" {
 		out["log-level"] = *c.Explicit.LogLevel
 	}
+	if c.Explicit.HTTPPort != nil {
+		out["port"] = *c.Explicit.HTTPPort
+	}
+	if c.Explicit.SocksPort != nil {
+		out["socks-port"] = *c.Explicit.SocksPort
+	}
+	if c.Explicit.RedirPort != nil {
+		out["redir-port"] = *c.Explicit.RedirPort
+	}
+	if c.Explicit.TProxyPort != nil {
+		out["tproxy-port"] = *c.Explicit.TProxyPort
+	}
+	if c.Explicit.BindAddress != nil && strings.TrimSpace(*c.Explicit.BindAddress) != "" {
+		out["bind-address"] = strings.TrimSpace(*c.Explicit.BindAddress)
+	}
+	if c.Explicit.AuthenticationSet {
+		cleaned := cleanStringLines(c.Explicit.Authentication)
+		if len(cleaned) > 0 {
+			arr := make([]any, len(cleaned))
+			for i, item := range cleaned {
+				arr[i] = item
+			}
+			out["authentication"] = arr
+		} else {
+			out["authentication"] = nil
+		}
+	}
 	return out
 }
 
 func boolPtr(v bool) *bool    { return &v }
+func intPtr(v int) *int       { return &v }
 func strPtr(v string) *string { return &v }
 
 // DNSSettings holds Sparkle-style managed Mihomo DNS and top-level hosts settings.
@@ -593,6 +746,9 @@ func DefaultConfig() AppConfig {
 			ControllerAddr: "127.0.0.1:9090",
 			UseIPC:         true,
 			MixedPort:      7890,
+			AutoGCMinutes:  0,
+			AutoRestart:    false,
+			AutoRestartMax: 3,
 			AllowLAN:       false,
 			IPv6:           false,
 			Mode:           "rule",
@@ -751,6 +907,50 @@ func (c *AppConfig) normalize() {
 	if c.Core.Explicit.IPv6 != nil {
 		c.Core.IPv6 = *c.Core.Explicit.IPv6
 	}
+	normalizeOptionalPort := func(dst *int, exp **int) {
+		if *exp != nil {
+			if **exp < 0 || **exp > 65535 {
+				*exp = nil
+				*dst = 0
+			} else {
+				*dst = **exp
+			}
+			return
+		}
+		if *dst < 0 || *dst > 65535 {
+			*dst = 0
+		}
+	}
+	normalizeOptionalPort(&c.Core.HTTPPort, &c.Core.Explicit.HTTPPort)
+	normalizeOptionalPort(&c.Core.SocksPort, &c.Core.Explicit.SocksPort)
+	normalizeOptionalPort(&c.Core.RedirPort, &c.Core.Explicit.RedirPort)
+	normalizeOptionalPort(&c.Core.TProxyPort, &c.Core.Explicit.TProxyPort)
+	if c.Core.Explicit.BindAddress != nil {
+		trimmed := strings.TrimSpace(*c.Core.Explicit.BindAddress)
+		if trimmed == "" {
+			c.Core.Explicit.BindAddress = nil
+			c.Core.BindAddress = ""
+		} else {
+			c.Core.Explicit.BindAddress = strPtr(trimmed)
+			c.Core.BindAddress = trimmed
+		}
+	} else {
+		c.Core.BindAddress = strings.TrimSpace(c.Core.BindAddress)
+	}
+	if c.Core.Explicit.AuthenticationSet {
+		c.Core.Explicit.Authentication = cleanStringLines(c.Core.Explicit.Authentication)
+		c.Core.Authentication = append([]string(nil), c.Core.Explicit.Authentication...)
+	} else {
+		c.Core.Authentication = cleanStringLines(c.Core.Authentication)
+	}
+	if c.Core.AutoGCMinutes < 0 {
+		c.Core.AutoGCMinutes = 0
+	}
+	if c.Core.AutoRestartMax <= 0 {
+		c.Core.AutoRestartMax = 3
+	} else if c.Core.AutoRestartMax > 10 {
+		c.Core.AutoRestartMax = 10
+	}
 	if c.Core.DelayTestURL == "" {
 		c.Core.DelayTestURL = "https://www.gstatic.com/generate_204"
 	}
@@ -871,6 +1071,7 @@ func (c AppConfig) clone() AppConfig {
 	c.Overrides = append([]OverrideMeta(nil), c.Overrides...)
 	c.GlobalOverrides = append([]string(nil), c.GlobalOverrides...)
 	c.SysProxy.Bypass = append([]string(nil), c.SysProxy.Bypass...)
+	c.Core.Authentication = append([]string(nil), c.Core.Authentication...)
 	c.Core.Explicit = c.Core.Explicit.clone()
 	c.DNS = c.DNS.clone()
 	c.Sniffer = c.Sniffer.clone()

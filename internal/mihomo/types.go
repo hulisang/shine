@@ -180,16 +180,19 @@ type CoreTUNConfig struct {
 
 // CoreConfig matches GET /configs.
 type CoreConfig struct {
-	Port        int           `json:"port"`
-	SocksPort   int           `json:"socks-port"`
-	MixedPort   int           `json:"mixed-port"`
-	AllowLAN    bool          `json:"allow-lan"`
-	BindAddr    string        `json:"bind-address"`
-	Mode        string        `json:"mode"`
-	LogLevel    string        `json:"log-level"`
-	IPv6        bool          `json:"ipv6"`
-	GeodataMode bool          `json:"geodata-mode"`
-	Tun         CoreTUNConfig `json:"tun"`
+	Port           int           `json:"port"`
+	SocksPort      int           `json:"socks-port"`
+	RedirPort      int           `json:"redir-port"`
+	TProxyPort     int           `json:"tproxy-port"`
+	MixedPort      int           `json:"mixed-port"`
+	AllowLAN       bool          `json:"allow-lan"`
+	BindAddr       string        `json:"bind-address"`
+	Authentication []string      `json:"authentication"`
+	Mode           string        `json:"mode"`
+	LogLevel       string        `json:"log-level"`
+	IPv6           bool          `json:"ipv6"`
+	GeodataMode    bool          `json:"geodata-mode"`
+	Tun            CoreTUNConfig `json:"tun"`
 }
 
 // TUNEnabled reports whether the running Mihomo core currently has TUN enabled.

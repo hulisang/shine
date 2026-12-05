@@ -177,6 +177,9 @@ func isOptionalUnsupportedEndpoint(method, path string) bool {
 	if method == http.MethodPost && (path == "/cache/fakeip/flush" || path == "/configs/geo") {
 		return true
 	}
+	if method == http.MethodPut && path == "/debug/gc" {
+		return true
+	}
 	return false
 }
 
@@ -301,6 +304,11 @@ func (c *Client) UpdateRuleProvider(ctx context.Context, name string) error {
 // It only triggers an update; callers must inspect Geo file status independently.
 func (c *Client) UpdateGeoDatabases(ctx context.Context) error {
 	return c.doLongJSON(ctx, http.MethodPost, "/configs/geo", nil, nil)
+}
+
+// TriggerGC triggers Mihomo's runtime garbage collector (PUT /debug/gc).
+func (c *Client) TriggerGC(ctx context.Context) error {
+	return c.doJSON(ctx, http.MethodPut, "/debug/gc", nil, nil)
 }
 
 func (c *Client) streamWS(ctx context.Context, path string, onMessage func([]byte)) error {

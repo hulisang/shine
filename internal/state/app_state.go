@@ -52,25 +52,34 @@ type AppState struct {
 
 	// runtimeMu serializes core transitions and profile application. When both
 	// are needed, acquire runtimeMu before lifecycleMu.
-	runtimeMu          sync.Mutex
-	lifecycleMu        sync.Mutex
-	corePatchMu        sync.Mutex
-	coreDownloadMu     sync.Mutex
-	coreDownloadTask   chan struct{}
-	cancelCoreDownload context.CancelFunc
-	coreTask           chan struct{}
-	cancelCoreStart    context.CancelFunc
-	shutdownDone       chan struct{}
-	managedSession     uint64
-	managedProxyPort   int
-	managedEndpoint    mihomo.Endpoint
-	profileTask        chan struct{}
-	profilePending     bool
-	profileManual      bool
-	profileApply       ProfileApplySnapshot
-	proxyHold          bool
-	proxyRecovery      bool
-	proxySuppressed    bool
+	runtimeMu                sync.Mutex
+	lifecycleMu              sync.Mutex
+	corePatchMu              sync.Mutex
+	coreDownloadMu           sync.Mutex
+	coreDownloadTask         chan struct{}
+	cancelCoreDownload       context.CancelFunc
+	coreTask                 chan struct{}
+	cancelCoreStart          context.CancelFunc
+	shutdownDone             chan struct{}
+	managedSession           uint64
+	managedProxyPort         int
+	managedEndpoint          mihomo.Endpoint
+	profileTask              chan struct{}
+	profilePending           bool
+	profileManual            bool
+	profileApply             ProfileApplySnapshot
+	proxyHold                bool
+	proxyRecovery            bool
+	proxySuppressed          bool
+	autoRestartCount         int
+	autoRestartPending       bool
+	autoRestartHalted        bool
+	autoRestartGen           uint64
+	autoRestartTimer         *time.Timer
+	autoRestartStableTimer   *time.Timer
+	autoRestartDeferredProxy bool
+	autoRestartDelays        []time.Duration
+	autoRestartStableWindow  time.Duration
 
 	// --- UI-thread-only fields (mutated ONLY in Drain or UI event handlers) ---
 	Cfg                   config.AppConfig
@@ -114,6 +123,12 @@ type AppState struct {
 	DownloadingChannel    mihomo.CoreChannel
 	CoreDownloadProgress  mihomo.DownloadProgress
 	SwitchingCorePath     string
+	GCInFlight            bool
+	LastGCAt              time.Time
+	LastGCError           string
+	AutoRestartCount      int
+	AutoRestartPending    bool
+	AutoRestartHalted     bool
 	ConfigRev             uint64
 
 	testingGroupSession   uint64
@@ -138,6 +153,9 @@ type AppState struct {
 	streamCtx              context.Context
 	streamClient           *mihomo.Client
 	refreshCancel          context.CancelFunc
+	gcSessionStartedAt     time.Time
+	gcLastAttemptAt        time.Time
+	gcInFlightSession      uint64
 	inResetCore            bool
 	dirtyCfg               bool
 	inCoreStatus           *mihomo.StatusSnapshot
@@ -168,6 +186,8 @@ type AppState struct {
 	inCoreReleases         []coreReleaseUpdate
 	inCoreDownload         *coreDownloadSnapshot
 	inSwitchingCorePath    *string
+	inGCState              *coreGCSnapshot
+	inAutoRestart          *coreAutoRestartSnapshot
 	inTestingGrp           bool
 	inTestingPrx           bool
 	inClearFlushFakeIP     bool
@@ -346,6 +366,10 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	s.inCoreDownload = nil
 	switchingCorePath := s.inSwitchingCorePath
 	s.inSwitchingCorePath = nil
+	gcState := s.inGCState
+	s.inGCState = nil
+	autoRestart := s.inAutoRestart
+	s.inAutoRestart = nil
 	clearGroupDelay, clearProxyDelay := s.inTestingGrp, s.inTestingPrx
 	s.inTestingGrp, s.inTestingPrx = false, false
 	clearFlushFakeIP := s.inClearFlushFakeIP
@@ -427,6 +451,11 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	if switchingCorePath != nil {
 		s.SwitchingCorePath = *switchingCorePath
 	}
+	if autoRestart != nil {
+		s.AutoRestartCount = autoRestart.count
+		s.AutoRestartPending = autoRestart.pending
+		s.AutoRestartHalted = autoRestart.halted
+	}
 	if dirtyCfg {
 		s.Cfg = s.Store.Config()
 		s.ConfigRev++
@@ -475,6 +504,17 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 		s.UpdatingProxyProvider = map[string]bool{}
 		s.UpdatingRuleProvider = map[string]bool{}
 		s.ActiveConns, s.ClosedConns = nil, nil
+		s.GCInFlight = false
+		s.LastGCError = ""
+	}
+	if gcState != nil {
+		s.GCInFlight = gcState.inFlight
+		if gcState.hasResult {
+			if !gcState.lastAt.IsZero() {
+				s.LastGCAt = gcState.lastAt
+			}
+			s.LastGCError = gcState.lastErr
+		}
 	}
 	if coreConfig != nil {
 		s.CoreConfig = *coreConfig
@@ -561,6 +601,10 @@ func (s *AppState) StopStreams() {
 		s.streamCancel, s.streamCtx, s.streamClient, s.refreshCancel = nil, nil, nil, nil
 	}
 	s.streamSession++
+	s.gcSessionStartedAt = time.Time{}
+	s.gcLastAttemptAt = time.Time{}
+	s.gcInFlightSession = 0
+	s.inGCState = nil
 	s.inResetCore = true
 	s.inTestingGrp, s.inTestingPrx, s.inClearFlushFakeIP = false, false, false
 	s.inClearUpdatingGeo, s.inClearRefreshingRes = false, false
@@ -584,6 +628,9 @@ func (s *AppState) StartStreams(cli *mihomo.Client) {
 	s.streamCancel = cancel
 	s.streamCtx = ctx
 	s.streamClient = cli
+	s.gcSessionStartedAt = time.Now()
+	s.gcLastAttemptAt = time.Time{}
+	s.gcInFlightSession = 0
 	s.mu.Unlock()
 	callbacks := s.newStreamCallbacks(ctx)
 

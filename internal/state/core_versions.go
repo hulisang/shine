@@ -252,6 +252,7 @@ func (s *AppState) SwitchCoreAsync(newBinaryPath string) {
 	if s.shutdownDone != nil || s.coreTask != nil {
 		return
 	}
+	s.cancelAutoRestartLocked(true)
 	s.postCoreBusy(true)
 	s.publishSwitchingCore(candidate)
 	s.coreTask = make(chan struct{})
