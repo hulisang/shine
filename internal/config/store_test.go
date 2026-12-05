@@ -242,3 +242,46 @@ func TestStoreDownloadAndGenerateRuntimeConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopExperienceConfigDefaultsAndNormalize(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := store.Config()
+	if cfg.Theme != ThemeSystem {
+		t.Fatalf("default Theme = %q, want %q", cfg.Theme, ThemeSystem)
+	}
+	if cfg.Backdrop != BackdropNone {
+		t.Fatalf("default Backdrop = %q, want %q", cfg.Backdrop, BackdropNone)
+	}
+	if cfg.Language != LangSystem {
+		t.Fatalf("default Language = %q, want %q", cfg.Language, LangSystem)
+	}
+
+	if err := store.Update(func(c *AppConfig) {
+		c.Theme = ThemeLight
+		c.Backdrop = BackdropMica
+		c.Language = LangEN
+		c.StartMinimized = true
+		c.Shortcuts = ShortcutSettings{
+			ToggleSysProxy: "Ctrl+Alt+P",
+			CycleMode:      "Ctrl+Alt+M",
+			ToggleWindow:   "Ctrl+Alt+S",
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	reloaded, err := OpenStore(store.DataDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := reloaded.Config()
+	if got.Theme != ThemeLight || got.Backdrop != BackdropMica || got.Language != LangEN || !got.StartMinimized {
+		t.Fatalf("persisted desktop settings mismatch: %+v", got)
+	}
+	if got.Shortcuts.ToggleSysProxy != "Ctrl+Alt+P" || got.Shortcuts.CycleMode != "Ctrl+Alt+M" || got.Shortcuts.ToggleWindow != "Ctrl+Alt+S" {
+		t.Fatalf("persisted shortcuts mismatch: %+v", got.Shortcuts)
+	}
+}

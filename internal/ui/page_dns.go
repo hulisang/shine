@@ -8,45 +8,45 @@ import (
 
 var dnsEnhancedModeChoices = []string{"fake-ip", "redir-host"}
 
-func dnsEnhancedModeLabel(mode string) string {
+func (m *Model) dnsEnhancedModeLabel(mode string) string {
 	switch mode {
 	case "redir-host":
-		return "真实 IP"
+		return m.T("真实 IP", "Redir-Host")
 	default:
-		return "虚假 IP"
+		return m.T("虚假 IP", "Fake-IP")
 	}
 }
 
 func (m *Model) dnsSummary() string {
 	dns := m.App.Cfg.DNS
 	if !dns.Control {
-		return "跟随配置"
+		return m.T("跟随配置", "Follow Profile")
 	}
 	if !dns.Enable {
-		return "已关闭"
+		return m.T("已关闭", "Off")
 	}
-	return dnsEnhancedModeLabel(dns.EnhancedMode)
+	return m.dnsEnhancedModeLabel(dns.EnhancedMode)
 }
 
 func (m *Model) pageDNS(c ui.C) {
 	theme := c.Theme()
-	subtitle := "托管 DNS 与 Hosts 配置 · " + m.dnsSummary()
+	subtitle := m.T("托管 DNS 与 Hosts 配置 · ", "Managed DNS & Hosts · ") + m.dnsSummary()
 
-	pageHeader(c, "DNS 设置", subtitle, func() {
+	pageHeader(c, m.T("DNS 设置", "DNS Settings"), subtitle, func() {
 		if m.App.FlushingFakeIP {
 			ui.Spinner(c)
 		}
-		if ui.Button(c, "清除 Fake-IP 缓存").Outline().Small().Disabled(m.App.FlushingFakeIP).Clicked() {
+		if ui.Button(c, m.T("清除 Fake-IP 缓存", "Flush Fake-IP")).Outline().Small().Disabled(m.App.FlushingFakeIP).Clicked() {
 			m.App.FlushFakeIPAsync()
 		}
-		if ui.Button(c, "恢复默认").Outline().Small().Clicked() {
+		if ui.Button(c, m.T("恢复默认", "Reset Defaults")).Outline().Small().Clicked() {
 			def := config.DefaultDNSSettings()
 			def.Control = m.DNSControl
 			m.syncDNSDraft(def)
 			if err := m.App.SaveDNSSettings(def); err != nil {
-				m.Toaster.Show("保存 DNS 失败", err.Error(), ui.ToastError)
+				m.Toaster.Show(m.T("保存 DNS 失败", "Failed to save DNS"), err.Error(), ui.ToastError)
 			} else {
-				m.Toaster.Show("已恢复默认", "已保存默认 DNS 参数", ui.ToastSuccess)
+				m.Toaster.Show(m.T("已恢复默认", "Defaults Restored"), m.T("已保存默认 DNS 参数", "Default DNS parameters saved"), ui.ToastSuccess)
 			}
 		}
 	})
@@ -73,9 +73,9 @@ func (m *Model) pageDNS(c ui.C) {
 					ui.Spacer(c)
 					ui.Text(c, "域名映射模式").FontSize(13)
 					if m.DNSControl {
-						ui.Choice(c, &m.DNSEnhancedMode, dnsEnhancedModeChoices, dnsEnhancedModeLabel)
+						ui.Choice(c, &m.DNSEnhancedMode, dnsEnhancedModeChoices, m.dnsEnhancedModeLabel)
 					} else {
-						ui.Text(c, dnsEnhancedModeLabel(m.DNSEnhancedMode)).FontSize(12).Muted().
+						ui.Text(c, m.dnsEnhancedModeLabel(m.DNSEnhancedMode)).FontSize(12).Muted().
 							PadSides(4, 10, 4, 10).Radius(6).Background(theme.Muted)
 					}
 				})

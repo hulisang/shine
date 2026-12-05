@@ -5,11 +5,14 @@ package main
 import (
 	"log"
 	"os"
+	"slices"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/ui"
 
 	"shine/internal/config"
+	"shine/internal/i18n"
 	"shine/internal/mihomo"
 	"shine/internal/state"
 	"shine/internal/sys"
@@ -36,9 +39,11 @@ func main() {
 	appState := state.New(store, platform, inv)
 	appState.ReportSysProxyRecovery(proxyRecovery)
 	model := shineui.NewModel(appState)
+	startMinimizedFlag := slices.Contains(os.Args[1:], "--minimized")
 
 	err = app.RunApplication(func(a *app.Application) error {
 		var mainWin *app.Window
+		var stopAppearance func()
 
 		winCfg := buildWindowConfig(model)
 		winCfg.OnCloseRequest = func(allow func()) {
@@ -49,6 +54,10 @@ func main() {
 			allow()
 		}
 		winCfg.OnClosed = func() {
+			if stopAppearance != nil {
+				stopAppearance()
+				stopAppearance = nil
+			}
 			appState.Shutdown()
 			a.Quit()
 		}
@@ -59,9 +68,31 @@ func main() {
 			return openErr
 		}
 
+		stopAppearance = app.WatchSystemAppearance(func() {
+			model.SyncSystemAppearance()
+			inv.Invalidate()
+		})
+		a.OnReopen(func() {
+			if mainWin != nil {
+				mainWin.Show()
+			}
+		})
+
+		toggleWindow := func() {
+			if mainWin == nil {
+				return
+			}
+			if mainWin.Hidden() {
+				mainWin.Show()
+			} else {
+				mainWin.Hide()
+			}
+		}
+		appState.SetWindowToggleHandler(toggleWindow)
+
 		// Register system tray icon & Sparkle-style quick menu.
-		_, _ = a.AddStatusItem(app.StatusItemConfig{
-			Tooltip: "Shine - Mihomo 代理客户端",
+		_, trayErr := a.AddStatusItem(app.StatusItemConfig{
+			Tooltip: i18n.T(i18n.Resolve(appState.Store.Config().Language, app.PreferredLanguages()), "Shine - Mihomo 代理客户端", "Shine - Mihomo Proxy Client"),
 			Icon: app.StatusIcon{
 				Size: 32,
 				RGBA: sys.RenderShineIcon(32),
@@ -71,17 +102,22 @@ func main() {
 			},
 			Menu: func() []app.MenuItem {
 				cfg := appState.Store.Config()
+				lang := i18n.Resolve(cfg.Language, app.PreferredLanguages())
+				t := func(zh, en string) string { return i18n.T(lang, zh, en) }
+
 				proxy := appState.SystemProxyStatus()
-				proxyTitle := "系统代理"
+				proxyTitle := t("系统代理", "System Proxy")
 				if proxy.RecoveryPending {
-					proxyTitle += "（待恢复）"
+					proxyTitle += t("（待恢复）", " (Recovery Pending)")
 				} else if cfg.SysProxy.Enabled && proxy.Port == 0 {
-					proxyTitle += "（等待内核）"
+					proxyTitle += t("（等待内核）", " (Waiting for Core)")
+				} else if proxy.Port != 0 && proxy.Mode == config.SysProxyModePAC {
+					proxyTitle += " (PAC)"
 				}
 				return []app.MenuItem{
 					{
 						ID:    "show",
-						Title: "显示窗口",
+						Title: t("显示窗口", "Show Window"),
 						OnSelect: func() {
 							mainWin.Show()
 						},
@@ -95,7 +131,7 @@ func main() {
 					},
 					{
 						ID:      "tun",
-						Title:   "虚拟网卡",
+						Title:   t("虚拟网卡", "TUN Mode"),
 						Checked: appState.TUNStatus().Active,
 						OnSelect: func() {
 							appState.SetTUNEnabled(!cfg.TUN.Enable)
@@ -104,11 +140,11 @@ func main() {
 					},
 					{
 						ID:    "mode",
-						Title: "出站模式",
+						Title: t("出站模式", "Outbound Mode"),
 						Submenu: []app.MenuItem{
 							{
 								ID:      "mode-rule",
-								Title:   "规则模式",
+								Title:   t("规则模式", "Rule"),
 								Checked: appState.EffectiveCoreMode() == "rule",
 								OnSelect: func() {
 									appState.SetOutboundMode("rule")
@@ -117,7 +153,7 @@ func main() {
 							},
 							{
 								ID:      "mode-global",
-								Title:   "全局模式",
+								Title:   t("全局模式", "Global"),
 								Checked: appState.EffectiveCoreMode() == "global",
 								OnSelect: func() {
 									appState.SetOutboundMode("global")
@@ -126,7 +162,7 @@ func main() {
 							},
 							{
 								ID:      "mode-direct",
-								Title:   "直连模式",
+								Title:   t("直连模式", "Direct"),
 								Checked: appState.EffectiveCoreMode() == "direct",
 								OnSelect: func() {
 									appState.SetOutboundMode("direct")
@@ -138,8 +174,12 @@ func main() {
 					{Separator: true},
 					{
 						ID:    "quit",
-						Title: "退出应用",
+						Title: t("退出应用", "Quit Shine"),
 						OnSelect: func() {
+							if stopAppearance != nil {
+								stopAppearance()
+								stopAppearance = nil
+							}
 							appState.Shutdown()
 							a.Quit()
 						},
@@ -147,6 +187,21 @@ func main() {
 				}
 			},
 		})
+
+		// Start silently in the system tray when StartMinimized is enabled and tray is available.
+		if trayErr == nil && (appState.Cfg.StartMinimized || startMinimizedFlag) {
+			mainWin.Hide()
+		}
+
+		// Register configured system-wide global shortcuts and surface any conflicts.
+		if statuses := appState.ApplyGlobalShortcuts(appState.Cfg.Shortcuts); len(statuses) > 0 {
+			for _, st := range statuses {
+				if st.Conflict && st.Error != "" {
+					appState.PushToast("全局快捷键注册冲突", st.Error, ui.ToastWarning)
+					break
+				}
+			}
+		}
 
 		// Auto-start sidecar if a mihomo binary is already present, or connect if ExternalMode is set.
 		if appState.Cfg.Core.ExternalMode || appState.Cfg.Core.BinaryPath != "" {

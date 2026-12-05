@@ -30,38 +30,38 @@ func coreChannelLabel(ch mihomo.CoreChannel) string {
 func (m *Model) pageMihomo(c ui.C) {
 	theme := c.Theme()
 	st := m.App.CoreStatus
-	subtitle := fmt.Sprintf("状态：%s", coreStateLabel(st.State))
+	subtitle := fmt.Sprintf(m.T("状态：%s", "Status: %s"), m.coreStateText(st.State))
 	if st.Version != "" {
 		subtitle += " · " + st.Version
 	}
 	if m.App.MemoryInuse > 0 {
-		subtitle += " · 内存 " + state.FormatBytes(m.App.MemoryInuse)
+		subtitle += m.T(" · 内存 ", " · Mem ") + state.FormatBytes(m.App.MemoryInuse)
 	}
 
-	pageHeader(c, "内核设置", subtitle, func() {
+	pageHeader(c, m.T("内核设置", "Mihomo Core"), subtitle, func() {
 		if m.App.BusyCore {
 			ui.Spinner(c)
 		}
 		running := st.State == mihomo.StateRunning || st.State == mihomo.StateExternal
 		if running {
-			if ui.Button(c, "重启内核").Icon(IconRefresh).Outline().Small().Disabled(m.App.BusyCore).Clicked() {
+			if ui.Button(c, m.T("重启内核", "Restart")).Icon(IconRefresh).Outline().Small().Disabled(m.App.BusyCore).Clicked() {
 				m.App.StartCoreAsync()
 			}
-			if ui.Button(c, "停止内核").DestructiveOutline().Small().Disabled(m.App.BusyCore).Clicked() {
+			if ui.Button(c, m.T("停止内核", "Stop")).DestructiveOutline().Small().Disabled(m.App.BusyCore).Clicked() {
 				m.App.StopCoreAsync()
 			}
 		} else if st.State == mihomo.StateStarting && m.App.BusyCore {
-			if ui.Button(c, "取消启动").Outline().Small().Clicked() {
+			if ui.Button(c, m.T("取消启动", "Cancel")).Outline().Small().Clicked() {
 				m.App.StopCoreAsync()
 			}
 		} else if st.State == mihomo.StateStopping {
-			if ui.Button(c, "重试停止").DestructiveOutline().Small().Disabled(m.App.BusyCore).Clicked() {
+			if ui.Button(c, m.T("重试停止", "Retry Stop")).DestructiveOutline().Small().Disabled(m.App.BusyCore).Clicked() {
 				m.App.StopCoreAsync()
 			}
 		} else {
-			startLabel := "启动内核"
+			startLabel := m.T("启动内核", "Start Core")
 			if m.App.Cfg.Core.ExternalMode {
-				startLabel = "连接外部内核"
+				startLabel = m.T("连接外部内核", "Connect Core")
 			}
 			if ui.Button(c, startLabel).Small().Disabled(m.App.BusyCore).Clicked() {
 				m.App.StartCoreAsync()
@@ -75,25 +75,25 @@ func (m *Model) pageMihomo(c ui.C) {
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
 				ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, "内核运行状态").FontSize(14).Bold()
+					ui.Text(c, m.T("内核运行状态", "Core Status")).FontSize(14).Bold()
 					ui.Spacer(c)
 					if st.PID > 0 {
 						ui.Text(c, fmt.Sprintf("PID %d", st.PID)).FontSize(11).Muted().Mono()
 					}
-					if ui.Button(c, "打开内核目录").Outline().XSmall().Clicked() {
+					if ui.Button(c, m.T("打开内核目录", "Open Cores Folder")).Outline().XSmall().Clicked() {
 						_ = m.App.Platform.OpenFolder(m.App.Store.CoresDir())
 					}
 				})
 				if st.Endpoint.IPCPath != "" {
-					ui.Text(c, "IPC 通道："+st.Endpoint.IPCPath).FontSize(12).Muted().Mono()
+					ui.Text(c, m.T("IPC 通道：", "IPC Path: ")+st.Endpoint.IPCPath).FontSize(12).Muted().Mono()
 				} else {
-					ui.Text(c, "控制器地址：http://"+m.App.Cfg.Core.ControllerAddr).FontSize(12).Muted().Mono()
+					ui.Text(c, m.T("控制器地址：http://", "Controller: http://")+m.App.Cfg.Core.ControllerAddr).FontSize(12).Muted().Mono()
 				}
 				if st.LastError != "" {
-					ui.Wrap(c, "最近错误："+st.LastError).FontSize(12).Color(theme.Danger)
+					ui.Wrap(c, m.T("最近错误：", "Last error: ")+st.LastError).FontSize(12).Color(theme.Danger)
 				}
 				if st.StopMethod != "" {
-					ui.Text(c, "停止方式："+string(st.StopMethod)).FontSize(12).Muted()
+					ui.Text(c, m.T("停止方式：", "Stop method: ")+string(st.StopMethod)).FontSize(12).Muted()
 				}
 			})
 

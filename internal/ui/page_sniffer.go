@@ -11,10 +11,10 @@ import (
 func (m *Model) snifferSummary() string {
 	s := m.App.Cfg.Sniffer
 	if !s.Control {
-		return "跟随配置"
+		return m.T("跟随配置", "Follow Profile")
 	}
 	if !s.Enable {
-		return "已关闭"
+		return m.T("已关闭", "Off")
 	}
 	var protos []string
 	if s.HTTP {
@@ -27,24 +27,24 @@ func (m *Model) snifferSummary() string {
 		protos = append(protos, "QUIC")
 	}
 	if len(protos) == 0 {
-		return "已开启"
+		return m.T("已开启", "On")
 	}
 	return strings.Join(protos, "/")
 }
 
 func (m *Model) pageSniffer(c ui.C) {
 	theme := c.Theme()
-	subtitle := "托管域名嗅探配置 · " + m.snifferSummary()
+	subtitle := m.T("托管域名嗅探配置 · ", "Managed Domain Sniffer · ") + m.snifferSummary()
 
-	pageHeader(c, "域名嗅探设置", subtitle, func() {
-		if ui.Button(c, "恢复默认").Outline().Small().Clicked() {
+	pageHeader(c, m.T("域名嗅探设置", "Domain Sniffer"), subtitle, func() {
+		if ui.Button(c, m.T("恢复默认", "Reset Defaults")).Outline().Small().Clicked() {
 			def := config.DefaultSnifferSettings()
 			def.Control = m.SnifferControl
 			m.syncSnifferDraft(def)
 			if err := m.App.SaveSnifferSettings(def); err != nil {
-				m.Toaster.Show("保存域名嗅探失败", err.Error(), ui.ToastError)
+				m.Toaster.Show(m.T("保存域名嗅探失败", "Failed to save sniffer"), err.Error(), ui.ToastError)
 			} else {
-				m.Toaster.Show("已恢复默认", "已保存默认域名嗅探配置", ui.ToastSuccess)
+				m.Toaster.Show(m.T("已恢复默认", "Defaults Restored"), m.T("已保存默认域名嗅探配置", "Default sniffer settings saved"), ui.ToastSuccess)
 			}
 		}
 	})

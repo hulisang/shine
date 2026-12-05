@@ -22,6 +22,13 @@ var (
 	overrideLayoutChoices = []string{"并排", "统一"}
 )
 
+func (m *Model) overrideTabLabel(tab string) string {
+	if tab == "生效配置与差异" {
+		return m.T("生效配置与差异", "Effective & Diff")
+	}
+	return m.T("覆写列表", "Overrides")
+}
+
 func (m *Model) initOverrideDiff() {
 	m.OverrideDiff.Snapshot = components.CodeDiffSnapshot{
 		Layout:                components.CodeDiffSideBySide,
@@ -124,29 +131,29 @@ func (m *Model) refreshOverridePreview(force bool) {
 
 func (m *Model) pageOverrides(c ui.C) {
 	globalActive, profileActive := m.activeOverrideCounts()
-	subtitle := fmt.Sprintf("共 %d 个覆写 · 全局生效 %d · 当前订阅绑定 %d", len(m.App.Cfg.Overrides), globalActive, profileActive)
+	subtitle := fmt.Sprintf(m.T("共 %d 个覆写 · 全局生效 %d · 当前订阅绑定 %d", "%d overrides · %d global · %d profile"), len(m.App.Cfg.Overrides), globalActive, profileActive)
 
-	pageHeader(c, "覆写", subtitle, func() {
-		if ui.Button(c, "导入文件").Icon(IconUpload).Outline().Small().Clicked() {
+	pageHeader(c, m.T("覆写", "Overrides"), subtitle, func() {
+		if ui.Button(c, m.T("导入文件", "Import File")).Icon(IconUpload).Outline().Small().Clicked() {
 			c.After(m.openImportOverrideDialog)
 		}
-		if ui.Button(c, "新建空白").Icon(IconPlus).Outline().Small().Clicked() {
-			name := fmt.Sprintf("空白覆写 %d", len(m.App.Cfg.Overrides)+1)
+		if ui.Button(c, m.T("新建空白", "New Blank")).Icon(IconPlus).Outline().Small().Clicked() {
+			name := fmt.Sprintf(m.T("空白覆写 %d", "Override %d"), len(m.App.Cfg.Overrides)+1)
 			meta, err := m.App.CreateLocalOverride(name, nil, false)
 			if err != nil {
-				m.Toaster.Show("创建覆写失败", err.Error(), ui.ToastError)
+				m.Toaster.Show(m.T("创建覆写失败", "Failed to create override"), err.Error(), ui.ToastError)
 			} else {
-				m.Toaster.Show("已创建覆写", meta.Name, ui.ToastSuccess)
+				m.Toaster.Show(m.T("已创建覆写", "Override created"), meta.Name, ui.ToastSuccess)
 			}
 		}
-		if ui.Button(c, "重载内核").Icon(IconRefresh).Small().Clicked() {
+		if ui.Button(c, m.T("重载内核", "Reload Core")).Icon(IconRefresh).Small().Clicked() {
 			m.App.ReloadActiveProfileAsync()
 		}
 	})
 
 	ui.Column(c).Grow(1).FillWidth().Pad(16).Gap(12).Children(func() {
 		ui.Row(c).FillWidth().Gap(12).Items(ui.Center).Children(func() {
-			if ui.Choice(c, &m.OverrideTab, overrideTabChoices, nil).Changed() {
+			if ui.Choice(c, &m.OverrideTab, overrideTabChoices, m.overrideTabLabel).Changed() {
 				if m.OverrideTab == "生效配置与差异" {
 					m.refreshOverridePreview(true)
 				}

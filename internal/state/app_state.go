@@ -138,6 +138,7 @@ type AppState struct {
 	AutoRestartCount      int
 	AutoRestartPending    bool
 	AutoRestartHalted     bool
+	ShortcutStatuses      map[string]ShortcutBindingStatus
 	ConfigRev             uint64
 
 	testingGroupSession   uint64
@@ -197,6 +198,9 @@ type AppState struct {
 	inSwitchingCorePath    *string
 	inGCState              *coreGCSnapshot
 	inAutoRestart          *coreAutoRestartSnapshot
+	shortcuts              *ShortcutManager
+	toggleWindowFn         func()
+	inShortcutStatuses     map[string]ShortcutBindingStatus
 	inTestingGrp           bool
 	inTestingPrx           bool
 	inClearFlushFakeIP     bool
@@ -240,6 +244,8 @@ func newAppState(store *config.Store, platform sys.Platform, inv *app.Invalidato
 		CoreReleases:           map[mihomo.CoreChannel]*mihomo.ReleaseInfo{},
 		CoreReleaseErrors:      map[mihomo.CoreChannel]string{},
 		CheckingCoreRelease:    map[mihomo.CoreChannel]bool{},
+		ShortcutStatuses:       map[string]ShortcutBindingStatus{},
+		shortcuts:              NewShortcutManager(nil),
 		inFlightProfiles:       map[string]struct{}{},
 		inFlightOverrides:      map[string]struct{}{},
 		inFlightProxyProviders: map[string]struct{}{},
@@ -379,6 +385,8 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	s.inGCState = nil
 	autoRestart := s.inAutoRestart
 	s.inAutoRestart = nil
+	shortcutStatuses := s.inShortcutStatuses
+	s.inShortcutStatuses = nil
 	clearGroupDelay, clearProxyDelay := s.inTestingGrp, s.inTestingPrx
 	s.inTestingGrp, s.inTestingPrx = false, false
 	clearFlushFakeIP := s.inClearFlushFakeIP
@@ -464,6 +472,9 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 		s.AutoRestartCount = autoRestart.count
 		s.AutoRestartPending = autoRestart.pending
 		s.AutoRestartHalted = autoRestart.halted
+	}
+	if shortcutStatuses != nil {
+		s.ShortcutStatuses = shortcutStatuses
 	}
 	if dirtyCfg {
 		s.Cfg = s.Store.Config()

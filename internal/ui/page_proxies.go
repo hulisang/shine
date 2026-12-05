@@ -13,22 +13,33 @@ import (
 
 var proxySortOptions = []string{"默认", "延迟", "名称"}
 
+func (m *Model) proxySortLabel(opt string) string {
+	switch opt {
+	case "延迟":
+		return m.T("延迟", "Delay")
+	case "名称":
+		return m.T("名称", "Name")
+	default:
+		return m.T("默认", "Default")
+	}
+}
+
 func (m *Model) pageProxies(c ui.C) {
 	theme := c.Theme()
-	subtitle := fmt.Sprintf("模式：%s · %d 个分组", modeDisplayName(m.App.EffectiveCoreMode()), len(m.App.ProxyGroups))
+	subtitle := fmt.Sprintf(m.T("模式：%s · %d 个分组", "Mode: %s · %d groups"), m.outboundModeLabel(m.App.EffectiveCoreMode()), len(m.App.ProxyGroups))
 
-	pageHeader(c, "代理组", subtitle, func() {
-		if ui.Button(c, "全部展开").Outline().Small().Clicked() {
+	pageHeader(c, m.T("代理组", "Proxies"), subtitle, func() {
+		if ui.Button(c, m.T("全部展开", "Expand All")).Outline().Small().Clicked() {
 			for _, grp := range m.App.ProxyGroups {
 				m.CollapsedGroups[grp.Name] = false
 			}
 		}
-		if ui.Button(c, "全部折叠").Outline().Small().Clicked() {
+		if ui.Button(c, m.T("全部折叠", "Collapse All")).Outline().Small().Clicked() {
 			for _, grp := range m.App.ProxyGroups {
 				m.CollapsedGroups[grp.Name] = true
 			}
 		}
-		if ui.Button(c, "刷新").Icon(IconRefresh).Outline().Small().Clicked() {
+		if ui.Button(c, m.T("刷新", "Refresh")).Icon(IconRefresh).Outline().Small().Clicked() {
 			m.App.RefreshAllAsync()
 		}
 	})
@@ -36,10 +47,10 @@ func (m *Model) pageProxies(c ui.C) {
 	ui.Column(c).Grow(1).FillWidth().Pad(16).Gap(12).Children(func() {
 		// Search, sort, and unavailable filter toolbar
 		ui.Row(c).FillWidth().Gap(12).Items(ui.Center).Children(func() {
-			ui.TextField(c, &m.ProxySearch, "搜索代理", "筛选代理节点或分组...").
+			ui.TextField(c, &m.ProxySearch, m.T("搜索代理", "Search proxies"), m.T("筛选代理节点或分组...", "Filter proxy nodes or groups...")).
 				Icon(IconSearch).Grow(1).Basis(0)
-			ui.Switch(c, &m.ProxyHideUnavailable, "隐藏不可用").Small().Shrink(0)
-			ui.Choice(c, &m.ProxySort, proxySortOptions, nil).Shrink(0)
+			ui.Switch(c, &m.ProxyHideUnavailable, m.T("隐藏不可用", "Hide Unavailable")).Small().Shrink(0)
+			ui.Choice(c, &m.ProxySort, proxySortOptions, m.proxySortLabel).Shrink(0)
 		})
 
 		if len(m.App.ProxyGroups) == 0 {

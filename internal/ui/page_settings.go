@@ -1,51 +1,112 @@
 package ui
 
 import (
+	"fmt"
+
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"shine/internal/config"
+	"shine/internal/state"
 )
 
-var themeChoices = []string{"深色", "浅色"}
+var (
+	themeModeChoices = []config.ThemeMode{config.ThemeSystem, config.ThemeDark, config.ThemeLight}
+	backdropChoices  = []config.BackdropMode{config.BackdropNone, config.BackdropMica, config.BackdropAcrylic}
+	languageChoices  = []config.LanguageMode{config.LangSystem, config.LangZH, config.LangEN}
+)
+
+func (m *Model) themeModeLabel(mode config.ThemeMode) string {
+	switch mode {
+	case config.ThemeLight:
+		return m.T("浅色", "Light")
+	case config.ThemeDark:
+		return m.T("深色", "Dark")
+	default:
+		return m.T("跟随系统", "System")
+	}
+}
+
+func (m *Model) backdropModeLabel(mode config.BackdropMode) string {
+	switch mode {
+	case config.BackdropMica:
+		return "Mica"
+	case config.BackdropAcrylic:
+		return "Acrylic"
+	default:
+		return m.T("关闭", "Off")
+	}
+}
+
+func (m *Model) languageModeLabel(lang config.LanguageMode) string {
+	switch lang {
+	case config.LangZH:
+		return "简体中文"
+	case config.LangEN:
+		return "English"
+	default:
+		return m.T("自动", "Auto")
+	}
+}
 
 func (m *Model) pageSettings(c ui.C) {
 	theme := c.Theme()
 
-	pageHeader(c, "应用设置", "外观、桌面行为与数据目录", nil)
+	pageHeader(
+		c,
+		m.T("应用设置", "Settings"),
+		m.T("外观、窗口材质、全局快捷键、语言与数据目录", "Appearance, backdrop, global shortcuts, language, and storage"),
+		nil,
+	)
 
 	ui.Scroll(c).Grow(1).FillWidth().Pad(16).Gap(12).Scrollbars().Children(func() {
-		// Appearance card
+		// Appearance & Language card
 		ui.Column(c).FillWidth().Pad(14).Gap(12).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
-				ui.Text(c, "外观设置").FontSize(14).Bold()
+				ui.Text(c, m.T("外观与语言", "Appearance & Language")).FontSize(14).Bold()
 
-				ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
-					ui.Text(c, "背景色").FontSize(13)
+				ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, m.T("主题模式", "Theme")).FontSize(13)
 					ui.Spacer(c)
-					cur := "深色"
-					if m.App.Cfg.Theme == config.ThemeLight {
-						cur = "浅色"
+					curTheme := m.App.Cfg.Theme
+					if ui.Choice(c, &curTheme, themeModeChoices, m.themeModeLabel).Shrink(0).Changed() {
+						m.ApplyTheme(curTheme, m.App.Cfg.AccentHex)
 					}
-					if ui.Choice(c, &cur, themeChoices, nil).Changed() {
-						if cur == "浅色" {
-							m.ApplyTheme(config.ThemeLight, m.App.Cfg.AccentHex)
-						} else {
-							m.ApplyTheme(config.ThemeDark, m.App.Cfg.AccentHex)
-						}
+				})
+
+				ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+					ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+						ui.Text(c, m.T("窗口材质（Windows 11）", "Window Backdrop (Windows 11)")).FontSize(13)
+						ui.Wrap(c, m.T("可选 Mica 或 Acrylic 原生半透明材质，不支持的系统会自动回退为纯色背景。", "Optional native Mica or Acrylic translucency; falls back to solid fill when unsupported.")).FontSize(11).Muted().FillWidth()
+					})
+					curBackdrop := m.App.Cfg.Backdrop
+					if ui.Choice(c, &curBackdrop, backdropChoices, m.backdropModeLabel).Shrink(0).Changed() {
+						m.ApplyBackdrop(curBackdrop)
 					}
 				})
 
 				ui.Row(c).FillWidth().Items(ui.Center).Gap(10).Children(func() {
-					ui.Text(c, "主题色").FontSize(13)
+					ui.Text(c, m.T("主题色", "Accent Color")).FontSize(13)
 					ui.Spacer(c)
 					for _, preset := range AccentPresets {
 						col := gfx.RGB24(preset.Hex)
 						chosen := m.App.Cfg.AccentHex == preset.Hex
-						if ui.ColorSwatch(c.Key("accent-"+preset.Name), col, chosen, preset.Name).Clicked() {
+						label := m.T(preset.Name, preset.NameEN)
+						if ui.ColorSwatch(c.Key("accent-"+preset.Name), col, chosen, label).Clicked() {
 							m.ApplyTheme(m.App.Cfg.Theme, preset.Hex)
 						}
+					}
+				})
+
+				ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+					ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+						ui.Text(c, m.T("界面语言", "Language")).FontSize(13)
+						ui.Wrap(c, m.T("支持简体中文与 English，默认跟随系统语言，切换后立即生效。", "Supports Simplified Chinese and English; defaults to system language and applies immediately.")).FontSize(11).Muted().FillWidth()
+					})
+					curLang := m.App.Cfg.Language
+					if ui.Choice(c, &curLang, languageChoices, m.languageModeLabel).Shrink(0).Changed() {
+						m.ApplyLanguage(curLang)
 					}
 				})
 			})
@@ -54,34 +115,48 @@ func (m *Model) pageSettings(c ui.C) {
 		ui.Column(c).FillWidth().Pad(14).Gap(12).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
-				ui.Text(c, "桌面行为").FontSize(14).Bold()
+				ui.Text(c, m.T("桌面行为", "Desktop Behavior")).FontSize(14).Bold()
 
-				ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
-					ui.Column(c).Gap(2).Grow(1).Children(func() {
-						ui.Text(c, "关闭窗口时最小化到托盘").FontSize(13)
-						ui.Text(c, "关闭主窗口后保持 Mihomo 在系统托盘中继续运行。").FontSize(11).Muted()
+				ui.Row(c).FillWidth().Items(ui.Center).Gap(10).Children(func() {
+					ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+						ui.Text(c, m.T("关闭窗口时最小化到托盘", "Minimize to tray on close")).FontSize(13)
+						ui.Wrap(c, m.T("关闭主窗口后保持 Mihomo 在系统托盘中继续运行。", "Keep Mihomo running in the system tray when closing the main window.")).FontSize(11).Muted().FillWidth()
 					})
 					closeToTray := m.App.Cfg.CloseToTray
-					if ui.Switch(c, &closeToTray, "").Label("最小化到托盘").Changed() {
-						m.updateConfig("保存设置失败", func(cfg *config.AppConfig) { cfg.CloseToTray = closeToTray })
+					if ui.Switch(c, &closeToTray, "").Label(m.T("最小化到托盘", "Minimize to tray")).Shrink(0).Changed() {
+						m.updateConfig(m.T("保存设置失败", "Failed to save settings"), func(cfg *config.AppConfig) { cfg.CloseToTray = closeToTray })
 					}
 				})
 
-				ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
-					ui.Column(c).Gap(2).Grow(1).Children(func() {
-						ui.Text(c, "开机自启").FontSize(13)
-						ui.Text(c, "登录 Windows 时自动启动 Shine。").FontSize(11).Muted()
+				ui.Row(c).FillWidth().Items(ui.Center).Gap(10).Children(func() {
+					ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+						ui.Text(c, m.T("静默启动到托盘", "Start minimized to tray")).FontSize(13)
+						ui.Wrap(c, m.T("启动 Shine 时不弹出主窗口，直接驻留系统托盘运行。", "Start Shine hidden in the system tray without showing the main window.")).FontSize(11).Muted().FillWidth()
+					})
+					startMin := m.App.Cfg.StartMinimized
+					if ui.Switch(c, &startMin, "").Label(m.T("静默启动到托盘", "Start minimized to tray")).Shrink(0).Changed() {
+						m.updateConfig(m.T("保存设置失败", "Failed to save settings"), func(cfg *config.AppConfig) { cfg.StartMinimized = startMin })
+					}
+				})
+
+				ui.Row(c).FillWidth().Items(ui.Center).Gap(10).Children(func() {
+					ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+						ui.Text(c, m.T("开机自启", "Launch on login")).FontSize(13)
+						ui.Wrap(c, m.T("登录 Windows 时自动启动 Shine。", "Automatically start Shine when signing in to Windows.")).FontSize(11).Muted().FillWidth()
 					})
 					autoStart := m.App.Cfg.AutoStart
-					if ui.Switch(c, &autoStart, "").Label("开机自启").Changed() {
+					if ui.Switch(c, &autoStart, "").Label(m.T("开机自启", "Launch on login")).Shrink(0).Changed() {
 						if err := m.App.Platform.SetAutoStart(autoStart); err != nil {
-							m.Toaster.Show("开机自启失败", err.Error(), ui.ToastError)
-						} else if m.updateConfig("保存开机自启失败", func(cfg *config.AppConfig) { cfg.AutoStart = autoStart }) {
-							m.Toaster.Show("开机自启已更新", "", ui.ToastSuccess)
+							m.Toaster.Show(m.T("开机自启失败", "Auto-start failed"), err.Error(), ui.ToastError)
+						} else if m.updateConfig(m.T("保存开机自启失败", "Failed to save auto-start"), func(cfg *config.AppConfig) { cfg.AutoStart = autoStart }) {
+							m.Toaster.Show(m.T("开机自启已更新", "Auto-start updated"), "", ui.ToastSuccess)
 						}
 					}
 				})
 			})
+
+		// Global shortcuts card
+		m.pageSettingsShortcutsCard(c)
 
 		// Sidebar cards visibility & order card
 		ui.Column(c).FillWidth().Pad(14).Gap(10).Radius(12).
@@ -89,14 +164,14 @@ func (m *Model) pageSettings(c ui.C) {
 			Children(func() {
 				ui.Row(c).FillWidth().Gap(12).Items(ui.Center).Children(func() {
 					ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
-						ui.Text(c, "侧边栏设置").FontSize(14).Bold()
-						ui.Wrap(c, "在侧边栏中拖拽卡片即可调整顺序，下方开关控制显隐且不改变已保存的顺序。").FontSize(11).Muted().FillWidth()
+						ui.Text(c, m.T("侧边栏设置", "Sidebar Cards")).FontSize(14).Bold()
+						ui.Wrap(c, m.T("在侧边栏中拖拽卡片即可调整顺序，下方开关控制显隐且不改变已保存的顺序。", "Drag cards in the sidebar to reorder; toggles below control visibility without altering saved order.")).FontSize(11).Muted().FillWidth()
 					})
-					if ui.Button(c, "重置侧边栏").Outline().Small().Clicked() {
-						if m.updateConfig("重置侧边栏失败", func(cfg *config.AppConfig) {
+					if ui.Button(c, m.T("重置侧边栏", "Reset Sidebar")).Outline().Small().Shrink(0).Clicked() {
+						if m.updateConfig(m.T("重置侧边栏失败", "Failed to reset sidebar"), func(cfg *config.AppConfig) {
 							cfg.ResetSiderCards()
 						}) {
-							m.Toaster.Show("侧边栏已重置", "已恢复默认卡片顺序与显示状态", ui.ToastSuccess)
+							m.Toaster.Show(m.T("侧边栏已重置", "Sidebar Reset"), m.T("已恢复默认卡片顺序与显示状态", "Restored default sidebar card order and visibility"), ui.ToastSuccess)
 						}
 					}
 				})
@@ -110,9 +185,9 @@ func (m *Model) pageSettings(c ui.C) {
 						ui.Row(c.Key("sider-vis-"+string(cardID))).PadSides(6, 10, 6, 10).Gap(8).Radius(8).
 							Items(ui.Center).Background(theme.Background).Border(1, theme.Border).
 							Children(func() {
-								ui.Text(c, title).FontSize(12).Bold().Grow(1)
-								if ui.Switch(c, &visible, "").Small().Label("显示 " + title).Disabled(locked).Changed() {
-									m.updateConfig("保存侧边栏设置失败", func(cfg *config.AppConfig) {
+								ui.Text(c, title).FontSize(12).Bold().Grow(1).Ellipsis()
+								if ui.Switch(c, &visible, "").Small().Label(m.T("显示 ", "Show ") + title).Disabled(locked).Shrink(0).Changed() {
+									m.updateConfig(m.T("保存侧边栏设置失败", "Failed to save sidebar settings"), func(cfg *config.AppConfig) {
 										cfg.SetSiderCardHidden(cardID, !visible)
 									})
 								}
@@ -125,20 +200,99 @@ func (m *Model) pageSettings(c ui.C) {
 		ui.Column(c).FillWidth().Pad(14).Gap(10).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
-				ui.Text(c, "存储与关于").FontSize(14).Bold()
+				ui.Text(c, m.T("存储与关于", "Storage & About")).FontSize(14).Bold()
 				ui.Row(c).FillWidth().Items(ui.Center).Gap(10).Children(func() {
-					ui.Column(c).Gap(2).Grow(1).Children(func() {
-						ui.Text(c, "数据目录").FontSize(13)
+					ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+						ui.Text(c, m.T("数据目录", "Data Directory")).FontSize(13)
 						ui.Text(c, m.App.Store.DataDir()).FontSize(11).Muted().Mono().Ellipsis()
 					})
-					if ui.Button(c, "打开目录").Outline().Small().Clicked() {
+					if ui.Button(c, m.T("打开目录", "Open Folder")).Outline().Small().Shrink(0).Clicked() {
 						_ = m.App.Platform.OpenFolder(m.App.Store.DataDir())
 					}
 				})
 				ui.Divider(c)
 				ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
-					ui.Text(c, "Shine v0.1.0 · 基于 Viva 构建的原生 GPU Mihomo 客户端").FontSize(12).Muted()
+					ui.Text(c, m.T("Shine v0.1.0 · 基于 Viva 构建的原生 GPU Mihomo 客户端", "Shine v0.1.0 · Native GPU Mihomo Desktop Client built with Viva")).FontSize(12).Muted()
 				})
 			})
+	})
+}
+
+func (m *Model) pageSettingsShortcutsCard(c ui.C) {
+	theme := c.Theme()
+
+	ui.Column(c).FillWidth().Pad(14).Gap(10).Radius(12).
+		Background(theme.Card).Border(1, theme.Border).
+		Children(func() {
+			ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+					ui.Text(c, m.T("全局快捷键", "Global Shortcuts")).FontSize(14).Bold()
+					ui.Wrap(c, m.T("格式如 Ctrl+Alt+P（需包含修饰键，留空不注册）；与其他应用冲突时会显示提示。", "Format like Ctrl+Alt+P (modifier required, empty disables); registration conflicts are flagged below.")).FontSize(11).Muted().FillWidth()
+				})
+				if ui.Button(c, m.T("填入推荐", "Defaults")).Outline().XSmall().Shrink(0).Clicked() {
+					rec := state.RecommendedShortcuts()
+					m.ShortcutSysProxy = rec.ToggleSysProxy
+					m.ShortcutCycleMode = rec.CycleMode
+					m.ShortcutToggleWin = rec.ToggleWindow
+				}
+				if ui.Button(c, m.T("保存快捷键", "Save Shortcuts")).Small().Shrink(0).Clicked() {
+					if m.App.SaveGlobalShortcuts(config.ShortcutSettings{
+						ToggleSysProxy: m.ShortcutSysProxy,
+						CycleMode:      m.ShortcutCycleMode,
+						ToggleWindow:   m.ShortcutToggleWin,
+					}) {
+						saved := m.App.Store.Config().Shortcuts
+						m.ShortcutSysProxy = saved.ToggleSysProxy
+						m.ShortcutCycleMode = saved.CycleMode
+						m.ShortcutToggleWin = saved.ToggleWindow
+					}
+				}
+			})
+
+			m.shortcutSettingRow(c,
+				state.ShortcutActionToggleSysProxy,
+				m.T("开关系统代理", "Toggle System Proxy"),
+				&m.ShortcutSysProxy,
+				"Ctrl+Alt+P",
+			)
+			m.shortcutSettingRow(c,
+				state.ShortcutActionCycleMode,
+				m.T("切换出站模式", "Cycle Outbound Mode"),
+				&m.ShortcutCycleMode,
+				"Ctrl+Alt+M",
+			)
+			m.shortcutSettingRow(c,
+				state.ShortcutActionToggleWindow,
+				m.T("唤起 / 隐藏窗口", "Show / Hide Window"),
+				&m.ShortcutToggleWin,
+				"Ctrl+Alt+S",
+			)
+		})
+}
+
+func (m *Model) shortcutSettingRow(c ui.C, action, label string, field *string, placeholder string) {
+	theme := c.Theme()
+	st := m.App.ShortcutStatuses[action]
+
+	ui.Column(c.Key("shortcut-" + action)).FillWidth().Gap(4).Children(func() {
+		ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
+			ui.Text(c, label).FontSize(13).Width(136).Shrink(0)
+			ui.TextField(c, field, label, placeholder).Width(170)
+			switch {
+			case st.Conflict:
+				ui.Text(c, m.T("注册冲突", "Conflict")).FontSize(10).Bold().Color(theme.Danger).
+					PadSides(2, 6, 2, 6).Radius(4).Background(theme.Danger.WithAlpha(0.14)).Shrink(0)
+			case st.Registered:
+				ui.Text(c, fmt.Sprintf("%s %s", m.T("已注册", "Active"), st.Spec)).FontSize(10).Bold().Color(theme.Success).
+					PadSides(2, 6, 2, 6).Radius(4).Background(theme.Success.WithAlpha(0.14)).Shrink(0)
+			case st.Error != "":
+				ui.Text(c, m.T("未生效", "Inactive")).FontSize(10).Bold().Color(theme.Danger).
+					PadSides(2, 6, 2, 6).Radius(4).Background(theme.Danger.WithAlpha(0.14)).Shrink(0)
+			}
+			ui.Spacer(c)
+		})
+		if st.Error != "" {
+			ui.Wrap(c, st.Error).FontSize(11).Color(theme.Danger).FillWidth()
+		}
 	})
 }

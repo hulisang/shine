@@ -296,6 +296,7 @@ func (s *AppState) detachCoreLocked() error {
 
 // Shutdown fences queued starts and restores the OS proxy without changing the user's preference.
 func (s *AppState) Shutdown() {
+	s.StopGlobalShortcuts()
 	s.stopProfileScheduler()
 	downloadTask := s.cancelCoreDownloadAndTakeTask()
 	s.lifecycleMu.Lock()

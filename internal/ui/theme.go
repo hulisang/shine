@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 
 	"shine/internal/config"
@@ -8,26 +9,45 @@ import (
 
 // AccentPreset is a selectable accent color swatch in Settings.
 type AccentPreset struct {
-	Name string
-	Hex  uint32
+	Name   string
+	NameEN string
+	Hex    uint32
 }
 
 var AccentPresets = []AccentPreset{
-	{Name: "天蓝", Hex: 0x0EA5E9},
-	{Name: "靛蓝", Hex: 0x6366F1},
-	{Name: "翠绿", Hex: 0x10B981},
-	{Name: "琥珀", Hex: 0xF59E0B},
-	{Name: "玫红", Hex: 0xF43F5E},
+	{Name: "天蓝", NameEN: "Sky", Hex: 0x0EA5E9},
+	{Name: "靛蓝", NameEN: "Indigo", Hex: 0x6366F1},
+	{Name: "翠绿", NameEN: "Emerald", Hex: 0x10B981},
+	{Name: "琥珀", NameEN: "Amber", Hex: 0xF59E0B},
+	{Name: "玫红", NameEN: "Rose", Hex: 0xF43F5E},
+}
+
+// ResolveThemeDark resolves whether the active UI theme should render in dark mode.
+func ResolveThemeDark(mode config.ThemeMode, sys app.Appearance) bool {
+	switch mode {
+	case config.ThemeLight:
+		return false
+	case config.ThemeDark:
+		return true
+	default: // ThemeSystem
+		return sys != app.AppearanceLight
+	}
 }
 
 // BuildTheme constructs a Sparkle-inspired Light or Dark gfx.Theme with the chosen accent color.
 func BuildTheme(mode config.ThemeMode, accentHex uint32) gfx.Theme {
+	return BuildThemeEx(mode, app.SystemAppearance(), accentHex, false)
+}
+
+// BuildThemeEx constructs the active theme accounting for system appearance and optional
+// translucent Windows 11 Mica/Acrylic window backdrop activation.
+func BuildThemeEx(mode config.ThemeMode, sys app.Appearance, accentHex uint32, backdropActive bool) gfx.Theme {
 	if accentHex == 0 {
 		accentHex = 0x0EA5E9
 	}
 	accent := gfx.RGB24(accentHex)
 
-	if mode == config.ThemeLight {
+	if !ResolveThemeDark(mode, sys) {
 		t := gfx.LightTheme()
 		t.Background = gfx.RGB24(0xF4F6FA)
 		t.Card = gfx.RGB24(0xFFFFFF)
@@ -45,6 +65,10 @@ func BuildTheme(mode config.ThemeMode, accentHex uint32) gfx.Theme {
 		t.SelectionForeground = gfx.RGB24(0x0F172A)
 		t.Success = gfx.RGB24(0x16A34A)
 		t.Danger = gfx.RGB24(0xDC2626)
+		if backdropActive {
+			t.Background = t.Background.WithAlpha(0.76)
+			t.Card = t.Card.WithAlpha(0.86)
+		}
 		t.Chart = [5]gfx.Color{
 			accent,              // Download
 			gfx.RGB24(0x10B981), // Upload
@@ -75,6 +99,10 @@ func BuildTheme(mode config.ThemeMode, accentHex uint32) gfx.Theme {
 	t.SelectionForeground = gfx.RGB24(0xFFFFFF)
 	t.Success = gfx.RGB24(0x22C55E)
 	t.Danger = gfx.RGB24(0xEF4444)
+	if backdropActive {
+		t.Background = t.Background.WithAlpha(0.72)
+		t.Card = t.Card.WithAlpha(0.84)
+	}
 	t.Chart = [5]gfx.Color{
 		accent,              // Download
 		gfx.RGB24(0x22C55E), // Upload

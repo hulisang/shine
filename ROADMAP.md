@@ -205,9 +205,12 @@
 
 ### 4.1 Windows 桌面体验
 
-- [ ] 跟随系统深浅色（`ThemeSystem` + Viva `PageConfig.FollowSystemTheme`），可选 Windows 11 Mica / Acrylic（`Config.WindowBackdrop`），静默启动到托盘（`StartMinimized`）。
-- [ ] 全局快捷键使用 Viva `app.RegisterGlobalShortcut`，支持代理开关、出站模式切换和唤起/隐藏窗口；能提示注册冲突。
-- [ ] 简体中文 / English 双语，可手动切换，默认跟随系统语言。
+- [x] 跟随系统深浅色（`ThemeSystem` + Viva `PageConfig.FollowSystemTheme`），可选 Windows 11 Mica / Acrylic（`Config.WindowBackdrop`），静默启动到托盘（`StartMinimized`）。
+  - [x] **实现与自动化/无头回归（2026-12-06）**：默认主题调整为 `ThemeSystem`，接入 `PageConfig.FollowSystemTheme` 与 `app.WatchSystemAppearance` 实时同步系统深浅色；新增 Windows 11 `Mica` / `Acrylic` 窗口材质配置（`Config.WindowBackdrop` + `OnBackdropChange` 半透明底色与不支持时的纯色回退）、静默启动到托盘（`StartMinimized` / `--minimized`，仅托盘可用时隐藏主窗口）及简体中文 / English 双语切换（默认跟随系统语言）。`go vet ./...`、`go vet -tags vivadev ./...`、`viva vet`、全量 `go test -count=1 ./...` 及 `-tags vivahead` 深浅色/中英文布局检查均通过。
+  - [x] **Windows 沙箱实机验收（2026-12-06，Windows Sandbox `26100`）**：原生窗口实测跟随系统浅色 → 深色 → 浅色实时切换（背景亮度 `245.9 → 17.7 → 245.9`）；实测切换 `Mica` / `Acrylic` / `关闭` 时真实 `DWMWA_SYSTEMBACKDROP_TYPE` 依次为 `2` / `3` / `1` 且截图可见半透明壁纸透色；开启「静默启动到托盘」重启后主窗口保持隐藏（`VivaNativeWindow vis=False`）驻留系统托盘，可通过全局热键立即唤起；中英文默认随系统 `zh-CN` 启动并支持手动即时切换。
+- [x] 全局快捷键使用 Viva `app.RegisterGlobalShortcut`，支持代理开关、出站模式切换和唤起/隐藏窗口；能提示注册冲突。
+  - [x] **实现与自动化/无头回归（2026-12-06）**：新增 `ShortcutManager` 基于 `app.RegisterGlobalShortcut` 管理「开关系统代理」「切换出站模式」「唤起/隐藏窗口」三组全局快捷键（支持推荐组合填入、格式校验、内部重复与系统占用冲突标记），`CycleOutboundMode` 与 `ToggleSysProxy` 均支持跨线程安全执行。单测与 `Driver.PressGlobalShortcut` 端到端测试均通过。
+  - [x] **Windows 沙箱实机验收（2026-12-06，Windows Sandbox `26100`）**：外部进程先用 Win32 `RegisterHotKey` 占用 `Ctrl+Alt+M` 后，设置页准确标出红色「注册冲突」与系统报错并保留其余两组正常生效；释放占用重新保存后三组均显示已注册，窗口失焦状态下实测 `Ctrl+Alt+P` 开关系统代理、`Ctrl+Alt+M` 轮换出站模式（`rule → global`）、`Ctrl+Alt+S` 隐藏并重新唤起窗口全部生效。
 
 ### 4.2 正式打包与应用更新（与平台移植分开验收）
 

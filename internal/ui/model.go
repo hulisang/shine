@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
@@ -15,16 +16,20 @@ import (
 	"github.com/vivaui/viva/ui/codeeditor"
 
 	"shine/internal/config"
+	"shine/internal/i18n"
 	"shine/internal/mihomo"
 	"shine/internal/state"
 )
 
 // Model holds all UI-thread view state for the Shine desktop window.
 type Model struct {
-	App     *state.AppState
-	Theme   gfx.Theme
-	Page    config.PageID
-	Toaster ui.Toaster
+	App              *state.AppState
+	Theme            gfx.Theme
+	SystemAppearance app.Appearance
+	BackdropActive   bool
+	SystemLanguages  func() []string
+	Page             config.PageID
+	Toaster          ui.Toaster
 
 	// Sidebar traffic sparkline chart view & card drag state
 	TrafficChart chart.AreaChartView
@@ -150,6 +155,11 @@ type Model struct {
 	SnifferForceDomain string
 	SnifferSkipDomain  string
 
+	// Global shortcut draft fields
+	ShortcutSysProxy  string
+	ShortcutCycleMode string
+	ShortcutToggleWin string
+
 	// TUN page draft fields
 	TUNEnable      bool
 	TUNStack       string
@@ -163,9 +173,12 @@ type Model struct {
 // NewModel builds an initialized Model synced with AppState.
 func NewModel(appState *state.AppState) *Model {
 	cfg := appState.Cfg
+	sysAppearance := app.SystemAppearance()
 	m := &Model{
 		App:                  appState,
-		Theme:                BuildTheme(cfg.Theme, cfg.AccentHex),
+		SystemAppearance:     sysAppearance,
+		SystemLanguages:      app.PreferredLanguages,
+		Theme:                BuildThemeEx(cfg.Theme, sysAppearance, cfg.AccentHex, false),
 		Page:                 config.PageProxies,
 		siderCardIDs:         map[gfx.ID]config.PageID{},
 		ProxySort:            "默认",
@@ -196,6 +209,9 @@ func NewModel(appState *state.AppState) *Model {
 		CoreDelayURL:         cfg.Core.DelayTestURL,
 		CoreAutoGCMinutes:    strconv.Itoa(cfg.Core.AutoGCMinutes),
 		CoreAutoRestartMax:   strconv.Itoa(cfg.Core.AutoRestartMax),
+		ShortcutSysProxy:     cfg.Shortcuts.ToggleSysProxy,
+		ShortcutCycleMode:    cfg.Shortcuts.CycleMode,
+		ShortcutToggleWin:    cfg.Shortcuts.ToggleWindow,
 	}
 	m.initProfileEditor()
 	m.initOverrideDiff()
@@ -288,6 +304,7 @@ func parseHostsMap(raw string) map[string]string {
 // OnWake drains background AppState inbox updates on the window thread before repaint.
 func (m *Model) OnWake() {
 	m.App.Drain(&m.Toaster)
+	m.SyncSystemAppearance()
 	if m.App.Cfg.Core.BinaryPath != m.syncedCoreBinPath {
 		m.CoreBinPath = m.App.Cfg.Core.BinaryPath
 		m.syncedCoreBinPath = m.App.Cfg.Core.BinaryPath
@@ -295,11 +312,84 @@ func (m *Model) OnWake() {
 	m.syncTrafficChart()
 }
 
+// Lang returns the resolved active display language (LangZH or LangEN).
+func (m *Model) Lang() config.LanguageMode {
+	var sysLangs []string
+	if m.SystemLanguages != nil {
+		sysLangs = m.SystemLanguages()
+	}
+	return i18n.Resolve(m.App.Cfg.Language, sysLangs)
+}
+
+// T returns the localized string for the current display language.
+func (m *Model) T(zh, en string) string {
+	return i18n.T(m.Lang(), zh, en)
+}
+
+// EffectiveDark reports whether the window is currently rendering in dark mode.
+func (m *Model) EffectiveDark() bool {
+	return ResolveThemeDark(m.App.Cfg.Theme, m.SystemAppearance)
+}
+
+// WindowBackdropStyle returns Viva's native Windows 11 backdrop material configuration.
+func (m *Model) WindowBackdropStyle() app.BackdropStyle {
+	kind := app.BackdropNone
+	switch m.App.Cfg.Backdrop {
+	case config.BackdropMica:
+		kind = app.BackdropMica
+	case config.BackdropAcrylic:
+		kind = app.BackdropAcrylic
+	}
+	return app.BackdropStyle{
+		Kind: kind,
+		Dark: m.EffectiveDark(),
+	}
+}
+
+// SetBackdropActive receives Viva's OnBackdropChange callback and updates theme translucency.
+func (m *Model) SetBackdropActive(active bool) {
+	if m.BackdropActive == active {
+		return
+	}
+	m.BackdropActive = active
+	m.rebuildTheme()
+}
+
+// SyncSystemAppearance refreshes the resolved theme when OS dark/light appearance changes.
+func (m *Model) SyncSystemAppearance() {
+	cur := app.SystemAppearance()
+	if cur == m.SystemAppearance {
+		return
+	}
+	m.SystemAppearance = cur
+	if m.App.Cfg.Theme == config.ThemeSystem {
+		m.rebuildTheme()
+	}
+}
+
+func (m *Model) rebuildTheme() {
+	m.Theme = BuildThemeEx(
+		m.App.Cfg.Theme,
+		m.SystemAppearance,
+		m.App.Cfg.AccentHex,
+		m.BackdropActive && m.App.Cfg.Backdrop != config.BackdropNone,
+	)
+	switch m.App.Cfg.Theme {
+	case config.ThemeDark:
+		app.SetNativeAppearance(app.AppearanceDark)
+	case config.ThemeLight:
+		app.SetNativeAppearance(app.AppearanceLight)
+	default:
+		app.SetNativeAppearance(app.AppearanceUnknown)
+	}
+	m.syncTrafficChart()
+}
+
 func (m *Model) syncTrafficChart() {
 	m.TrafficChart.Chart = components.AreaChart{
 		Series: []components.ChartSeries{
-			{Key: "down", Label: "下载", Color: m.Theme.Chart[0]},
-			{Key: "up", Label: "上传", Color: m.Theme.Chart[1]},
+			{Key: "down", Label: m.T("下载", "Download"), Color: m.Theme.Chart[0]},
+			{Key: "up", Label: m.T("上传", "Upload"), Color: m.Theme.Chart[1]},
 		},
 		Values:      [][]float32{m.App.DownHistory, m.App.UpHistory},
 		Curve:       components.ChartCurveMonotone,
@@ -310,7 +400,7 @@ func (m *Model) syncTrafficChart() {
 		Grid:        components.ChartGridNone,
 		Legend:      components.ChartLegendNone,
 		HideTooltip: true,
-		Label:       "实时网络流量",
+		Label:       m.T("实时网络流量", "Live Traffic"),
 		Version:     m.App.TrafficVer,
 	}
 }
@@ -326,7 +416,7 @@ func (m *Model) updateConfig(errTitle string, fn func(*config.AppConfig)) bool {
 
 // ApplyTheme updates the live gfx.Theme and persists the preference.
 func (m *Model) ApplyTheme(mode config.ThemeMode, accent uint32) {
-	if !m.updateConfig("保存主题失败", func(c *config.AppConfig) {
+	if !m.updateConfig(m.T("保存主题失败", "Failed to save theme"), func(c *config.AppConfig) {
 		c.Theme = mode
 		if accent != 0 {
 			c.AccentHex = accent
@@ -334,13 +424,32 @@ func (m *Model) ApplyTheme(mode config.ThemeMode, accent uint32) {
 	}) {
 		return
 	}
-	m.Theme = BuildTheme(m.App.Cfg.Theme, m.App.Cfg.AccentHex)
-	m.syncTrafficChart()
+	m.SystemAppearance = app.SystemAppearance()
+	m.rebuildTheme()
+}
+
+// ApplyBackdrop updates the native Windows 11 Mica/Acrylic window material preference.
+func (m *Model) ApplyBackdrop(backdrop config.BackdropMode) {
+	if !m.updateConfig(m.T("保存窗口材质失败", "Failed to save window backdrop"), func(c *config.AppConfig) {
+		c.Backdrop = backdrop
+	}) {
+		return
+	}
+	m.rebuildTheme()
+}
+
+// ApplyLanguage persists the UI display language preference.
+func (m *Model) ApplyLanguage(lang config.LanguageMode) {
+	if m.updateConfig(m.T("保存语言设置失败", "Failed to save language"), func(c *config.AppConfig) {
+		c.Language = lang
+	}) {
+		m.syncTrafficChart()
+	}
 }
 
 // ToggleDarkLight switches between Dark and Light mode from the titlebar.
 func (m *Model) ToggleDarkLight() {
-	if m.App.Cfg.Theme == config.ThemeLight {
+	if !m.EffectiveDark() {
 		m.ApplyTheme(config.ThemeDark, m.App.Cfg.AccentHex)
 	} else {
 		m.ApplyTheme(config.ThemeLight, m.App.Cfg.AccentHex)

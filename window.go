@@ -10,9 +10,10 @@ import (
 
 func buildWindowConfig(m *shineui.Model) app.Config {
 	page := ui.NewPage(ui.PageConfig{
-		View:        m.View,
-		Theme:       &m.Theme,
-		Invalidator: m.App.Inv,
+		View:              m.View,
+		Theme:             &m.Theme,
+		FollowSystemTheme: true,
+		Invalidator:       m.App.Inv,
 	})
 
 	winIcon := app.WindowIcon{
@@ -21,18 +22,20 @@ func buildWindowConfig(m *shineui.Model) app.Config {
 	}
 
 	base := app.Config{
-		Title:          "Shine",
-		Class:          "dev.shine.mihomo",
-		Icon:           winIcon,
-		Width:          1080,
-		Height:         700,
-		MinWidth:       860,
-		MinHeight:      560,
-		WindowMode:     app.WindowCustomTitlebar,
-		TitlebarHeight: 40,
-		Invalidator:    m.App.Inv,
-		OnWake:         m.OnWake,
-		OnFileDrop:     m.OnFileDrop,
+		Title:            "Shine",
+		Class:            "dev.shine.mihomo",
+		Icon:             winIcon,
+		Width:            1080,
+		Height:           700,
+		MinWidth:         860,
+		MinHeight:        560,
+		WindowMode:       app.WindowCustomTitlebar,
+		TitlebarHeight:   40,
+		Invalidator:      m.App.Inv,
+		OnWake:           m.OnWake,
+		OnFileDrop:       m.OnFileDrop,
+		WindowBackdrop:   m.WindowBackdropStyle,
+		OnBackdropChange: m.SetBackdropActive,
 		WindowBorderColor: func() app.Color {
 			c := m.Theme.Border
 			return app.Color{Red: float64(c.Red), Green: float64(c.Green), Blue: float64(c.Blue), Alpha: float64(c.Alpha)}

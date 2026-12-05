@@ -13,6 +13,13 @@ import (
 
 var connTabs = []string{"活动中", "已关闭"}
 
+func (m *Model) connTabLabel(tab string) string {
+	if tab == "已关闭" {
+		return m.T("已关闭", "Closed")
+	}
+	return m.T("活动中", "Active")
+}
+
 const (
 	connColHost     = 0
 	connColChain    = 1
@@ -25,14 +32,14 @@ const (
 
 func (m *Model) pageConnections(c ui.C) {
 	theme := c.Theme()
-	subtitle := fmt.Sprintf("↓ %s · ↑ %s · 总计 %s",
+	subtitle := fmt.Sprintf(m.T("↓ %s · ↑ %s · 总计 %s", "↓ %s · ↑ %s · Total %s"),
 		state.FormatSpeed(m.App.TrafficDown),
 		state.FormatSpeed(m.App.TrafficUp),
 		state.FormatBytes(m.App.TotalDown+m.App.TotalUp),
 	)
 
-	pageHeader(c, "连接", subtitle, func() {
-		if ui.Button(c, "关闭全部").DestructiveOutline().Small().
+	pageHeader(c, m.T("连接", "Connections"), subtitle, func() {
+		if ui.Button(c, m.T("关闭全部", "Close All")).DestructiveOutline().Small().
 			Disabled(len(m.App.ActiveConns) == 0).
 			Clicked() {
 			m.App.CloseAllConnectionsAsync()
@@ -41,16 +48,16 @@ func (m *Model) pageConnections(c ui.C) {
 
 	ui.Column(c).Grow(1).FillWidth().Pad(16).Gap(10).Children(func() {
 		ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-			ui.Choice(c, &m.ConnTab, connTabs, nil).Shrink(0)
-			ui.TextField(c, &m.ConnSearch, "筛选连接", "搜索主机、代理链、规则或进程...").
+			ui.Choice(c, &m.ConnTab, connTabs, m.connTabLabel).Shrink(0)
+			ui.TextField(c, &m.ConnSearch, m.T("筛选连接", "Filter connections"), m.T("搜索主机、代理链、规则或进程...", "Search host, chain, rule, or process...")).
 				Icon(IconSearch).Grow(1).Basis(0)
-			ui.Text(c, fmt.Sprintf("显示 %d 条", m.prepareConnRows())).FontSize(12).Muted().Shrink(0)
+			ui.Text(c, fmt.Sprintf(m.T("显示 %d 条", "%d shown"), m.prepareConnRows())).FontSize(12).Muted().Shrink(0)
 		})
 
 		if m.ConnRows.Len() == 0 {
 			ui.Column(c).Grow(1).FillWidth().Center().Gap(8).Pad(24).Children(func() {
 				ui.Icon(c, IconActivity).Size(28, 28).Color(theme.MutedForeground)
-				ui.Text(c, "暂无匹配连接").FontSize(14).Muted()
+				ui.Text(c, m.T("暂无匹配连接", "No matching connections")).FontSize(14).Muted()
 			})
 			return
 		}
@@ -58,23 +65,23 @@ func (m *Model) pageConnections(c ui.C) {
 		var cols []ui.TableColumn
 		if c.Bounds().Width >= 980 {
 			cols = []ui.TableColumn{
-				{Title: "主机", Width: 185, Sortable: true},
-				{Title: "代理链", Width: 96},
-				{Title: "规则", Width: 118},
-				{Title: "速率", Width: 124, Sortable: true},
-				{Title: "下载", Width: 78, Sortable: true},
-				{Title: "上传", Width: 78, Sortable: true},
-				{Title: "时长", Width: 76, Sortable: true},
+				{Title: m.T("主机", "Host"), Width: 185, Sortable: true},
+				{Title: m.T("代理链", "Chain"), Width: 96},
+				{Title: m.T("规则", "Rule"), Width: 118},
+				{Title: m.T("速率", "Speed"), Width: 124, Sortable: true},
+				{Title: m.T("下载", "Down"), Width: 78, Sortable: true},
+				{Title: m.T("上传", "Up"), Width: 78, Sortable: true},
+				{Title: m.T("时长", "Duration"), Width: 76, Sortable: true},
 			}
 		} else {
 			cols = []ui.TableColumn{
-				{Title: "主机", Width: 110, Sortable: true},
-				{Title: "代理链", Width: 64},
-				{Title: "规则", Width: 76},
-				{Title: "速率", Width: 90, Sortable: true},
-				{Title: "下载", Width: 66, Sortable: true},
-				{Title: "上传", Width: 66, Sortable: true},
-				{Title: "时长", Width: 68, Sortable: true},
+				{Title: m.T("主机", "Host"), Width: 110, Sortable: true},
+				{Title: m.T("代理链", "Chain"), Width: 64},
+				{Title: m.T("规则", "Rule"), Width: 76},
+				{Title: m.T("速率", "Speed"), Width: 90, Sortable: true},
+				{Title: m.T("下载", "Down"), Width: 66, Sortable: true},
+				{Title: m.T("上传", "Up"), Width: 66, Sortable: true},
+				{Title: m.T("时长", "Duration"), Width: 68, Sortable: true},
 			}
 		}
 		t := ui.Table(c, &m.ConnTable, ui.TableSpec{
@@ -186,38 +193,38 @@ func (m *Model) connectionDetailDrawer(c ui.C) {
 			}
 		}
 	}
-	ui.Drawer(c, &m.ConnDetailOpen, "连接详情", ui.DrawerSpec{
+	ui.Drawer(c, &m.ConnDetailOpen, m.T("连接详情", "Connection Details"), ui.DrawerSpec{
 		Side: ui.DrawerRight,
 		Size: 380,
 	}, func() {
 		ui.Scroll(c).Grow(1).FillWidth().Gap(10).Children(func() {
-			detailRow(c, "目标地址", conn.Target())
-			detailRow(c, "网络类型", strings.ToUpper(conn.Metadata.Network)+" / "+conn.Metadata.Type)
-			detailRow(c, "来源地址", conn.Metadata.SourceIP+":"+conn.Metadata.SourcePort)
-			detailRow(c, "目标 IP", conn.Metadata.DestinationIP+":"+conn.Metadata.DestinationPort)
+			detailRow(c, m.T("目标地址", "Target"), conn.Target())
+			detailRow(c, m.T("网络类型", "Network"), strings.ToUpper(conn.Metadata.Network)+" / "+conn.Metadata.Type)
+			detailRow(c, m.T("来源地址", "Source"), conn.Metadata.SourceIP+":"+conn.Metadata.SourcePort)
+			detailRow(c, m.T("目标 IP", "Destination IP"), conn.Metadata.DestinationIP+":"+conn.Metadata.DestinationPort)
 			if conn.Metadata.Process != "" {
-				detailRow(c, "进程名", conn.Metadata.Process)
+				detailRow(c, m.T("进程名", "Process"), conn.Metadata.Process)
 			}
 			if conn.Metadata.ProcessPath != "" {
-				detailRow(c, "进程路径", conn.Metadata.ProcessPath)
+				detailRow(c, m.T("进程路径", "Process Path"), conn.Metadata.ProcessPath)
 			}
-			detailRow(c, "命中规则", conn.Rule+" "+conn.RulePayload)
-			detailRow(c, "代理链", strings.Join(conn.Chains, " → "))
-			detailRow(c, "实时下载速率", state.FormatSpeed(conn.DownSpeed))
-			detailRow(c, "实时上传速率", state.FormatSpeed(conn.UpSpeed))
-			detailRow(c, "下载量", state.FormatBytes(conn.Download))
-			detailRow(c, "上传量", state.FormatBytes(conn.Upload))
-			detailRow(c, "持续时长", state.FormatDurationShort(conn.Start))
+			detailRow(c, m.T("命中规则", "Rule"), conn.Rule+" "+conn.RulePayload)
+			detailRow(c, m.T("代理链", "Chain"), strings.Join(conn.Chains, " → "))
+			detailRow(c, m.T("实时下载速率", "Download Speed"), state.FormatSpeed(conn.DownSpeed))
+			detailRow(c, m.T("实时上传速率", "Upload Speed"), state.FormatSpeed(conn.UpSpeed))
+			detailRow(c, m.T("下载量", "Downloaded"), state.FormatBytes(conn.Download))
+			detailRow(c, m.T("上传量", "Uploaded"), state.FormatBytes(conn.Upload))
+			detailRow(c, m.T("持续时长", "Duration"), state.FormatDurationShort(conn.Start))
 		})
 	}, func() {
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 			if m.ConnTab == "活动中" {
-				if ui.Button(c, "断开连接").Destructive().Clicked() {
+				if ui.Button(c, m.T("断开连接", "Disconnect")).Destructive().Clicked() {
 					m.App.CloseConnectionAsync(conn.ID)
 					m.ConnDetailOpen = false
 				}
 			}
-			if ui.Button(c, "关闭").Outline().Clicked() {
+			if ui.Button(c, m.T("关闭", "Close")).Outline().Clicked() {
 				m.ConnDetailOpen = false
 			}
 		})

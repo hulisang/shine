@@ -42,6 +42,31 @@ const (
 	ThemeDark   ThemeMode = "dark"
 )
 
+// BackdropMode selects optional native Windows 11 translucent window materials.
+type BackdropMode string
+
+const (
+	BackdropNone    BackdropMode = "none"
+	BackdropMica    BackdropMode = "mica"
+	BackdropAcrylic BackdropMode = "acrylic"
+)
+
+// LanguageMode selects the UI display language.
+type LanguageMode string
+
+const (
+	LangSystem LanguageMode = "system"
+	LangZH     LanguageMode = "zh-CN"
+	LangEN     LanguageMode = "en"
+)
+
+// ShortcutSettings stores optional system-wide hotkey bindings (e.g. "Ctrl+Alt+P").
+type ShortcutSettings struct {
+	ToggleSysProxy string `json:"toggle_sys_proxy,omitempty"`
+	CycleMode      string `json:"cycle_mode,omitempty"`
+	ToggleWindow   string `json:"toggle_window,omitempty"`
+}
+
 // DefaultSiderCards returns the default Sparkle-inspired 2-column sidebar card order.
 func DefaultSiderCards() []PageID {
 	return []PageID{
@@ -610,23 +635,26 @@ func (t TUNSettings) ManagedFields() ManagedTUNFields {
 
 // AppConfig is persisted as config.json in the Shine data directory.
 type AppConfig struct {
-	ConfigVersion    int             `json:"config_version,omitempty"`
-	Theme            ThemeMode       `json:"theme"`
-	AccentHex        uint32          `json:"accent_hex"`
-	CloseToTray      bool            `json:"close_to_tray"`
-	StartMinimized   bool            `json:"start_minimized"`
-	AutoStart        bool            `json:"auto_start"`
-	SiderOrder       []PageID        `json:"sider_order"`
-	HiddenSiderCards []PageID        `json:"hidden_sider_cards,omitempty"`
-	ActiveProfile    string          `json:"active_profile"`
-	Profiles         []ProfileMeta   `json:"profiles"`
-	Overrides        []OverrideMeta  `json:"overrides,omitempty"`
-	GlobalOverrides  []string        `json:"global_overrides,omitempty"`
-	SysProxy         SysProxyConfig  `json:"sys_proxy"`
-	Core             CoreSettings    `json:"core"`
-	DNS              DNSSettings     `json:"dns"`
-	Sniffer          SnifferSettings `json:"sniffer"`
-	TUN              TUNSettings     `json:"tun"`
+	ConfigVersion    int              `json:"config_version,omitempty"`
+	Theme            ThemeMode        `json:"theme"`
+	Backdrop         BackdropMode     `json:"backdrop,omitempty"`
+	Language         LanguageMode     `json:"language,omitempty"`
+	AccentHex        uint32           `json:"accent_hex"`
+	CloseToTray      bool             `json:"close_to_tray"`
+	StartMinimized   bool             `json:"start_minimized"`
+	AutoStart        bool             `json:"auto_start"`
+	Shortcuts        ShortcutSettings `json:"shortcuts,omitempty"`
+	SiderOrder       []PageID         `json:"sider_order"`
+	HiddenSiderCards []PageID         `json:"hidden_sider_cards,omitempty"`
+	ActiveProfile    string           `json:"active_profile"`
+	Profiles         []ProfileMeta    `json:"profiles"`
+	Overrides        []OverrideMeta   `json:"overrides,omitempty"`
+	GlobalOverrides  []string         `json:"global_overrides,omitempty"`
+	SysProxy         SysProxyConfig   `json:"sys_proxy"`
+	Core             CoreSettings     `json:"core"`
+	DNS              DNSSettings      `json:"dns"`
+	Sniffer          SnifferSettings  `json:"sniffer"`
+	TUN              TUNSettings      `json:"tun"`
 }
 
 // UserPatchMap builds the combined Layer 4 sparse patch from explicit Core, DNS, and Sniffer settings.
@@ -744,7 +772,9 @@ func DefaultBypass() []string {
 func DefaultConfig() AppConfig {
 	return AppConfig{
 		ConfigVersion: CurrentConfigVersion,
-		Theme:         ThemeDark,
+		Theme:         ThemeSystem,
+		Backdrop:      BackdropNone,
+		Language:      LangSystem,
 		AccentHex:     0x0EA5E9, // Sparkle sky-blue accent
 		CloseToTray:   true,
 		SiderOrder:    DefaultSiderCards(),
@@ -880,8 +910,17 @@ func (c *AppConfig) normalize() {
 		c.ConfigVersion = CurrentConfigVersion
 	}
 	if c.Theme != ThemeLight && c.Theme != ThemeDark && c.Theme != ThemeSystem {
-		c.Theme = ThemeDark
+		c.Theme = ThemeSystem
 	}
+	if c.Backdrop != BackdropNone && c.Backdrop != BackdropMica && c.Backdrop != BackdropAcrylic {
+		c.Backdrop = BackdropNone
+	}
+	if c.Language != LangSystem && c.Language != LangZH && c.Language != LangEN {
+		c.Language = LangSystem
+	}
+	c.Shortcuts.ToggleSysProxy = strings.TrimSpace(c.Shortcuts.ToggleSysProxy)
+	c.Shortcuts.CycleMode = strings.TrimSpace(c.Shortcuts.CycleMode)
+	c.Shortcuts.ToggleWindow = strings.TrimSpace(c.Shortcuts.ToggleWindow)
 	if c.AccentHex == 0 {
 		c.AccentHex = 0x0EA5E9
 	}

@@ -19,22 +19,22 @@ import (
 
 func (m *Model) pageProfiles(c ui.C) {
 	theme := c.Theme()
-	subtitle := fmt.Sprintf("共 %d 个订阅 · 数据目录：%s", len(m.App.Cfg.Profiles), m.App.Store.DataDir())
+	subtitle := fmt.Sprintf(m.T("共 %d 个订阅 · 数据目录：%s", "%d profiles · Data dir: %s"), len(m.App.Cfg.Profiles), m.App.Store.DataDir())
 
-	pageHeader(c, "订阅管理", subtitle, func() {
-		if ui.Button(c, "导入文件").Icon(IconUpload).Outline().Small().Clicked() {
+	pageHeader(c, m.T("订阅管理", "Profiles"), subtitle, func() {
+		if ui.Button(c, m.T("导入文件", "Import File")).Icon(IconUpload).Outline().Small().Clicked() {
 			// Native file dialogs pump messages; finish the click pass first.
 			c.After(m.openImportYAMLDialog)
 		}
-		if ui.Button(c, "新建空白").Icon(IconPlus).Outline().Small().Clicked() {
-			meta, err := m.App.CreateLocalProfile(fmt.Sprintf("空白订阅 %d", len(m.App.Cfg.Profiles)+1))
+		if ui.Button(c, m.T("新建空白", "New Blank")).Icon(IconPlus).Outline().Small().Clicked() {
+			meta, err := m.App.CreateLocalProfile(fmt.Sprintf(m.T("空白订阅 %d", "Blank Profile %d"), len(m.App.Cfg.Profiles)+1))
 			if err != nil {
-				m.Toaster.Show("创建失败", err.Error(), ui.ToastError)
+				m.Toaster.Show(m.T("创建失败", "Create failed"), err.Error(), ui.ToastError)
 			} else {
-				m.Toaster.Show("已创建订阅", meta.Name, ui.ToastSuccess)
+				m.Toaster.Show(m.T("已创建订阅", "Profile Created"), meta.Name, ui.ToastSuccess)
 			}
 		}
-		if ui.Button(c, "重载内核").Icon(IconRefresh).Small().Clicked() {
+		if ui.Button(c, m.T("重载内核", "Reload Core")).Icon(IconRefresh).Small().Clicked() {
 			m.App.ReloadActiveProfileAsync()
 		}
 	})

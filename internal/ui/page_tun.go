@@ -29,21 +29,21 @@ func tunStackLabel(stack string) string {
 func (m *Model) tunSummary(tun state.TUNStatusSnapshot) string {
 	switch {
 	case tun.LastError != "" && tun.Desired && !tun.Active:
-		return "启用失败"
+		return m.T("启用失败", "Failed")
 	case tun.Active:
 		stack := m.App.CoreConfig.Tun.Stack
 		if stack == "" {
 			stack = m.App.Cfg.TUN.Stack
 		}
-		return "运行中 · " + tunStackLabel(stack)
+		return m.T("运行中 · ", "Active · ") + tunStackLabel(stack)
 	case tun.Desired && !tun.ActualKnown && tun.CoreRunning:
-		return "状态未验证"
+		return m.T("状态未验证", "Unverified")
 	case tun.Desired && tun.CoreRunning:
-		return "等待生效 / 未激活"
+		return m.T("等待生效 / 未激活", "Pending / Inactive")
 	case tun.Desired:
-		return "等待内核"
+		return m.T("等待内核", "Waiting for Core")
 	default:
-		return "已关闭"
+		return m.T("已关闭", "Off")
 	}
 }
 
@@ -51,15 +51,15 @@ func (m *Model) pageTUN(c ui.C) {
 	theme := c.Theme()
 	status := m.App.TUNStatus()
 
-	pageHeader(c, "虚拟网卡设置", m.tunSummary(status), func() {
-		if ui.Button(c, "恢复默认").Outline().Small().Clicked() {
+	pageHeader(c, m.T("虚拟网卡设置", "TUN Settings"), m.tunSummary(status), func() {
+		if ui.Button(c, m.T("恢复默认", "Reset Defaults")).Outline().Small().Clicked() {
 			def := config.DefaultTUNSettings()
 			def.Enable = m.App.Cfg.TUN.Enable
 			m.syncTUNDraft(def)
 			if err := m.App.SaveTUNSettings(def); err != nil {
-				m.Toaster.Show("保存虚拟网卡失败", err.Error(), ui.ToastError)
+				m.Toaster.Show(m.T("保存虚拟网卡失败", "Failed to save TUN settings"), err.Error(), ui.ToastError)
 			} else {
-				m.Toaster.Show("已恢复默认", "已保存默认虚拟网卡参数", ui.ToastSuccess)
+				m.Toaster.Show(m.T("已恢复默认", "Defaults Restored"), m.T("已保存默认虚拟网卡参数", "Default TUN parameters saved"), ui.ToastSuccess)
 			}
 		}
 	})

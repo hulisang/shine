@@ -30,10 +30,10 @@ func (m *Model) resourcesSummary() string {
 	pCount := len(m.App.ProxyProviders)
 	rCount := len(m.App.RuleProviders)
 	if pCount > 0 || rCount > 0 {
-		return fmt.Sprintf("%d 代理 · %d 规则", pCount, rCount)
+		return fmt.Sprintf(m.T("%d 代理 · %d 规则", "%d proxies · %d rules"), pCount, rCount)
 	}
 	if m.isExternalResourceMode() {
-		return "外部内核"
+		return m.T("外部内核", "External Core")
 	}
 	ready, total := m.geoReadyCount()
 	return fmt.Sprintf("GEO %d/%d", ready, total)
@@ -45,21 +45,21 @@ func (m *Model) pageResources(c ui.C) {
 	coreRunning := m.App.CoreStatus.State == mihomo.StateRunning || m.App.CoreStatus.State == mihomo.StateExternal
 
 	readyGeo, totalGeo := m.geoReadyCount()
-	subtitle := fmt.Sprintf("代理集合 %d · 规则集合 %d · GEO 数据库 %d/%d 就绪",
+	subtitle := fmt.Sprintf(m.T("代理集合 %d · 规则集合 %d · GEO 数据库 %d/%d 就绪", "Proxy Providers %d · Rule Providers %d · GEO %d/%d ready"),
 		len(m.App.ProxyProviders), len(m.App.RuleProviders), readyGeo, totalGeo)
 	if external {
-		subtitle = fmt.Sprintf("代理集合 %d · 规则集合 %d · 外部内核模式",
+		subtitle = fmt.Sprintf(m.T("代理集合 %d · 规则集合 %d · 外部内核模式", "Proxy Providers %d · Rule Providers %d · External Core"),
 			len(m.App.ProxyProviders), len(m.App.RuleProviders))
 	}
 
-	pageHeader(c, "外部资源", subtitle, func() {
+	pageHeader(c, m.T("外部资源", "Resources"), subtitle, func() {
 		if m.App.RefreshingResources || m.App.UpdatingGeo {
 			ui.Spinner(c)
 		}
-		if ui.Button(c, "刷新状态").Icon(IconRefresh).Outline().Small().Disabled(m.App.RefreshingResources).Clicked() {
+		if ui.Button(c, m.T("刷新状态", "Refresh")).Icon(IconRefresh).Outline().Small().Disabled(m.App.RefreshingResources).Clicked() {
 			m.App.RefreshResourcesAsync()
 		}
-		if ui.Button(c, "更新 GEO").Icon(IconUpload).Small().Disabled(!coreRunning || m.App.UpdatingGeo).Clicked() {
+		if ui.Button(c, m.T("更新 GEO", "Update GEO")).Icon(IconUpload).Small().Disabled(!coreRunning || m.App.UpdatingGeo).Clicked() {
 			m.App.UpdateGeoDatabasesAsync()
 		}
 	})

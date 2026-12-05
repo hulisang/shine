@@ -100,11 +100,15 @@ func newTestDriver(t *testing.T) (*app.Driver, *shineui.Model, *fakePlatform) {
 	}
 
 	m := shineui.NewModel(appState)
+	m.SystemLanguages = func() []string { return []string{"zh-CN"} }
 	driver, err := app.NewDriver(buildWindowConfig(m), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(driver.Close)
+	t.Cleanup(func() {
+		appState.StopGlobalShortcuts()
+		driver.Close()
+	})
 	return driver, m, plat
 }
 
@@ -625,6 +629,9 @@ func TestSidebarDragReorderAndVisibility(t *testing.T) {
 	orderBeforeHide := append([]config.PageID(nil), m.App.Cfg.SiderOrder...)
 	m.Page = config.PageSettings
 	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Scroll(gfx.ScrollEvent{X: 600, Y: 400, DeltaY: 500}); err != nil {
 		t.Fatal(err)
 	}
 	clickControl(t, driver, "显示 虚拟网卡")
@@ -1445,6 +1452,201 @@ func TestSysProxyPACModeUIAndLayout(t *testing.T) {
 		}
 		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
 			t.Errorf("SysProxy PAC layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
+}
+
+func TestPhase41ThemeSystemBackdropStartMinimizedAndBilingual(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+	stopWatch := app.WatchSystemAppearance(func() {
+		m.SyncSystemAppearance()
+		_ = driver.Paint()
+	})
+	defer stopWatch()
+
+	// 1. Default ThemeSystem follows OS appearance transitions and leaves native chrome to the OS.
+	driver.SetSystemAppearance(app.AppearanceLight)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if m.EffectiveDark() {
+		t.Fatal("ThemeSystem should resolve to light when system appearance is light")
+	}
+	if got := driver.NativeAppearance(); got != app.AppearanceUnknown {
+		t.Fatalf("ThemeSystem NativeAppearance = %v, want AppearanceUnknown", got)
+	}
+
+	driver.SetSystemAppearance(app.AppearanceDark)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !m.EffectiveDark() {
+		t.Fatal("ThemeSystem should resolve to dark when system appearance is dark")
+	}
+
+	// Explicit theme override pins native appearance; returning to ThemeSystem releases it.
+	clickControl(t, driver, "应用设置")
+	clickControl(t, driver, "浅色")
+	if got := driver.NativeAppearance(); got != app.AppearanceLight {
+		t.Fatalf("ThemeLight NativeAppearance = %v, want AppearanceLight", got)
+	}
+	clickControl(t, driver, "深色")
+	if got := driver.NativeAppearance(); got != app.AppearanceDark {
+		t.Fatalf("ThemeDark NativeAppearance = %v, want AppearanceDark", got)
+	}
+	clickControl(t, driver, "跟随系统")
+	if got := driver.NativeAppearance(); got != app.AppearanceUnknown {
+		t.Fatalf("ThemeSystem NativeAppearance = %v, want AppearanceUnknown", got)
+	}
+
+	// 2. Settings page: Windows 11 Backdrop (Mica / Acrylic), translucency callback, and StartMinimized.
+	clickControl(t, driver, "Mica")
+	if m.App.Store.Config().Backdrop != config.BackdropMica {
+		t.Fatalf("Backdrop = %q, want mica", m.App.Store.Config().Backdrop)
+	}
+	if style := m.WindowBackdropStyle(); style.Kind != app.BackdropMica || !style.Dark {
+		t.Fatalf("WindowBackdropStyle = %+v, want Mica+Dark", style)
+	}
+	m.SetBackdropActive(true)
+	if m.Theme.Background.Alpha >= 0.99 {
+		t.Fatalf("expected translucent Background when Mica is active, got alpha=%v", m.Theme.Background.Alpha)
+	}
+	clickControl(t, driver, "Acrylic")
+	if m.App.Store.Config().Backdrop != config.BackdropAcrylic {
+		t.Fatalf("Backdrop = %q, want acrylic", m.App.Store.Config().Backdrop)
+	}
+	m.SetBackdropActive(false)
+	if m.Theme.Background.Alpha < 0.99 {
+		t.Fatalf("expected opaque fallback Background when backdrop is inactive, got alpha=%v", m.Theme.Background.Alpha)
+	}
+
+	// Scroll slightly to toggle StartMinimized.
+	clickControl(t, driver, "静默启动到托盘")
+	if !m.App.Store.Config().StartMinimized {
+		t.Fatal("StartMinimized should persist true after clicking switch")
+	}
+
+	// 3. Bilingual switching: manual English, manual Chinese, and system-language follow.
+	clickControl(t, driver, "English")
+	if m.App.Store.Config().Language != config.LangEN {
+		t.Fatalf("Language = %q, want en", m.App.Store.Config().Language)
+	}
+	for _, want := range []string{"Settings", "Appearance & Language", "Global Shortcuts", "Proxies", "System Proxy"} {
+		if !screenContains(driver, want) {
+			t.Errorf("English UI missing %q", want)
+		}
+	}
+	// Layout must be clean in English at desktop and compact sizes.
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+			t.Errorf("English Settings layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
+	if err := driver.Resize(1080, 700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Follow system language: switch OS preferred language to en-US vs zh-CN.
+	m.SystemLanguages = func() []string { return []string{"en-US"} }
+	clickControl(t, driver, "Auto")
+	if m.App.Store.Config().Language != config.LangSystem {
+		t.Fatalf("Language = %q, want system", m.App.Store.Config().Language)
+	}
+	if m.Lang() != config.LangEN || !screenContains(driver, "Settings") {
+		t.Fatalf("Follow System with en-US should resolve to English, got %q", m.Lang())
+	}
+
+	m.SystemLanguages = func() []string { return []string{"zh-CN"} }
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if m.Lang() != config.LangZH || !screenContains(driver, "应用设置") {
+		t.Fatalf("Follow System with zh-CN should resolve to Chinese, got %q", m.Lang())
+	}
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+			t.Errorf("Chinese Settings layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
+}
+
+func TestPhase41GlobalShortcutsUIAndConflicts(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+	var windowToggled int
+	m.App.SetWindowToggleHandler(func() {
+		windowToggled++
+	})
+
+	clickControl(t, driver, "应用设置")
+	if err := driver.Scroll(gfx.ScrollEvent{X: 600, Y: 400, DeltaY: 220}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fill recommended shortcuts and save.
+	clickControl(t, driver, "填入推荐")
+	clickControl(t, driver, "保存快捷键")
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+
+	saved := m.App.Store.Config().Shortcuts
+	if saved.ToggleSysProxy != "Ctrl+Alt+P" || saved.CycleMode != "Ctrl+Alt+M" || saved.ToggleWindow != "Ctrl+Alt+S" {
+		t.Fatalf("unexpected saved shortcuts: %+v", saved)
+	}
+
+	// Fire each global shortcut via Driver.PressGlobalShortcut and verify real app effects.
+	handled, err := driver.PressGlobalShortcut(app.GlobalShortcut{Modifiers: gfx.ModifierControl | gfx.ModifierAlt, Key: "p"})
+	if err != nil || !handled {
+		t.Fatalf("PressGlobalShortcut Ctrl+Alt+P handled=%v err=%v", handled, err)
+	}
+	m.OnWake()
+	if !m.App.Store.Config().SysProxy.Enabled {
+		t.Fatal("Ctrl+Alt+P should toggle system proxy preference on")
+	}
+
+	handled, err = driver.PressGlobalShortcut(app.GlobalShortcut{Modifiers: gfx.ModifierControl | gfx.ModifierAlt, Key: "m"})
+	if err != nil || !handled {
+		t.Fatalf("PressGlobalShortcut Ctrl+Alt+M handled=%v err=%v", handled, err)
+	}
+	m.OnWake()
+	if got := m.App.Store.Config().Core.Mode; got != "global" {
+		t.Fatalf("Ctrl+Alt+M should cycle mode from rule to global, got %q", got)
+	}
+
+	handled, err = driver.PressGlobalShortcut(app.GlobalShortcut{Modifiers: gfx.ModifierControl | gfx.ModifierAlt, Key: "s"})
+	if err != nil || !handled {
+		t.Fatalf("PressGlobalShortcut Ctrl+Alt+S handled=%v err=%v", handled, err)
+	}
+	if windowToggled != 1 {
+		t.Fatalf("Ctrl+Alt+S should invoke window toggle handler once, got %d", windowToggled)
+	}
+
+	// Simulate an internal duplicate conflict and verify conflict badge + clean layout.
+	m.ShortcutCycleMode = "Ctrl+Alt+P"
+	clickControl(t, driver, "保存快捷键")
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !screenContains(driver, "注册冲突") {
+		t.Fatal("expected duplicate shortcut conflict badge to be visible in Settings")
+	}
+	// Clear transient shortcut toasts before verifying the scrollable Settings card layout.
+	m.Toaster = ui.Toaster{}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+			t.Errorf("Settings shortcuts conflict layout at %dx%d problems: %+v", size[0], size[1], problems)
 		}
 	}
 }
