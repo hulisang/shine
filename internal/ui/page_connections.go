@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/vivaui/viva/ui"
@@ -11,6 +12,16 @@ import (
 )
 
 var connTabs = []string{"活动中", "已关闭"}
+
+const (
+	connColHost     = 0
+	connColChain    = 1
+	connColRule     = 2
+	connColSpeed    = 3
+	connColDownload = 4
+	connColUpload   = 5
+	connColDuration = 6
+)
 
 func (m *Model) pageConnections(c ui.C) {
 	theme := c.Theme()
@@ -30,10 +41,10 @@ func (m *Model) pageConnections(c ui.C) {
 
 	ui.Column(c).Grow(1).FillWidth().Pad(16).Gap(10).Children(func() {
 		ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-			ui.Choice(c, &m.ConnTab, connTabs, nil)
+			ui.Choice(c, &m.ConnTab, connTabs, nil).Shrink(0)
 			ui.TextField(c, &m.ConnSearch, "筛选连接", "搜索主机、代理链、规则或进程...").
-				Icon(IconSearch).Grow(1)
-			ui.Text(c, fmt.Sprintf("显示 %d 条", m.prepareConnRows())).FontSize(12).Muted()
+				Icon(IconSearch).Grow(1).Basis(0)
+			ui.Text(c, fmt.Sprintf("显示 %d 条", m.prepareConnRows())).FontSize(12).Muted().Shrink(0)
 		})
 
 		if m.ConnRows.Len() == 0 {
@@ -44,13 +55,27 @@ func (m *Model) pageConnections(c ui.C) {
 			return
 		}
 
-		cols := []ui.TableColumn{
-			{Title: "主机", Width: 240},
-			{Title: "代理链", Width: 130},
-			{Title: "规则", Width: 160},
-			{Title: "下载", Width: 90},
-			{Title: "上传", Width: 90},
-			{Title: "时长"},
+		var cols []ui.TableColumn
+		if c.Bounds().Width >= 980 {
+			cols = []ui.TableColumn{
+				{Title: "主机", Width: 185, Sortable: true},
+				{Title: "代理链", Width: 96},
+				{Title: "规则", Width: 118},
+				{Title: "速率", Width: 124, Sortable: true},
+				{Title: "下载", Width: 78, Sortable: true},
+				{Title: "上传", Width: 78, Sortable: true},
+				{Title: "时长", Width: 76, Sortable: true},
+			}
+		} else {
+			cols = []ui.TableColumn{
+				{Title: "主机", Width: 110, Sortable: true},
+				{Title: "代理链", Width: 64},
+				{Title: "规则", Width: 76},
+				{Title: "速率", Width: 90, Sortable: true},
+				{Title: "下载", Width: 66, Sortable: true},
+				{Title: "上传", Width: 66, Sortable: true},
+				{Title: "时长", Width: 68, Sortable: true},
+			}
 		}
 		t := ui.Table(c, &m.ConnTable, ui.TableSpec{
 			Columns:     cols,
@@ -59,6 +84,10 @@ func (m *Model) pageConnections(c ui.C) {
 			Source:      &m.ConnRows,
 		}).Grow(1).FillWidth()
 
+		if col, ok := t.HeaderClicked(); ok {
+			m.ConnTable.SortBy(col)
+			m.sortConnRows()
+		}
 		if row, ok := t.RowClicked(); ok && row >= 0 && row < len(m.ConnRows.rows) {
 			m.ConnTable.Select(row)
 			m.ConnDetailTarget = m.ConnRows.rows[row]
@@ -83,7 +112,63 @@ func (m *Model) prepareConnRows() int {
 		}
 	}
 	m.ConnRows.rows = out
-	return len(out)
+	m.sortConnRows()
+	return len(m.ConnRows.rows)
+}
+
+func (m *Model) sortConnRows() {
+	col, desc, ok := m.ConnTable.Sort()
+	if !ok || len(m.ConnRows.rows) < 2 {
+		return
+	}
+	rows := m.ConnRows.rows
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		var cmp int
+		switch col {
+		case connColHost:
+			ha, hb := strings.ToLower(a.Target()), strings.ToLower(b.Target())
+			cmp = strings.Compare(ha, hb)
+		case connColSpeed:
+			sa, sb := a.DownSpeed+a.UpSpeed, b.DownSpeed+b.UpSpeed
+			cmp = compareInt64(sa, sb)
+			if cmp == 0 {
+				cmp = compareInt64(a.DownSpeed, b.DownSpeed)
+			}
+		case connColDownload:
+			cmp = compareInt64(a.Download, b.Download)
+		case connColUpload:
+			cmp = compareInt64(a.Upload, b.Upload)
+		case connColDuration:
+			// Duration increases as Start gets older: newer Start = shorter duration.
+			switch {
+			case a.Start.After(b.Start):
+				cmp = -1
+			case a.Start.Before(b.Start):
+				cmp = 1
+			}
+		default:
+			return false
+		}
+		if cmp == 0 {
+			cmp = strings.Compare(a.ID, b.ID)
+		}
+		if desc {
+			return cmp > 0
+		}
+		return cmp < 0
+	})
+}
+
+func compareInt64(a, b int64) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	default:
+		return 0
+	}
 }
 
 func (m *Model) connectionDetailDrawer(c ui.C) {
@@ -91,6 +176,16 @@ func (m *Model) connectionDetailDrawer(c ui.C) {
 		return
 	}
 	conn := m.ConnDetailTarget
+	// Refresh from live active connections when open so real-time speeds & totals update.
+	if m.ConnTab == "活动中" {
+		for _, live := range m.App.ActiveConns {
+			if live.ID == conn.ID {
+				conn = live
+				m.ConnDetailTarget = live
+				break
+			}
+		}
+	}
 	ui.Drawer(c, &m.ConnDetailOpen, "连接详情", ui.DrawerSpec{
 		Side: ui.DrawerRight,
 		Size: 380,
@@ -108,6 +203,8 @@ func (m *Model) connectionDetailDrawer(c ui.C) {
 			}
 			detailRow(c, "命中规则", conn.Rule+" "+conn.RulePayload)
 			detailRow(c, "代理链", strings.Join(conn.Chains, " → "))
+			detailRow(c, "实时下载速率", state.FormatSpeed(conn.DownSpeed))
+			detailRow(c, "实时上传速率", state.FormatSpeed(conn.UpSpeed))
 			detailRow(c, "下载量", state.FormatBytes(conn.Download))
 			detailRow(c, "上传量", state.FormatBytes(conn.Upload))
 			detailRow(c, "持续时长", state.FormatDurationShort(conn.Start))

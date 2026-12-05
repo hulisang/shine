@@ -1336,3 +1336,115 @@ func TestMihomoCoreOpsPageFieldsAndLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionsSpeedAndHeaderSorting(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+	now := time.Now()
+
+	// Seed two samples 1s apart to produce real per-connection speeds.
+	m.App.UpdateConnectionsAt(mihomo.ConnectionsSnapshot{
+		Connections: []mihomo.Connection{
+			{ID: "a", Metadata: mihomo.ConnectionMetadata{Host: "zeta.example", DestinationPort: "443"}, Download: 1000, Upload: 100, Start: now.Add(-60 * time.Second), Chains: []string{"HK"}, Rule: "MATCH"},
+			{ID: "b", Metadata: mihomo.ConnectionMetadata{Host: "alpha.example", DestinationPort: "443"}, Download: 5000, Upload: 900, Start: now.Add(-10 * time.Second), Chains: []string{"JP"}, Rule: "MATCH"},
+			{ID: "c", Metadata: mihomo.ConnectionMetadata{Host: "mid.example", DestinationPort: "443"}, Download: 2000, Upload: 3000, Start: now.Add(-30 * time.Second), Chains: []string{"SG"}, Rule: "MATCH"},
+		},
+	}, now.Add(-1*time.Second))
+	m.App.UpdateConnectionsAt(mihomo.ConnectionsSnapshot{
+		Connections: []mihomo.Connection{
+			{ID: "a", Metadata: mihomo.ConnectionMetadata{Host: "zeta.example", DestinationPort: "443"}, Download: 1000 + 20480, Upload: 100, Start: now.Add(-60 * time.Second), Chains: []string{"HK"}, Rule: "MATCH"},
+			{ID: "b", Metadata: mihomo.ConnectionMetadata{Host: "alpha.example", DestinationPort: "443"}, Download: 5000 + 1024, Upload: 900, Start: now.Add(-10 * time.Second), Chains: []string{"JP"}, Rule: "MATCH"},
+			{ID: "c", Metadata: mihomo.ConnectionMetadata{Host: "mid.example", DestinationPort: "443"}, Download: 2000 + 4096, Upload: 3000 + 2048, Start: now.Add(-30 * time.Second), Chains: []string{"SG"}, Rule: "MATCH"},
+		},
+	}, now)
+
+	clickControl(t, driver, "连接")
+	if !screenContains(driver, "速率") || !screenContains(driver, "20.0 KB/s") {
+		t.Fatal("Connections table did not render per-connection speed column")
+	}
+
+	// Sort by 主机 (ascending -> alpha.example first, then click again -> descending zeta.example first).
+	clickControl(t, driver, "主机")
+	if got := m.ConnRows.Cell(0, 0); got != "alpha.example:443" {
+		t.Fatalf("sort by 主机 asc: first row = %q, want alpha.example:443", got)
+	}
+	clickControl(t, driver, "主机")
+	if got := m.ConnRows.Cell(0, 0); got != "zeta.example:443" {
+		t.Fatalf("sort by 主机 desc: first row = %q, want zeta.example:443", got)
+	}
+
+	// Sort by 速率 (asc -> alpha 1KB/s; desc -> zeta 20KB/s).
+	clickControl(t, driver, "速率")
+	if got := m.ConnRows.Cell(0, 0); got != "alpha.example:443" {
+		t.Fatalf("sort by 速率 asc: first row = %q, want alpha.example:443", got)
+	}
+	clickControl(t, driver, "速率")
+	if got := m.ConnRows.Cell(0, 0); got != "zeta.example:443" {
+		t.Fatalf("sort by 速率 desc: first row = %q, want zeta.example:443", got)
+	}
+
+	// Sort by 上传 (asc -> zeta 100B; desc -> mid 5048B).
+	clickControl(t, driver, "上传")
+	if got := m.ConnRows.Cell(0, 0); got != "zeta.example:443" {
+		t.Fatalf("sort by 上传 asc: first row = %q, want zeta.example:443", got)
+	}
+	clickControl(t, driver, "上传")
+	if got := m.ConnRows.Cell(0, 0); got != "mid.example:443" {
+		t.Fatalf("sort by 上传 desc: first row = %q, want mid.example:443", got)
+	}
+
+	// Sort by 时长 (asc -> shortest duration = alpha 10s; desc -> longest = zeta 60s).
+	clickControl(t, driver, "时长")
+	if got := m.ConnRows.Cell(0, 0); got != "alpha.example:443" {
+		t.Fatalf("sort by 时长 asc: first row = %q, want alpha.example:443", got)
+	}
+	clickControl(t, driver, "时长")
+	if got := m.ConnRows.Cell(0, 0); got != "zeta.example:443" {
+		t.Fatalf("sort by 时长 desc: first row = %q, want zeta.example:443", got)
+	}
+
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+			t.Errorf("Connections layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
+}
+
+func TestSysProxyPACModeUIAndLayout(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+	clickControl(t, driver, "系统代理")
+	if m.SysProxyMode != config.SysProxyModeManual {
+		t.Fatalf("default SysProxyMode = %q, want manual", m.SysProxyMode)
+	}
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+			t.Errorf("SysProxy manual layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
+	if err := driver.Resize(1080, 700); err != nil {
+		t.Fatal(err)
+	}
+
+	clickControl(t, driver, "PAC 脚本")
+	if m.App.Store.Config().SysProxy.Mode != config.SysProxyModePAC {
+		t.Fatalf("SysProxy mode did not persist PAC: %q", m.App.Store.Config().SysProxy.Mode)
+	}
+	for _, want := range []string{"PAC 端口", "自定义 PAC 脚本（可选）"} {
+		if !screenContains(driver, want) {
+			t.Errorf("SysProxy PAC page missing %q", want)
+		}
+	}
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+			t.Errorf("SysProxy PAC layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
+}

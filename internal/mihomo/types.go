@@ -141,6 +141,8 @@ type Connection struct {
 	Metadata    ConnectionMetadata `json:"metadata"`
 	Upload      int64              `json:"upload"`
 	Download    int64              `json:"download"`
+	DownSpeed   int64              `json:"-"`
+	UpSpeed     int64              `json:"-"`
 	Start       time.Time          `json:"start"`
 	Chains      []string           `json:"chains"`
 	Rule        string             `json:"rule"`

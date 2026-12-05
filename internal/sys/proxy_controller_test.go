@@ -380,3 +380,91 @@ func TestCorruptSnapshotRejected(t *testing.T) {
 		t.Fatal("discarded corrupt snapshot")
 	}
 }
+
+func TestProxyPACModeSwitchRestoreAndConflict(t *testing.T) {
+	t.Run("manual <-> pac roundtrip preserves pre-existing corporate PAC URL", func(t *testing.T) {
+		c, b, s := setup()
+		origServer := b.values["ProxyServer"]
+		origOverride := b.values["ProxyOverride"]
+		origEnable := b.values["ProxyEnable"]
+		corpPAC := stringProxyValue("http://corp.internal/wpad.dat")
+		b.values["AutoConfigURL"] = corpPAC
+
+		// 1. Enable Manual mode: sets ProxyEnable=1 and clears AutoConfigURL.
+		if err := c.apply(SysProxySpec{Enabled: true, Mode: SysProxyManual, Port: 7890, Bypass: []string{"localhost"}}); err != nil {
+			t.Fatalf("apply manual: %v", err)
+		}
+		if !sameValue(b.values["ProxyEnable"], dwordProxyValue(1)) || b.values["AutoConfigURL"].Exists {
+			t.Fatalf("manual mode registry unexpected: enable=%+v pac=%+v", b.values["ProxyEnable"], b.values["AutoConfigURL"])
+		}
+
+		// 2. Switch Manual -> PAC: disables manual ProxyEnable, restores ProxyServer, sets AutoConfigURL.
+		pacURL := "http://127.0.0.1:51234/proxy.pac?v=1"
+		if err := c.apply(SysProxySpec{Enabled: true, Mode: SysProxyPAC, PACURL: pacURL}); err != nil {
+			t.Fatalf("switch to PAC: %v", err)
+		}
+		if !sameValue(b.values["ProxyEnable"], dwordProxyValue(0)) ||
+			!sameValue(b.values["ProxyServer"], origServer) ||
+			!sameValue(b.values["AutoConfigURL"], stringProxyValue(pacURL)) {
+			t.Fatalf("PAC mode registry unexpected: %+v", b.values)
+		}
+
+		// 3. Switch PAC -> Manual: clears AutoConfigURL, enables ProxyEnable=1.
+		if err := c.apply(SysProxySpec{Enabled: true, Mode: SysProxyManual, Port: 7890, Bypass: []string{"localhost"}}); err != nil {
+			t.Fatalf("switch back to manual: %v", err)
+		}
+		if !sameValue(b.values["ProxyEnable"], dwordProxyValue(1)) || b.values["AutoConfigURL"].Exists {
+			t.Fatalf("manual switch-back unexpected: %+v", b.values)
+		}
+
+		// 4. Release: restores ALL 4 keys including pre-existing corporate AutoConfigURL.
+		if err := c.apply(SysProxySpec{Enabled: false}); err != nil {
+			t.Fatalf("release: %v", err)
+		}
+		if !sameValue(b.values["ProxyServer"], origServer) ||
+			!sameValue(b.values["ProxyOverride"], origOverride) ||
+			!sameValue(b.values["ProxyEnable"], origEnable) ||
+			!sameValue(b.values["AutoConfigURL"], corpPAC) ||
+			s.data != nil || s.locked {
+			t.Fatalf("restore did not match original state: values=%+v journal=%v locked=%v", b.values, s.data != nil, s.locked)
+		}
+	})
+
+	t.Run("PAC external conflict and crash recovery", func(t *testing.T) {
+		c, b, s := setup()
+		pacURL := "http://127.0.0.1:51234/proxy.pac?v=1"
+		if err := c.apply(SysProxySpec{Enabled: true, Mode: SysProxyPAC, PACURL: pacURL}); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate crash (new controller with unlocked store & journal left on disk).
+		s.locked = false
+		restarted := &proxyController{backend: b, store: s}
+		if err := restarted.recover(); err != nil {
+			t.Fatalf("PAC crash recovery failed: %v", err)
+		}
+		if b.values["AutoConfigURL"].Exists || s.data != nil {
+			t.Fatalf("PAC crash recovery left AutoConfigURL=%+v journal=%v", b.values["AutoConfigURL"], s.data != nil)
+		}
+
+		// External modification of AutoConfigURL is detected and not clobbered.
+		c2 := &proxyController{backend: b, store: s}
+		if err := c2.apply(SysProxySpec{Enabled: true, Mode: SysProxyPAC, PACURL: pacURL}); err != nil {
+			t.Fatal(err)
+		}
+		thirdParty := stringProxyValue("http://127.0.0.1:9999/other.pac")
+		b.values["AutoConfigURL"] = thirdParty
+		if err := c2.apply(SysProxySpec{Enabled: false}); !errors.Is(err, ErrSysProxyChanged) {
+			t.Fatalf("expected ErrSysProxyChanged, got %v", err)
+		}
+		if !sameValue(b.values["AutoConfigURL"], thirdParty) {
+			t.Fatal("overwrote externally modified AutoConfigURL")
+		}
+	})
+
+	t.Run("rejects non-loopback PAC URL", func(t *testing.T) {
+		c, _, _ := setup()
+		if err := c.apply(SysProxySpec{Enabled: true, Mode: SysProxyPAC, PACURL: "http://evil.example/proxy.pac"}); err == nil {
+			t.Fatal("accepted non-loopback PAC URL")
+		}
+	})
+}

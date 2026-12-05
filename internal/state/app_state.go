@@ -32,6 +32,12 @@ type ToastMsg struct {
 	session uint64
 }
 
+type connTrafficSample struct {
+	download int64
+	upload   int64
+	at       time.Time
+}
+
 // ProxyGroupView is a sorted, UI-ready snapshot of one proxy group and its members.
 type ProxyGroupView struct {
 	Name    string
@@ -71,6 +77,8 @@ type AppState struct {
 	proxyHold                bool
 	proxyRecovery            bool
 	proxySuppressed          bool
+	pacServer                *localPACServer
+	pacServerGen             uint64
 	autoRestartCount         int
 	autoRestartPending       bool
 	autoRestartHalted        bool
@@ -102,6 +110,7 @@ type AppState struct {
 	GeoResources          []geodata.ResourceStatus
 	ActiveConns           []mihomo.Connection
 	ClosedConns           []mihomo.Connection
+	connSamples           map[string]connTrafficSample
 	Logs                  []mihomo.LogEntry
 	LogsPaused            bool
 	TestingGroup          string
@@ -504,6 +513,7 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 		s.UpdatingProxyProvider = map[string]bool{}
 		s.UpdatingRuleProvider = map[string]bool{}
 		s.ActiveConns, s.ClosedConns = nil, nil
+		s.connSamples = nil
 		s.GCInFlight = false
 		s.LastGCError = ""
 	}
@@ -553,7 +563,7 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 		s.GeoResources = geoResources
 	}
 	if conns != nil {
-		s.updateConnections(*conns)
+		s.UpdateConnectionsAt(*conns, time.Now())
 	}
 	if len(logs) > 0 && !s.LogsPaused {
 		s.Logs = append(s.Logs, logs...)
@@ -570,21 +580,54 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	}
 }
 
-func (s *AppState) updateConnections(snap mihomo.ConnectionsSnapshot) {
-	// Track newly closed connections by comparing previous ActiveConns against incoming snapshot.
+// UpdateConnectionsAt ingests one /connections snapshot at timestamp now, computing
+// per-connection download/upload byte rates and moving disappeared connections to ClosedConns.
+func (s *AppState) UpdateConnectionsAt(snap mihomo.ConnectionsSnapshot, now time.Time) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	nextSamples := make(map[string]connTrafficSample, len(snap.Connections))
+	active := make([]mihomo.Connection, len(snap.Connections))
 	alive := make(map[string]struct{}, len(snap.Connections))
-	for _, c := range snap.Connections {
+	for i, c := range snap.Connections {
 		alive[c.ID] = struct{}{}
+		if prev, ok := s.connSamples[c.ID]; ok {
+			dt := now.Sub(prev.at).Seconds()
+			if dt >= 0.05 {
+				dDown := c.Download - prev.download
+				if dDown < 0 {
+					dDown = 0
+				}
+				dUp := c.Upload - prev.upload
+				if dUp < 0 {
+					dUp = 0
+				}
+				c.DownSpeed = int64(float64(dDown) / dt)
+				c.UpSpeed = int64(float64(dUp) / dt)
+			} else {
+				// Preserve previous rate when two frames arrive within the same sub-50ms window.
+				for _, old := range s.ActiveConns {
+					if old.ID == c.ID {
+						c.DownSpeed, c.UpSpeed = old.DownSpeed, old.UpSpeed
+						break
+					}
+				}
+			}
+		}
+		active[i] = c
+		nextSamples[c.ID] = connTrafficSample{download: c.Download, upload: c.Upload, at: now}
 	}
 	for _, prev := range s.ActiveConns {
 		if _, ok := alive[prev.ID]; !ok {
+			prev.DownSpeed, prev.UpSpeed = 0, 0
 			s.ClosedConns = append([]mihomo.Connection{prev}, s.ClosedConns...)
 		}
 	}
 	if len(s.ClosedConns) > MaxClosedConns {
 		s.ClosedConns = s.ClosedConns[:MaxClosedConns]
 	}
-	s.ActiveConns = snap.Connections
+	s.connSamples = nextSamples
+	s.ActiveConns = active
 	s.TotalUp = snap.UploadTotal
 	s.TotalDown = snap.DownloadTotal
 	if snap.Memory > 0 {

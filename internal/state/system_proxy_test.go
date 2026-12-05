@@ -402,7 +402,7 @@ func TestSystemProxyRechecksCoreAfterListenerVerification(t *testing.T) {
 				want = append([]string{"stop"}, want...)
 			}
 			calls.want(t, want...)
-			if got := s.SystemProxyStatus(); got != (SysProxyStatus{Port: 7890}) || core.Status().Session == advanced.Session {
+			if got := s.SystemProxyStatus(); got != (SysProxyStatus{Port: 7890, Mode: config.SysProxyModeManual}) || core.Status().Session == advanced.Session {
 				t.Fatalf("fresh listener not applied: proxy=%+v core=%+v", got, core.Status())
 			}
 		})

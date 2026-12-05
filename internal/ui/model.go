@@ -107,8 +107,11 @@ type Model struct {
 	LogList   ui.ListState
 
 	// SysProxy page draft fields
-	SysProxyHost   string
-	SysProxyBypass string
+	SysProxyMode      config.SysProxyMode
+	SysProxyHost      string
+	SysProxyBypass    string
+	SysProxyPACPort   string
+	SysProxyPACScript string
 
 	// Mihomo Core page draft fields
 	CoreChannel        mihomo.CoreChannel
@@ -173,8 +176,11 @@ func NewModel(appState *state.AppState) *Model {
 		OverrideDiffLayout:   "并排",
 		ConnTab:              "活动中",
 		LogLevel:             "全部",
+		SysProxyMode:         cfg.SysProxy.Mode,
 		SysProxyHost:         cfg.SysProxy.Host,
 		SysProxyBypass:       strings.Join(cfg.SysProxy.Bypass, "\n"),
+		SysProxyPACPort:      strconv.Itoa(cfg.SysProxy.PACPort),
+		SysProxyPACScript:    cfg.SysProxy.PACScript,
 		CoreChannel:          mihomo.ChannelStable,
 		CoreBinPath:          cfg.Core.BinaryPath,
 		syncedCoreBinPath:    cfg.Core.BinaryPath,
@@ -368,13 +374,28 @@ func (s *connTableSource) Cell(row, col int) string {
 		}
 		return c.Rule
 	case 3:
-		return state.FormatBytes(c.Download)
+		return formatConnSpeed(c.DownSpeed, c.UpSpeed)
 	case 4:
-		return state.FormatBytes(c.Upload)
+		return state.FormatBytes(c.Download)
 	case 5:
+		return state.FormatBytes(c.Upload)
+	case 6:
 		return state.FormatDurationShort(c.Start)
 	default:
 		return ""
+	}
+}
+
+func formatConnSpeed(down, up int64) string {
+	switch {
+	case down <= 0 && up <= 0:
+		return "-"
+	case down > 0 && up > 0:
+		return "↓" + state.FormatSpeed(down) + " ↑" + state.FormatSpeed(up)
+	case down > 0:
+		return "↓" + state.FormatSpeed(down)
+	default:
+		return "↑" + state.FormatSpeed(up)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -29,7 +30,19 @@ func dwordProxyValue(v uint32) proxyValue {
 	return proxyValue{Exists: true, Type: 4, Data: b}
 }
 
-var proxyNames = []string{"ProxyServer", "ProxyOverride", "ProxyEnable"}
+const currentProxyJournalVersion = 2
+
+var (
+	legacyProxyNamesV1 = []string{"ProxyServer", "ProxyOverride", "ProxyEnable"}
+	proxyNames         = []string{"ProxyServer", "ProxyOverride", "ProxyEnable", "AutoConfigURL"}
+)
+
+func journalNames(j *proxyJournal) []string {
+	if j != nil && j.Version == 1 {
+		return legacyProxyNamesV1
+	}
+	return proxyNames
+}
 
 type proxyValue struct {
 	Exists bool   `json:"exists"`
@@ -96,10 +109,19 @@ func (c *proxyController) load() (*proxyJournal, error) {
 	if err := json.Unmarshal(b, &j); err != nil {
 		return nil, fmt.Errorf("invalid proxy journal: %w", err)
 	}
-	if j.Version != 1 || len(j.Fields) != len(proxyNames) {
+	var expectedNames []string
+	switch j.Version {
+	case 1:
+		expectedNames = legacyProxyNamesV1
+	case currentProxyJournalVersion:
+		expectedNames = proxyNames
+	default:
 		return nil, errors.New("invalid proxy journal")
 	}
-	for _, n := range proxyNames {
+	if len(j.Fields) != len(expectedNames) {
+		return nil, errors.New("invalid proxy journal")
+	}
+	for _, n := range expectedNames {
 		if j.Fields[n] == nil {
 			return nil, errors.New("incomplete proxy journal")
 		}
@@ -150,18 +172,32 @@ func (c *proxyController) apply(spec SysProxySpec) error {
 		return err
 	}
 
-	host := strings.TrimSpace(spec.Host)
-	if host == "" || strings.EqualFold(host, "localhost") {
-		host = "127.0.0.1"
+	mode := spec.Mode
+	if mode == "" {
+		mode = SysProxyManual
 	}
-	if spec.Port < 1 || spec.Port > 65535 {
-		return errors.New("invalid system proxy port")
-	}
-	server := net.JoinHostPort(host, strconv.Itoa(spec.Port))
-	desired := map[string]proxyValue{
-		"ProxyServer":   stringProxyValue(server),
-		"ProxyOverride": stringProxyValue(strings.Join(spec.Bypass, ";")),
-		"ProxyEnable":   dwordProxyValue(1),
+	var (
+		pacURL string
+		server string
+	)
+	switch mode {
+	case SysProxyManual:
+		host := strings.TrimSpace(spec.Host)
+		if host == "" || strings.EqualFold(host, "localhost") {
+			host = "127.0.0.1"
+		}
+		if spec.Port < 1 || spec.Port > 65535 {
+			return errors.New("invalid system proxy port")
+		}
+		server = net.JoinHostPort(host, strconv.Itoa(spec.Port))
+	case SysProxyPAC:
+		var err error
+		pacURL, err = validateLoopbackPACURL(spec.PACURL)
+		if err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unsupported system proxy mode %q", mode)
 	}
 
 	wasOwned := c.owned
@@ -175,7 +211,7 @@ func (c *proxyController) apply(spec SysProxySpec) error {
 		}
 		return err
 	}
-	if j != nil && (!wasOwned || j.Refresh || j.Conflict || hasPending(j)) {
+	if j != nil && (!wasOwned || j.Version != currentProxyJournalVersion || j.Refresh || j.Conflict || hasPending(j)) {
 		if recErr := c.restore(j); recErr != nil {
 			if !wasOwned || errors.Is(recErr, ErrSysProxyChanged) {
 				_ = c.end()
@@ -185,7 +221,7 @@ func (c *proxyController) apply(spec SysProxySpec) error {
 		j = nil
 	}
 	if j == nil {
-		j = &proxyJournal{Version: 1, Fields: make(map[string]*proxyField, len(proxyNames))}
+		j = &proxyJournal{Version: currentProxyJournalVersion, Fields: make(map[string]*proxyField, len(proxyNames))}
 		for _, n := range proxyNames {
 			v, err := c.backend.read(n)
 			if err != nil {
@@ -193,6 +229,23 @@ func (c *proxyController) apply(spec SysProxySpec) error {
 				return err
 			}
 			j.Fields[n] = &proxyField{Original: v, Current: v}
+		}
+	}
+
+	var desired map[string]proxyValue
+	if mode == SysProxyPAC {
+		desired = map[string]proxyValue{
+			"ProxyServer":   j.Fields["ProxyServer"].Original,
+			"ProxyOverride": j.Fields["ProxyOverride"].Original,
+			"ProxyEnable":   dwordProxyValue(0),
+			"AutoConfigURL": stringProxyValue(pacURL),
+		}
+	} else {
+		desired = map[string]proxyValue{
+			"ProxyServer":   stringProxyValue(server),
+			"ProxyOverride": stringProxyValue(strings.Join(spec.Bypass, ";")),
+			"ProxyEnable":   dwordProxyValue(1),
+			"AutoConfigURL": {},
 		}
 	}
 
@@ -289,8 +342,32 @@ func (c *proxyController) recover() (err error) {
 	return c.restore(j)
 }
 
+func validateLoopbackPACURL(raw string) (string, error) {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return "", errors.New("PAC URL is required")
+	}
+	parsed, err := url.Parse(cleaned)
+	if err != nil || parsed.Scheme != "http" || parsed.Host == "" {
+		return "", errors.New("invalid local PAC URL")
+	}
+	host := parsed.Hostname()
+	portStr := parsed.Port()
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return "", errors.New("invalid local PAC port")
+	}
+	if !strings.EqualFold(host, "localhost") {
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return "", errors.New("PAC URL must use a loopback host")
+		}
+	}
+	return cleaned, nil
+}
+
 func hasPending(j *proxyJournal) bool {
-	for _, n := range proxyNames {
+	for _, n := range journalNames(j) {
 		if j.Fields[n] != nil && j.Fields[n].Pending != nil {
 			return true
 		}
@@ -299,8 +376,9 @@ func hasPending(j *proxyJournal) bool {
 }
 
 func (c *proxyController) restore(j *proxyJournal) error {
+	names := journalNames(j)
 	// Resolve any pending writes from an interrupted apply or restore.
-	for _, n := range proxyNames {
+	for _, n := range names {
 		f := j.Fields[n]
 		if f.Pending == nil {
 			continue
@@ -327,7 +405,7 @@ func (c *proxyController) restore(j *proxyJournal) error {
 
 	var errs []error
 	var toRestore []string
-	for _, n := range proxyNames {
+	for _, n := range names {
 		f := j.Fields[n]
 		cur, err := c.backend.read(n)
 		if err != nil {

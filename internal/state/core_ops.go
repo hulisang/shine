@@ -315,7 +315,7 @@ func (s *AppState) triggerCoreGC(manual bool, now time.Time) bool {
 			})
 		} else {
 			if errors.Is(err, mihomo.ErrUnsupported) {
-				snap.lastErr = "当前内核未启用 /debug/gc 接口"
+				snap.lastErr = "当前内核未启用 /debug/gc 接口（需将日志等级设为「调试」并重启内核）"
 			} else {
 				snap.lastErr = err.Error()
 			}

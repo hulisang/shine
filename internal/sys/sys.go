@@ -13,12 +13,22 @@ import (
 // ErrSysProxyChanged indicates that another actor changed a value Shine owned.
 var ErrSysProxyChanged = errors.New("system proxy changed externally")
 
-// SysProxySpec defines the desired operating system HTTP/HTTPS proxy state.
+// SysProxyMode selects how the operating system routes traffic to Shine's proxy.
+type SysProxyMode string
+
+const (
+	SysProxyManual SysProxyMode = "manual"
+	SysProxyPAC    SysProxyMode = "pac"
+)
+
+// SysProxySpec defines the desired operating system HTTP/HTTPS or PAC proxy state.
 type SysProxySpec struct {
 	Enabled bool
+	Mode    SysProxyMode
 	Host    string
 	Port    int
 	Bypass  []string
+	PACURL  string
 }
 
 // Platform abstracts OS-specific integrations (Windows implemented first; macOS/Linux ready to extend).

@@ -90,11 +90,22 @@ type OverrideMeta struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// SysProxyMode selects manual proxy or local PAC script mode.
+type SysProxyMode string
+
+const (
+	SysProxyModeManual SysProxyMode = "manual"
+	SysProxyModePAC    SysProxyMode = "pac"
+)
+
 // SysProxyConfig holds OS system proxy settings.
 type SysProxyConfig struct {
-	Enabled bool     `json:"enabled"`
-	Host    string   `json:"host"`
-	Bypass  []string `json:"bypass"`
+	Enabled   bool         `json:"enabled"`
+	Mode      SysProxyMode `json:"mode,omitempty"`
+	Host      string       `json:"host"`
+	Bypass    []string     `json:"bypass"`
+	PACPort   int          `json:"pac_port,omitempty"`
+	PACScript string       `json:"pac_script,omitempty"`
 }
 
 // CoreExplicitSettings tracks Mihomo fields explicitly set by the user in Shine's UI.
@@ -739,6 +750,7 @@ func DefaultConfig() AppConfig {
 		SiderOrder:    DefaultSiderCards(),
 		SysProxy: SysProxyConfig{
 			Enabled: false,
+			Mode:    SysProxyModeManual,
 			Host:    "127.0.0.1",
 			Bypass:  DefaultBypass(),
 		},
@@ -956,6 +968,12 @@ func (c *AppConfig) normalize() {
 	}
 	if c.Core.DelayTimeoutMs <= 0 {
 		c.Core.DelayTimeoutMs = 5000
+	}
+	if c.SysProxy.Mode != SysProxyModePAC {
+		c.SysProxy.Mode = SysProxyModeManual
+	}
+	if c.SysProxy.PACPort < 0 || c.SysProxy.PACPort > 65535 {
+		c.SysProxy.PACPort = 0
 	}
 	if c.SysProxy.Host == "" {
 		c.SysProxy.Host = "127.0.0.1"
