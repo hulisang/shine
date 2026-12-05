@@ -27,6 +27,7 @@ func (s *AppState) ActivateProfile(id string) {
 		return
 	}
 	s.Cfg = s.Store.Config()
+	s.ConfigRev++
 	s.queueProfileApply(false)
 }
 
@@ -36,6 +37,7 @@ func (s *AppState) CreateLocalProfile(name string) (config.ProfileMeta, error) {
 		return config.ProfileMeta{}, err
 	}
 	s.Cfg = s.Store.Config()
+	s.ConfigRev++
 	if s.Cfg.ActiveProfile == meta.ID {
 		s.queueProfileApply(false)
 	}
@@ -49,6 +51,7 @@ func (s *AppState) ImportLocalProfile(name string, content []byte) (config.Profi
 		return config.ProfileMeta{}, err
 	}
 	s.Cfg = s.Store.Config()
+	s.ConfigRev++
 	if s.Cfg.ActiveProfile == meta.ID {
 		s.queueProfileApply(false)
 	}
@@ -69,6 +72,7 @@ func (s *AppState) SaveProfileYAML(id, content string) error {
 		return err
 	}
 	s.Cfg = s.Store.Config()
+	s.ConfigRev++
 	if s.Cfg.ActiveProfile == id {
 		s.queueProfileApply(false)
 	}
@@ -81,6 +85,7 @@ func (s *AppState) DeleteProfile(id string) error {
 		return err
 	}
 	s.Cfg = s.Store.Config()
+	s.ConfigRev++
 	if s.Cfg.ActiveProfile != selected {
 		s.queueProfileApply(false)
 	}

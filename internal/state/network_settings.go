@@ -104,6 +104,7 @@ func (s *AppState) SaveDNSSettings(dns config.DNSSettings) error {
 		return err
 	}
 	s.Cfg = s.Store.Config()
+	s.ConfigRev++
 	s.queueProfileApply(false)
 	return nil
 }
@@ -116,6 +117,7 @@ func (s *AppState) SaveSnifferSettings(sniffer config.SnifferSettings) error {
 		return err
 	}
 	s.Cfg = s.Store.Config()
+	s.ConfigRev++
 	s.queueProfileApply(false)
 	return nil
 }
@@ -139,6 +141,7 @@ func (s *AppState) SaveTUNSettings(tun config.TUNSettings) error {
 		return err
 	}
 	s.Cfg = s.Store.Config()
+	s.ConfigRev++
 	s.setTUNLastError("")
 	runningManaged := s.managedSession != 0 && s.coreTask == nil
 	st := s.manager.Status()

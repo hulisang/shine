@@ -93,7 +93,9 @@ type AppState struct {
 	FlushingFakeIP bool
 	BusyProfileID  string
 	BusyProfiles   map[string]bool
+	BusyOverrides  map[string]bool
 	BusyCore       bool
+	ConfigRev      uint64
 
 	testingGroupSession   uint64
 	testingProxySession   uint64
@@ -104,6 +106,7 @@ type AppState struct {
 	proxyStatus        SysProxyStatus
 	tunLastError       string
 	inFlightProfiles   map[string]struct{}
+	inFlightOverrides  map[string]struct{}
 	schedulerStop      chan struct{}
 	schedulerDone      chan struct{}
 	streamSession      uint64
@@ -125,6 +128,7 @@ type AppState struct {
 	inToasts           []ToastMsg
 	inClearBusy        bool
 	inDirtyBusy        bool
+	inDirtyOvBusy      bool
 	inBusyCore         *bool
 	inTestingGrp       bool
 	inTestingPrx       bool
@@ -151,16 +155,18 @@ func newAppState(store *config.Store, platform sys.Platform, inv *app.Invalidato
 	downHist := make([]float32, TrafficHistoryLen)
 
 	s := &AppState{
-		Store:            store,
-		Platform:         platform,
-		Inv:              inv,
-		preview:          preview,
-		Cfg:              cfg,
-		UpHistory:        upHist,
-		DownHistory:      downHist,
-		Proxies:          map[string]mihomo.Proxy{},
-		BusyProfiles:     map[string]bool{},
-		inFlightProfiles: map[string]struct{}{},
+		Store:             store,
+		Platform:          platform,
+		Inv:               inv,
+		preview:           preview,
+		Cfg:               cfg,
+		UpHistory:         upHist,
+		DownHistory:       downHist,
+		Proxies:           map[string]mihomo.Proxy{},
+		BusyProfiles:      map[string]bool{},
+		BusyOverrides:     map[string]bool{},
+		inFlightProfiles:  map[string]struct{}{},
+		inFlightOverrides: map[string]struct{}{},
 	}
 	s.manager = mihomo.NewManager(func(line string) {
 		s.pushLog(mihomo.LogEntry{
@@ -261,6 +267,8 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	s.inClearBusy = false
 	dirtyBusy := s.inDirtyBusy
 	s.inDirtyBusy = false
+	dirtyOvBusy := s.inDirtyOvBusy
+	s.inDirtyOvBusy = false
 	busyCore := s.inBusyCore
 	s.inBusyCore = nil
 	clearGroupDelay, clearProxyDelay := s.inTestingGrp, s.inTestingPrx
@@ -274,14 +282,25 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 			busySnapshot[id] = true
 		}
 	}
+	var busyOvSnapshot map[string]bool
+	if dirtyOvBusy {
+		busyOvSnapshot = make(map[string]bool, len(s.inFlightOverrides))
+		for id := range s.inFlightOverrides {
+			busyOvSnapshot[id] = true
+		}
+	}
 	streamSession := s.streamSession
 	s.mu.Unlock()
 
 	if busySnapshot != nil {
 		s.BusyProfiles = busySnapshot
 	}
+	if busyOvSnapshot != nil {
+		s.BusyOverrides = busyOvSnapshot
+	}
 	if dirtyCfg {
 		s.Cfg = s.Store.Config()
+		s.ConfigRev++
 	}
 	if clearBusy {
 		s.BusyProfileID = ""

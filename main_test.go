@@ -12,6 +12,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 
 	"shine/internal/config"
@@ -564,6 +565,7 @@ func TestPhase2PagesRenderCleanLayout(t *testing.T) {
 			config.PageSettings,
 			config.PageProxies,
 			config.PageProfiles,
+			config.PageOverrides,
 			config.PageConnections,
 			config.PageRules,
 			config.PageLogs,
@@ -804,5 +806,294 @@ func TestSysProxyDraftPreservedOnSaveFailure(t *testing.T) {
 	clickControl(t, driver, "保存并应用")
 	if m.SysProxyHost != "127.0.0.2" || m.SysProxyBypass != "custom.local" {
 		t.Fatalf("failed save overwrote user draft: host=%q bypass=%q", m.SysProxyHost, m.SysProxyBypass)
+	}
+}
+
+func TestOverridesPageWorkflowAndDiffView(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+
+	// Seed a profile containing credentials and a controller secret to verify default masking.
+	prof, err := m.App.ImportLocalProfile("ProdSub", []byte(`
+mode: rule
+proxies:
+  - name: HK-01
+    type: ss
+    server: hk.example.com
+    port: 8388
+    cipher: aes-256-gcm
+    password: secret-node-password
+rules:
+  - MATCH,DIRECT
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.App.Store.Update(func(c *config.AppConfig) {
+		c.Core.Secret = "secret-controller-token"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m.App.Cfg = m.App.Store.Config()
+	m.App.ConfigRev++
+
+	clickControl(t, driver, "覆写")
+	if !screenContains(driver, "暂无覆写配置") {
+		t.Fatal("Overrides empty state not shown")
+	}
+
+	// Create two overrides: they must NOT be globally enabled by default.
+	clickControl(t, driver, "新建空白")
+	clickControl(t, driver, "新建空白")
+	if len(m.App.Store.Config().Overrides) != 2 || len(m.App.Store.Config().GlobalOverrides) != 0 {
+		t.Fatalf("expected 2 non-global overrides by default, got overrides=%d global=%d", len(m.App.Store.Config().Overrides), len(m.App.Store.Config().GlobalOverrides))
+	}
+	// Explicitly enable both as global overrides and reorder them.
+	clickControl(t, driver, "全局 空白覆写 1")
+	clickControl(t, driver, "全局 空白覆写 2")
+	if len(m.App.Store.Config().GlobalOverrides) != 2 {
+		t.Fatalf("expected 2 global overrides after enabling, got %d", len(m.App.Store.Config().GlobalOverrides))
+	}
+	firstID := m.App.Store.Config().GlobalOverrides[0]
+	secondID := m.App.Store.Config().GlobalOverrides[1]
+	clickControl(t, driver, "上移 空白覆写 2")
+	if got := m.App.Store.Config().GlobalOverrides; !slices.Equal(got, []string{secondID, firstID}) {
+		t.Fatalf("global override reorder failed: got %v, want [%s %s]", got, secondID, firstID)
+	}
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+			t.Errorf("overrides list layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
+	if err := driver.Resize(1080, 700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Edit first override YAML via shared codeeditor modal.
+	clickControl(t, driver, "编辑 空白覆写 1")
+	if !m.EditModalOpen || m.EditTargetKind != "override" || !screenContains(driver, "编辑覆写 YAML") {
+		t.Fatal("override YAML editor modal did not open")
+	}
+	m.EditDoc.SetSelection(text.Range{Start: 0, End: m.EditDoc.RuneCount()})
+	m.EditDoc.Insert("+rules:\n  - DOMAIN,clashparty.example,DIRECT\n")
+	clickControl(t, driver, "保存 YAML")
+	if m.EditModalOpen {
+		t.Fatal("保存 YAML did not close override editor modal")
+	}
+	saved, err := m.App.Store.ReadOverrideYAML(firstID)
+	if err != nil || !strings.Contains(saved, "clashparty.example") {
+		t.Fatalf("saved override YAML mismatch: %q (err=%v)", saved, err)
+	}
+
+	// Switch to Effective Config & DiffView tab: default masking hides credentials.
+	clickControl(t, driver, "生效配置与差异")
+	if !m.OverrideMaskSecrets {
+		t.Fatal("OverrideMaskSecrets should default to true")
+	}
+	if !strings.Contains(m.OverridePreview.EffectiveYAML, "clashparty.example") {
+		t.Fatalf("effective preview missing override rule: %s", m.OverridePreview.EffectiveYAML)
+	}
+	if strings.Contains(m.OverridePreview.EffectiveYAML, "secret-node-password") ||
+		strings.Contains(m.OverridePreview.EffectiveYAML, "secret-controller-token") {
+		t.Fatal("effective preview leaked credentials while masked")
+	}
+
+	// Check DiffView layout in both side-by-side and unified modes at 1080x700 and 860x560.
+	for _, layoutName := range []string{"并排", "统一"} {
+		clickControl(t, driver, layoutName)
+		for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+			if err := driver.Resize(size[0], size[1]); err != nil {
+				t.Fatal(err)
+			}
+			if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+				t.Errorf("diff layout %s at %dx%d problems: %+v", layoutName, size[0], size[1], problems)
+			}
+		}
+	}
+	if err := driver.Resize(1080, 700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unmask credentials via switch.
+	clickControl(t, driver, "遮盖凭据")
+	if m.OverrideMaskSecrets {
+		t.Fatal("遮盖凭据 switch did not toggle off")
+	}
+	if !strings.Contains(m.OverridePreview.EffectiveYAML, "secret-node-password") ||
+		!strings.Contains(m.OverridePreview.EffectiveYAML, "secret-controller-token") {
+		t.Fatal("unmasked preview did not reveal credentials")
+	}
+
+	// File drop while on Overrides page imports as an override, not a profile.
+	dropPath := filepath.Join(t.TempDir(), "dropped-ov.yaml")
+	if err := os.WriteFile(dropPath, []byte("dns!:\n  enable: false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	profCountBefore := len(m.App.Store.Config().Profiles)
+	res := m.OnFileDrop(gfx.FileDropEvent{Phase: gfx.FileDropDrop, Paths: []string{dropPath}})
+	if !res.Handled {
+		t.Fatal("OnFileDrop did not handle override .yaml")
+	}
+	if len(m.App.Store.Config().Profiles) != profCountBefore {
+		t.Fatal("OnFileDrop on Overrides page unexpectedly added a profile")
+	}
+	if len(m.App.Store.Config().Overrides) != 3 {
+		t.Fatalf("OnFileDrop did not add override, count=%d", len(m.App.Store.Config().Overrides))
+	}
+	if len(m.App.Store.Config().GlobalOverrides) != 2 {
+		t.Fatalf("dropped override should not be globally enabled by default, global=%v", m.App.Store.Config().GlobalOverrides)
+	}
+
+	// Profile right-click -> 覆写绑定... modal binds and checks layout cleanly.
+	clickControl(t, driver, "订阅管理")
+	card := controlHit(t, driver, "订阅 "+prof.Name).Bounds
+	if err := driver.ClickButton(card.X+card.Width-20, card.Y+20, gfx.PointerButtonSecondary); err != nil {
+		t.Fatal(err)
+	}
+	clickControl(t, driver, "覆写绑定...")
+	if !m.ProfileOverridesModalOpen {
+		t.Fatal("覆写绑定 modal did not open")
+	}
+	clickControl(t, driver, "空白覆写 1")
+	if got := m.App.Store.Config().Profiles[0].Overrides; !slices.Equal(got, []string{firstID}) {
+		t.Fatalf("profile override binding failed: got %v, want [%s]", got, firstID)
+	}
+	if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+		t.Errorf("profile override modal layout problems: %+v", problems)
+	}
+	clickControl(t, driver, "完成")
+	if m.ProfileOverridesModalOpen {
+		t.Fatal("完成 did not close profile overrides modal")
+	}
+}
+
+func TestOverrideEditorCaretMultilineAndCommentCopy(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+	clickControl(t, driver, "覆写")
+	clickControl(t, driver, "新建空白")
+	clickControl(t, driver, "编辑 空白覆写 1")
+	if !m.EditModalOpen || m.EditTargetKind != "override" {
+		t.Fatal("override editor modal did not open")
+	}
+
+	// Find the CodeEditor's RoleTextField hit and click inside the text area to focus it.
+	snap := driver.Snapshot()
+	var editorHit gfx.Hit
+	var editorHitIdx = -1
+	for i, hit := range snap.Hits {
+		if hit.Label == "配置 YAML" && hit.Role == gfx.RoleTextField {
+			editorHit = hit
+			editorHitIdx = i
+			break
+		}
+	}
+	if editorHitIdx < 0 {
+		t.Fatal("missing RoleTextField hit for YAML code editor")
+	}
+	if err := driver.Click(editorHit.Bounds.X+80, editorHit.Bounds.Y+16); err != nil {
+		t.Fatal(err)
+	}
+
+	snap = driver.Snapshot()
+	if snap.Editor == nil {
+		t.Fatal("focused YAML editor did not activate native text input")
+	}
+	if !snap.Editor.Multiline {
+		t.Fatal("YAML editor native text input is not multiline (Enter and multiline paste would fail)")
+	}
+	if !snap.Editor.HideNativeOverlays {
+		t.Fatal("YAML editor did not request HideNativeOverlays")
+	}
+	if snap.Editor.Color.Alpha != 0 {
+		t.Fatalf("YAML editor native overlay text color alpha = %v, want 0 (opaque overlay causes double-line rendering)", snap.Editor.Color.Alpha)
+	}
+	hitText, ok := snap.HitTextAt(editorHitIdx)
+	if !ok || hitText.Placement == nil {
+		t.Fatal("YAML editor hit is missing self-placement (Windows single-line pointer selection would clobber drags)")
+	}
+	if !m.EditCode.Snapshot.ShowCaret {
+		t.Fatal("YAML editor ShowCaret is false")
+	}
+	caretRect, caretOK := m.EditCode.Code.CaretBounds()
+	if !caretOK || caretRect.Height <= 0 {
+		t.Fatalf("YAML editor did not report a visible caret rect: ok=%v rect=%+v", caretOK, caretRect)
+	}
+	caretPainted := false
+	for _, p := range snap.Primitives {
+		if p.Bounds.Width > 0 && p.Bounds.Width <= 3 &&
+			p.Bounds.X >= caretRect.X-1 && p.Bounds.X <= caretRect.X+1 &&
+			p.Bounds.Y >= caretRect.Y && p.Bounds.Y+p.Bounds.Height <= caretRect.Y+caretRect.Height+1 {
+			caretPainted = true
+			break
+		}
+	}
+	if !caretPainted {
+		t.Fatalf("no caret primitive painted at caretRect %+v", caretRect)
+	}
+
+	// Triple-click the first comment line and copy it with Ctrl+C.
+	if err := driver.ClickCount(editorHit.Bounds.X+90, editorHit.Bounds.Y+16, 3); err != nil {
+		t.Fatal(err)
+	}
+	sel := m.EditDoc.Selection()
+	if sel.Start == sel.End {
+		t.Fatal("triple-click on existing comment line produced empty selection")
+	}
+	if handled, err := driver.ShortcutChord(gfx.ModifierControl, 'c'); err != nil || !handled {
+		t.Fatalf("Ctrl+C shortcut failed: handled=%v err=%v", handled, err)
+	}
+	copied := driver.Clipboard()
+	if !strings.HasPrefix(copied, "# Shine YAML 覆写") {
+		t.Fatalf("Ctrl+C copied %q, want comment line starting with # Shine YAML 覆写", copied)
+	}
+
+	// Drag-select part of the first comment line and copy it.
+	if err := driver.Press(editorHit.Bounds.X+60, editorHit.Bounds.Y+16, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Move(editorHit.Bounds.X+160, editorHit.Bounds.Y+16); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Release(editorHit.Bounds.X+160, editorHit.Bounds.Y+16, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if handled, err := driver.ShortcutChord(gfx.ModifierControl, 'c'); err != nil || !handled {
+		t.Fatalf("Ctrl+C after drag failed: handled=%v err=%v", handled, err)
+	}
+	if got := driver.Clipboard(); got == "" || !strings.Contains(got, "Shine") {
+		t.Fatalf("drag-select copy got %q, expected substring of comment", got)
+	}
+
+	// Move to end, press Enter, type a new YAML line, and paste multiline YAML.
+	end := m.EditDoc.RuneCount()
+	m.EditDoc.MoveTo(end, false)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Type("mode: global"); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Key(gfx.KeyEnter, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Type("log-level: debug"); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Key(gfx.KeyEnter, 0); err != nil {
+		t.Fatal(err)
+	}
+	driver.SetClipboard("dns:\n  enable: true\n")
+	if handled, err := driver.ShortcutChord(gfx.ModifierControl, 'v'); err != nil || !handled {
+		t.Fatalf("Ctrl+V multiline paste failed: handled=%v err=%v", handled, err)
+	}
+	gotDoc := m.EditDoc.String()
+	if !strings.Contains(gotDoc, "mode: global\nlog-level: debug\ndns:\n  enable: true") {
+		t.Fatalf("multiline typing/Enter/paste failed; doc = %q", gotDoc)
+	}
+
+	if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+		t.Errorf("override editor modal layout problems: %+v", problems)
 	}
 }

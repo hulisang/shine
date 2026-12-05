@@ -32,20 +32,31 @@ func (m *Model) initProfileEditor() {
 
 	m.EditCode.Document = m.EditDoc
 	m.EditCode.Snapshot = components.CodeEditorSnapshot{
-		LineNumbers:   true,
-		CurrentLine:   true,
-		MatchBrackets: true,
-		TabWidth:      2,
-		Language:      "yaml",
-		Highlight:     m.highlightYAML,
+		LineNumbers:           true,
+		CurrentLine:           true,
+		MatchBrackets:         true,
+		ShowCaret:             true,
+		TabWidth:              2,
+		Language:              "yaml",
+		Highlight:             m.highlightYAML,
+		ScrollbarID:           codeeditor.Shown,
+		HorizontalScrollbarID: codeeditor.Shown,
 	}
 	m.EditCode.Key = m.handleEditCodeKey
 	m.EditCode.Pointer = m.handleEditCodePointer
-	m.EditCode.Text = func(_ window.TextInputContext) *window.TextInput {
-		return &window.TextInput{
-			Editor:             m.EditDoc,
-			HideNativeOverlays: true,
-		}
+	m.EditCode.Text = m.handleEditCodeText
+
+	// Declare the code editor with an outer RoleGroup container so Viva's
+	// TextInputHit skips the outer slot hit (which defaults to single-line
+	// opaque text) and binds directly to CodeEditor.Paint's multiline,
+	// transparent, self-placed RoleTextField hit.
+	m.editCodeHandlers = ui.Handlers{
+		Role:    gfx.RoleGroup,
+		Cursor:  gfx.PointerCursorText,
+		Key:     m.handleEditCodeKey,
+		Pointer: m.handleEditCodeControlPointer,
+		Scroll:  m.handleEditCodeScroll,
+		Text:    m.handleEditCodeText,
 	}
 
 	m.EditFind.Snapshot = components.FindBarSnapshot{
@@ -88,6 +99,14 @@ func (m *Model) initProfileEditor() {
 }
 
 func (m *Model) openProfileEditor(id, name, content string) {
+	m.openYAMLModal("profile", id, name, content)
+}
+
+func (m *Model) openYAMLModal(kind, id, name, content string) {
+	if kind == "" {
+		kind = "profile"
+	}
+	m.EditTargetKind = kind
 	m.EditProfileID = id
 	m.EditProfileName = name
 	m.EditYAML = content
@@ -109,9 +128,12 @@ func (m *Model) syncProfileEditorSnapshots() {
 	m.EditCode.Snapshot.LineNumbers = true
 	m.EditCode.Snapshot.CurrentLine = true
 	m.EditCode.Snapshot.MatchBrackets = true
+	m.EditCode.Snapshot.ShowCaret = true
 	m.EditCode.Snapshot.TabWidth = 2
 	m.EditCode.Snapshot.Language = "yaml"
 	m.EditCode.Snapshot.Highlight = m.highlightYAML
+	m.EditCode.Snapshot.ScrollbarID = codeeditor.Shown
+	m.EditCode.Snapshot.HorizontalScrollbarID = codeeditor.Shown
 
 	if m.EditFindOpen {
 		m.EditFindSession.Update(value)
@@ -192,6 +214,56 @@ func (m *Model) revealEditorCaret() {
 	m.EditCode.Code.Reveal(m.EditDoc.ByteOffset(m.EditDoc.Caret()))
 }
 
+func (m *Model) paintEditCodeControl(c ui.C) ui.Box {
+	return ui.Control(c, "配置 YAML", &m.editCodeHandlers).Draw(m.drawEditCode)
+}
+
+func (m *Model) drawEditCode(d *ui.DrawContext) {
+	snapshot := m.EditCode.Snapshot
+	if m.EditDoc != nil {
+		snapshot.Value = m.EditDoc.String()
+		snapshot.Caret = m.EditDoc.ByteOffset(m.EditDoc.Caret())
+		selection := m.EditDoc.Selection()
+		snapshot.SelectionStart = m.EditDoc.ByteOffset(selection.Start)
+		snapshot.SelectionEnd = m.EditDoc.ByteOffset(selection.End)
+		snapshot.CompositionStart, snapshot.CompositionEnd = 0, 0
+		if composition, ok := m.EditDoc.Composition(); ok {
+			snapshot.CompositionStart = m.EditDoc.ByteOffset(composition.Start)
+			snapshot.CompositionEnd = m.EditDoc.ByteOffset(composition.End)
+		}
+	}
+	snapshot.ID = d.Node.ID
+	snapshot.Label = d.Label
+	snapshot.Focused = d.Canvas.Focused() == d.Node.ID
+	snapshot.ShowCaret = true
+	parts := m.editCodeHandlers.Parts()
+	if !snapshot.ScrollbarID.IsZero() {
+		snapshot.ScrollbarID = parts.At(0)
+	}
+	if !snapshot.HorizontalScrollbarID.IsZero() {
+		snapshot.HorizontalScrollbarID = parts.At(1)
+	}
+	m.EditCode.Code.Paint(d.Canvas, *d.Theme, d.Rect, snapshot)
+}
+
+func (m *Model) handleEditCodeControlPointer(event gfx.PointerEvent) gfx.EventResult {
+	if result := m.EditCode.Code.Pointer(event); result.Handled {
+		return result
+	}
+	return m.handleEditCodePointer(event)
+}
+
+func (m *Model) handleEditCodeScroll(event gfx.ScrollEvent) gfx.EventResult {
+	return m.EditCode.Code.Scroll(event)
+}
+
+func (m *Model) handleEditCodeText(_ window.TextInputContext) *window.TextInput {
+	return &window.TextInput{
+		Editor:             m.EditDoc,
+		HideNativeOverlays: true,
+	}
+}
+
 func (m *Model) handleEditCodeKey(event gfx.KeyEvent) gfx.EventResult {
 	if event.Release {
 		return gfx.EventResult{}
@@ -252,9 +324,21 @@ func (m *Model) handleEditCodePointer(event gfx.PointerEvent) gfx.EventResult {
 			return gfx.EventResult{}
 		}
 		if offset, ok := m.EditCode.Code.OffsetAt(gfx.Point{X: event.X, Y: event.Y}); ok {
-			extend := event.Modifiers&gfx.ModifierShift != 0
-			m.EditDoc.MoveTo(m.EditDoc.RuneIndex(offset), extend)
 			m.editFindFocus = gfx.ID{}
+			runeIdx := m.EditDoc.RuneIndex(offset)
+			if event.ClickCount >= 3 {
+				start, end := lineRuneRange(m.EditDoc.String(), runeIdx)
+				m.EditDoc.SetSelection(text.Range{Start: start, End: end})
+				m.editCodeDrag = false
+				return gfx.EventResult{Handled: true, Repaint: true}
+			}
+			if event.ClickCount == 2 {
+				m.EditDoc.SetSelection(text.WordRange(m.EditDoc.String(), runeIdx))
+				m.editCodeDrag = false
+				return gfx.EventResult{Handled: true, Repaint: true}
+			}
+			extend := event.Modifiers&gfx.ModifierShift != 0
+			m.EditDoc.MoveTo(runeIdx, extend)
 			m.editCodeDrag = true
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
@@ -272,6 +356,25 @@ func (m *Model) handleEditCodePointer(event gfx.PointerEvent) gfx.EventResult {
 		}
 	}
 	return gfx.EventResult{}
+}
+
+func lineRuneRange(value string, runeIdx int) (int, int) {
+	runes := []rune(value)
+	if runeIdx < 0 {
+		runeIdx = 0
+	}
+	if runeIdx > len(runes) {
+		runeIdx = len(runes)
+	}
+	start := runeIdx
+	for start > 0 && runes[start-1] != '\n' {
+		start--
+	}
+	end := runeIdx
+	for end < len(runes) && runes[end] != '\n' {
+		end++
+	}
+	return start, end
 }
 
 func (m *Model) handleEditFindKey(event gfx.KeyEvent) gfx.EventResult {
@@ -468,6 +571,7 @@ func (m *Model) OnFileDrop(event gfx.FileDropEvent) gfx.EventResult {
 	case gfx.FileDropOver:
 		return gfx.EventResult{Handled: true}
 	case gfx.FileDropDrop:
+		dropAsOverride := m.Page == config.PageOverrides
 		imported := 0
 		var firstErr error
 		if len(event.Paths) > 0 {
@@ -483,9 +587,15 @@ func (m *Model) OnFileDrop(event gfx.FileDropEvent) gfx.EventResult {
 					continue
 				}
 				name := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
-				if _, err := m.App.ImportLocalProfile(name, data); err != nil {
+				var importErr error
+				if dropAsOverride {
+					_, importErr = m.App.ImportLocalOverride(name, data, false)
+				} else {
+					_, importErr = m.App.ImportLocalProfile(name, data)
+				}
+				if importErr != nil {
 					if firstErr == nil {
-						firstErr = err
+						firstErr = importErr
 					}
 					continue
 				}
@@ -508,6 +618,15 @@ func (m *Model) OnFileDrop(event gfx.FileDropEvent) gfx.EventResult {
 					}
 					name := strings.TrimSuffix(filepath.Base(file.Name()), filepath.Ext(file.Name()))
 					m.App.Inv.Post(func() {
+						if dropAsOverride {
+							if meta, err := m.App.ImportLocalOverride(name, data, false); err != nil {
+								m.Toaster.Show("导入覆写失败", err.Error(), ui.ToastError)
+							} else {
+								m.Page = config.PageOverrides
+								m.Toaster.Show("已导入覆写", meta.Name, ui.ToastSuccess)
+							}
+							return
+						}
 						if meta, err := m.App.ImportLocalProfile(name, data); err != nil {
 							m.Toaster.Show("导入失败", err.Error(), ui.ToastError)
 						} else {
@@ -524,6 +643,15 @@ func (m *Model) OnFileDrop(event gfx.FileDropEvent) gfx.EventResult {
 		}
 
 		if imported > 0 {
+			if dropAsOverride {
+				m.Page = config.PageOverrides
+				if imported == 1 {
+					m.Toaster.Show("已导入覆写", "已添加本地 YAML 覆写", ui.ToastSuccess)
+				} else {
+					m.Toaster.Show("已导入覆写", fmt.Sprintf("已添加 %d 个本地 YAML 覆写", imported), ui.ToastSuccess)
+				}
+				return gfx.EventResult{Handled: true, Repaint: true}
+			}
 			m.Page = config.PageProfiles
 			if imported == 1 {
 				m.Toaster.Show("已导入订阅", "已添加本地 YAML 配置", ui.ToastSuccess)

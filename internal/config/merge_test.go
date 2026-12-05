@@ -752,3 +752,267 @@ func TestSubscriptionRefreshPreservesSavedSchedule(t *testing.T) {
 		}
 	}
 }
+
+func TestClashPartyYAMLOverrideDocExamples(t *testing.T) {
+	base, err := ParseYAMLDocument([]byte(`
+mixed-port: 7890
+dns:
+  enable: true
+  ipv6: true
+  enhanced-mode: fake-ip
+  nameserver:
+    - https://dns.alidns.com/dns-query
+  nameserver-policy:
+    "+.google.cn":
+      - 1.1.1.1
+    "+.example.org":
+      - 2.2.2.2
+    "+.append.org":
+      - 3.3.3.3
+rules:
+  - GEOIP,CN,DIRECT
+  - MATCH,home
+`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ov1, err := ParseYAMLDocument([]byte(`
++rules:
+  - DOMAIN,baidu.com,DIRECT
+rules+:
+  - DOMAIN,tail.example,REJECT
+dns:
+  nameserver-policy:
+    <+.google.cn>:
+      - 8.8.8.8
+    +<+.example.org>:
+      - 9.9.9.9
+    <+.append.org>+:
+      - 4.4.4.4
+`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := MergeRuntimeLayers(base, []map[string]any{ov1}, nil, nil, ManagedRuntimeFields{
+		ControllerAddr: "127.0.0.1:9090",
+		MixedPort:      7890,
+	})
+
+	wantRules := []any{"DOMAIN,baidu.com,DIRECT", "GEOIP,CN,DIRECT", "MATCH,home", "DOMAIN,tail.example,REJECT"}
+	if !reflect.DeepEqual(got["rules"], wantRules) {
+		t.Fatalf("rules = %#v, want %#v", got["rules"], wantRules)
+	}
+	policy := got["dns"].(map[string]any)["nameserver-policy"].(map[string]any)
+	if !reflect.DeepEqual(policy["+.google.cn"], []any{"8.8.8.8"}) {
+		t.Fatalf("<+.google.cn> overwrite = %#v", policy["+.google.cn"])
+	}
+	if !reflect.DeepEqual(policy["+.example.org"], []any{"9.9.9.9", "2.2.2.2"}) {
+		t.Fatalf("+<+.example.org> prepend = %#v", policy["+.example.org"])
+	}
+	if !reflect.DeepEqual(policy["+.append.org"], []any{"3.3.3.3", "4.4.4.4"}) {
+		t.Fatalf("<+.append.org>+ append = %#v", policy["+.append.org"])
+	}
+
+	// Second override tests dns! wholesale replacement and slice/scalar ! suffix.
+	ov2, err := ParseYAMLDocument([]byte(`
+dns!:
+  enable: false
+rules!:
+  - MATCH,DIRECT
+mode!: global
+`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got2 := MergeRuntimeLayers(base, []map[string]any{ov1, ov2}, nil, nil, ManagedRuntimeFields{
+		ControllerAddr: "127.0.0.1:9090",
+		MixedPort:      7890,
+	})
+	dns2 := got2["dns"].(map[string]any)
+	if len(dns2) != 1 || dns2["enable"] != false {
+		t.Fatalf("dns! should replace whole map, got %#v", dns2)
+	}
+	if !reflect.DeepEqual(got2["rules"], []any{"MATCH,DIRECT"}) {
+		t.Fatalf("rules! = %#v", got2["rules"])
+	}
+	if got2["mode"] != "global" {
+		t.Fatalf("mode! = %#v", got2["mode"])
+	}
+}
+
+func TestEffectiveConfigPreviewAndSecretRedaction(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, err := store.CreateLocalProfile("ProdSub", []byte(`
+mode: rule
+authentication:
+  - alice:super-secret-auth
+proxies:
+  - name: HK-01
+    type: vless
+    server: hk.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    reality-opts:
+      public-key: pubkey-sensitive
+      short-id: abcd1234
+  - name: SS-01
+    type: ss
+    server: ss.example.com
+    port: 8388
+    cipher: aes-256-gcm
+    password: my-ss-password
+proxy-providers:
+  providerA:
+    type: http
+    url: https://user:pass@sub.example.com/list?token=secret-token-123
+    header:
+      Authorization:
+        - Bearer bearer-token-999
+rules:
+  - MATCH,DIRECT
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ovGlobal, err := store.CreateOverride("GlobalRules", []byte("+rules:\n  - DOMAIN,override.example,DIRECT\n"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ovProf, err := store.CreateOverride("ProfileDNS", []byte("dns:\n  enable: true\n"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetProfileOverrides(prof.ID, []string{ovGlobal.ID, ovProf.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(c *AppConfig) {
+		c.Core.Secret = "controller-secret-xyz"
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	masked, err := store.BuildEffectiveConfigPreview(store.Config(), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if masked.BaseName != "ProdSub" {
+		t.Fatalf("BaseName = %q, want ProdSub", masked.BaseName)
+	}
+	if !reflect.DeepEqual(masked.AppliedGlobal, []string{"GlobalRules"}) {
+		t.Fatalf("AppliedGlobal = %v", masked.AppliedGlobal)
+	}
+	if !reflect.DeepEqual(masked.AppliedProfile, []string{"ProfileDNS"}) {
+		t.Fatalf("AppliedProfile = %v (duplicate global should be deduped)", masked.AppliedProfile)
+	}
+	for _, secret := range []string{
+		"controller-secret-xyz",
+		"alice:super-secret-auth",
+		"11111111-2222-3333-4444-555555555555",
+		"pubkey-sensitive",
+		"abcd1234",
+		"my-ss-password",
+		"secret-token-123",
+		"bearer-token-999",
+		"user:pass",
+	} {
+		if strings.Contains(masked.EffectiveYAML, secret) || strings.Contains(masked.BaseYAML, secret) {
+			t.Errorf("masked preview leaked secret %q", secret)
+		}
+	}
+	for _, visible := range []string{"HK-01", "hk.example.com", "DOMAIN,override.example,DIRECT", "***"} {
+		if !strings.Contains(masked.EffectiveYAML, visible) {
+			t.Errorf("masked preview missing expected content %q", visible)
+		}
+	}
+
+	unmasked, err := store.BuildEffectiveConfigPreview(store.Config(), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"controller-secret-xyz", "my-ss-password", "11111111-2222-3333-4444-555555555555"} {
+		if !strings.Contains(unmasked.EffectiveYAML, secret) {
+			t.Errorf("unmasked preview missing %q", secret)
+		}
+	}
+}
+
+func TestOverrideDownloadRenameGlobalAndOrdering(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := "+rules:\n  - DOMAIN,v1.example,DIRECT\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer srv.Close()
+
+	ov1, err := store.DownloadOverride(context.Background(), srv.URL+"/custom.yaml", "", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ov1.Type != "remote" || ov1.Name != "custom" || !ov1.Enabled {
+		t.Fatalf("unexpected remote override meta: %+v", ov1)
+	}
+	if !reflect.DeepEqual(store.Config().GlobalOverrides, []string{ov1.ID}) {
+		t.Fatalf("GlobalOverrides = %v", store.Config().GlobalOverrides)
+	}
+
+	// Disable and refresh: Enabled=false must be preserved and bad YAML must not overwrite.
+	if err := store.SetOverrideEnabled(ov1.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	payload = "broken: ["
+	if _, err := store.DownloadOverride(context.Background(), srv.URL+"/custom.yaml", "", ov1.ID, false); err == nil {
+		t.Fatal("expected invalid remote override YAML to fail")
+	}
+	raw, err := store.ReadOverrideYAML(ov1.ID)
+	if err != nil || !strings.Contains(raw, "v1.example") {
+		t.Fatalf("failed refresh altered YAML: %q (err=%v)", raw, err)
+	}
+
+	payload = "+rules:\n  - DOMAIN,v2.example,DIRECT\n"
+	ov1Updated, err := store.DownloadOverride(context.Background(), srv.URL+"/custom.yaml", "", ov1.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ov1Updated.Enabled {
+		t.Fatal("refresh unexpectedly re-enabled disabled override")
+	}
+	if err := store.RenameOverride(ov1.ID, "MyRemote"); err != nil {
+		t.Fatal(err)
+	}
+
+	ov2, err := store.CreateOverride("Second", []byte("mode: global\n"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetOverrideGlobal(ov2.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MoveGlobalOverride(ov2.ID, -1); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Config().GlobalOverrides; !reflect.DeepEqual(got, []string{ov2.ID, ov1.ID}) {
+		t.Fatalf("GlobalOverrides after move up = %v", got)
+	}
+
+	prof, err := store.CreateLocalProfile("Base", []byte("rules:\n  - MATCH,DIRECT\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetProfileOverrides(prof.ID, []string{ov1.ID, ov2.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MoveProfileOverride(prof.ID, ov1.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Config().Profiles[0].Overrides; !reflect.DeepEqual(got, []string{ov2.ID, ov1.ID}) {
+		t.Fatalf("profile Overrides after move down = %v", got)
+	}
+}

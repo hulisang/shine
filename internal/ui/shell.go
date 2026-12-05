@@ -28,13 +28,15 @@ func (m *Model) View(c ui.C) {
 			ui.Column(c).Width(1).FillHeight().Background(theme.Border)
 			m.mainContent(c)
 		})
-		if !m.EditModalOpen && !m.ScheduleModalOpen {
+		if !m.EditModalOpen && !m.ScheduleModalOpen && !m.OverrideRenameModalOpen && !m.ProfileOverridesModalOpen {
 			m.paintToasts(c, components.ToastQueueLimit)
 		}
 	})
 
 	m.profileEditModal(c)
 	m.profileScheduleModal(c)
+	m.profileOverridesModal(c)
+	m.overrideRenameModal(c)
 	m.connectionDetailDrawer(c)
 }
 
@@ -356,6 +358,15 @@ func (m *Model) siderCardInfo(id config.PageID) (title, sub string, icon gfx.Ico
 			accentOn = true
 		}
 		return "订阅管理", sub, IconProfiles, accentOn
+	case config.PageOverrides:
+		activeGlobal, activeProfile := m.activeOverrideCounts()
+		totalActive := activeGlobal + activeProfile
+		sub = fmt.Sprintf("%d 个覆写", len(m.App.Cfg.Overrides))
+		if totalActive > 0 {
+			sub = fmt.Sprintf("%d 个生效中", totalActive)
+			accentOn = true
+		}
+		return "覆写", sub, IconOverride, accentOn
 	case config.PageProxies:
 		sub = fmt.Sprintf("%d 个分组", len(m.App.ProxyGroups))
 		if len(m.App.ProxyGroups) > 0 && m.App.ProxyGroups[0].Now != "" {
@@ -407,6 +418,8 @@ func (m *Model) mainContent(c ui.C) {
 			m.pageProxies(c)
 		case config.PageProfiles:
 			m.pageProfiles(c)
+		case config.PageOverrides:
+			m.pageOverrides(c)
 		case config.PageConnections:
 			m.pageConnections(c)
 		case config.PageRules:

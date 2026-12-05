@@ -42,26 +42,51 @@ type Model struct {
 	proxyScrollPending   bool
 
 	// Profiles page state
-	SubURL          string
-	SubName         string
-	EditModalOpen   bool
-	EditProfileID   string
-	EditProfileName string
-	EditYAML        string
-	EditDoc         *text.Editor
-	EditCode        codeeditor.Editor
-	EditFindOpen    bool
-	EditFind        codeeditor.FindBar
-	EditFindSession find.Session
-	editFindFocus   gfx.ID
-	editCodeDrag    bool
-	fileDialogOpen  bool
+	SubURL           string
+	SubName          string
+	EditModalOpen    bool
+	EditTargetKind   string // "profile" or "override"
+	EditProfileID    string
+	EditProfileName  string
+	EditYAML         string
+	EditDoc          *text.Editor
+	EditCode         codeeditor.Editor
+	editCodeHandlers ui.Handlers
+	EditFindOpen     bool
+	EditFind         codeeditor.FindBar
+	EditFindSession  find.Session
+	editFindFocus    gfx.ID
+	editCodeDrag     bool
+	fileDialogOpen   bool
 
 	// Profile schedule edit modal state
 	ScheduleModalOpen  bool
 	ScheduleProfileID  string
 	ScheduleName       string
 	ScheduleMinutesStr string
+
+	// Profile override binding modal state
+	ProfileOverridesModalOpen bool
+	ProfileOverridesID        string
+	ProfileOverridesName      string
+
+	// Overrides page state
+	OverrideTab             string // "覆写列表" or "生效配置与差异"
+	OverrideURL             string
+	OverrideName            string
+	OverrideImportGlobal    bool
+	OverrideMaskSecrets     bool
+	OverrideDiffLayout      string // "并排" or "统一"
+	OverrideDiff            codeeditor.Diff
+	OverridePreview         config.EffectiveConfigPreview
+	OverridePreviewErr      string
+	overridePreviewLoaded   bool
+	overridePreviewRev      uint64
+	overridePreviewMask     bool
+	overridePreviewCore     mihomo.CoreState
+	OverrideRenameModalOpen bool
+	OverrideRenameID        string
+	OverrideRenameName      string
 
 	// Connections page state
 	ConnTab          string // "活动中" or "已关闭"
@@ -126,23 +151,28 @@ type Model struct {
 func NewModel(appState *state.AppState) *Model {
 	cfg := appState.Cfg
 	m := &Model{
-		App:             appState,
-		Theme:           BuildTheme(cfg.Theme, cfg.AccentHex),
-		Page:            config.PageProxies,
-		siderCardIDs:    map[gfx.ID]config.PageID{},
-		ProxySort:       "默认",
-		CollapsedGroups: map[string]bool{},
-		ConnTab:         "活动中",
-		LogLevel:        "全部",
-		SysProxyHost:    cfg.SysProxy.Host,
-		SysProxyBypass:  strings.Join(cfg.SysProxy.Bypass, "\n"),
-		CoreBinPath:     cfg.Core.BinaryPath,
-		CoreController:  cfg.Core.ControllerAddr,
-		CoreSecret:      cfg.Core.Secret,
-		CoreMixedPort:   strconv.Itoa(cfg.Core.MixedPort),
-		CoreDelayURL:    cfg.Core.DelayTestURL,
+		App:                  appState,
+		Theme:                BuildTheme(cfg.Theme, cfg.AccentHex),
+		Page:                 config.PageProxies,
+		siderCardIDs:         map[gfx.ID]config.PageID{},
+		ProxySort:            "默认",
+		CollapsedGroups:      map[string]bool{},
+		OverrideTab:          "覆写列表",
+		OverrideImportGlobal: false,
+		OverrideMaskSecrets:  true,
+		OverrideDiffLayout:   "并排",
+		ConnTab:              "活动中",
+		LogLevel:             "全部",
+		SysProxyHost:         cfg.SysProxy.Host,
+		SysProxyBypass:       strings.Join(cfg.SysProxy.Bypass, "\n"),
+		CoreBinPath:          cfg.Core.BinaryPath,
+		CoreController:       cfg.Core.ControllerAddr,
+		CoreSecret:           cfg.Core.Secret,
+		CoreMixedPort:        strconv.Itoa(cfg.Core.MixedPort),
+		CoreDelayURL:         cfg.Core.DelayTestURL,
 	}
 	m.initProfileEditor()
+	m.initOverrideDiff()
 	m.syncDNSDraft(cfg.DNS)
 	m.syncSnifferDraft(cfg.Sniffer)
 	m.syncTUNDraft(cfg.TUN)

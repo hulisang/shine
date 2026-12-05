@@ -20,6 +20,7 @@ type PageID string
 const (
 	PageProxies     PageID = "proxies"
 	PageProfiles    PageID = "profiles"
+	PageOverrides   PageID = "overrides"
 	PageConnections PageID = "connections"
 	PageRules       PageID = "rules"
 	PageLogs        PageID = "logs"
@@ -47,6 +48,7 @@ func DefaultSiderCards() []PageID {
 		PageTUN,
 		PageMihomo,
 		PageProfiles,
+		PageOverrides,
 		PageProxies,
 		PageRules,
 		PageConnections,
@@ -80,6 +82,8 @@ type ProfileMeta struct {
 type OverrideMeta struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
+	Type      string    `json:"type,omitempty"` // "local" or "remote"
+	URL       string    `json:"url,omitempty"`
 	Enabled   bool      `json:"enabled"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -760,6 +764,11 @@ func (c *AppConfig) normalize() {
 	c.DNS.normalize()
 	c.TUN.normalize()
 	c.GlobalOverrides = dedupeStrings(c.GlobalOverrides)
+	for i := range c.Overrides {
+		if c.Overrides[i].Type != "remote" {
+			c.Overrides[i].Type = "local"
+		}
+	}
 	for i := range c.Profiles {
 		c.Profiles[i].Overrides = dedupeStrings(c.Profiles[i].Overrides)
 	}

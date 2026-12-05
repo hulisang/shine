@@ -330,6 +330,7 @@ func (s *Store) CreateOverride(name string, content []byte, global bool) (Overri
 	meta := OverrideMeta{
 		ID:        id,
 		Name:      name,
+		Type:      "local",
 		Enabled:   true,
 		UpdatedAt: time.Now(),
 	}
@@ -438,93 +439,11 @@ func removeString(in []string, target string) []string {
 // active profile overrides -> explicit user settings -> Shine managed fields)
 // without writing work/config.yaml.
 func (s *Store) BuildRuntimeConfig(cfg AppConfig, ipcPath string) ([]byte, error) {
-	baseBytes := []byte(DefaultBlankProfileYAML)
-	if cfg.ActiveProfile != "" {
-		var err error
-		baseBytes, err = os.ReadFile(s.ProfilePath(cfg.ActiveProfile))
-		if err != nil {
-			return nil, fmt.Errorf("read active profile %q: %w", cfg.ActiveProfile, err)
-		}
-	}
-	baseDoc, err := ParseYAMLDocument(baseBytes, false)
-	if err != nil {
-		return nil, fmt.Errorf("active profile YAML: %w", err)
-	}
-
-	overrideByID := make(map[string]OverrideMeta, len(cfg.Overrides))
-	for _, ov := range cfg.Overrides {
-		overrideByID[ov.ID] = ov
-	}
-
-	appliedOverrideIDs := make(map[string]struct{})
-	loadOverrideLayer := func(ids []string, layerName string) ([]map[string]any, error) {
-		if len(ids) == 0 {
-			return nil, nil
-		}
-		docs := make([]map[string]any, 0, len(ids))
-		for _, id := range ids {
-			if id == "" {
-				continue
-			}
-			if _, seen := appliedOverrideIDs[id]; seen {
-				continue
-			}
-			meta, ok := overrideByID[id]
-			if !ok {
-				return nil, fmt.Errorf("%s override %q not found", layerName, id)
-			}
-			appliedOverrideIDs[id] = struct{}{}
-			if !meta.Enabled {
-				continue
-			}
-			raw, err := os.ReadFile(s.OverridePath(id))
-			if err != nil {
-				return nil, fmt.Errorf("read %s override %q (%s): %w", layerName, meta.Name, id, err)
-			}
-			doc, err := ParseYAMLDocument(raw, true)
-			if err != nil {
-				return nil, fmt.Errorf("%s override %q (%s): %w", layerName, meta.Name, id, err)
-			}
-			docs = append(docs, doc)
-		}
-		return docs, nil
-	}
-
-	globalDocs, err := loadOverrideLayer(cfg.GlobalOverrides, "global")
+	built, err := s.buildRuntimeDocuments(cfg, ipcPath)
 	if err != nil {
 		return nil, err
 	}
-
-	var profileOverrideIDs []string
-	if cfg.ActiveProfile != "" {
-		for _, p := range cfg.Profiles {
-			if p.ID == cfg.ActiveProfile {
-				profileOverrideIDs = p.Overrides
-				break
-			}
-		}
-	}
-	profileDocs, err := loadOverrideLayer(profileOverrideIDs, "profile")
-	if err != nil {
-		return nil, err
-	}
-
-	mergedDoc := MergeRuntimeLayers(
-		baseDoc,
-		globalDocs,
-		profileDocs,
-		cfg.UserPatchMap(),
-		ManagedRuntimeFields{
-			ControllerAddr: cfg.Core.ControllerAddr,
-			Secret:         cfg.Core.Secret,
-			UseIPC:         cfg.Core.UseIPC,
-			IPCPath:        ipcPath,
-			MixedPort:      cfg.Core.MixedPort,
-			TUN:            cfg.TUN.ManagedFields(),
-		},
-	)
-
-	merged, err := yaml.Marshal(mergedDoc)
+	merged, err := yaml.Marshal(built.mergedDoc)
 	if err != nil {
 		return nil, fmt.Errorf("marshal runtime config: %w", err)
 	}

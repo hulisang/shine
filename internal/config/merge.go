@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -79,21 +80,34 @@ func ParseYAMLDocument(content []byte, allowEmpty bool) (map[string]any, error) 
 
 // MergeYAMLMap merges src into dst in place.
 //
-// Rules (Sparkle-compatible + explicit null deletion):
-//   - Mappings merge recursively; when isOverride is true, "key!" replaces the mapping wholesale.
+// Rules (Clash Party / Sparkle YAML override compatible + explicit null deletion):
+//   - Mappings merge recursively; when isOverride is true, "key!" replaces the value wholesale.
 //   - Sequences and scalars replace wholesale; when isOverride is true, "+key" prepends and "key+" appends.
-//   - When isOverride is true, "<key>" unwraps literal key names containing operator characters.
+//   - When isOverride is true, "<key>" unwraps literal key names containing operator characters
+//     (e.g. "<+.google.cn>", "+<+.google.cn>", "<+.google.cn>+").
 //   - Explicit null (nil value) deletes the key from dst.
 func MergeYAMLMap(dst, src map[string]any, isOverride bool) {
-	for k, v := range src {
+	if len(src) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(src))
+	for k := range src {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		pi, pj := overrideKeyPhase(keys[i], isOverride), overrideKeyPhase(keys[j], isOverride)
+		if pi != pj {
+			return pi < pj
+		}
+		return keys[i] < keys[j]
+	})
+
+	for _, k := range keys {
+		v := src[k]
 		if v == nil {
 			targetKey := k
 			if isOverride {
-				if len(k) > 1 && strings.HasSuffix(k, "!") {
-					targetKey = trimKeyWrap(strings.TrimSuffix(k, "!"))
-				} else {
-					targetKey = trimKeyWrap(k)
-				}
+				targetKey = overrideBaseKey(k)
 			}
 			delete(dst, targetKey)
 			continue
@@ -142,7 +156,7 @@ func MergeYAMLMap(dst, src map[string]any, isOverride bool) {
 			}
 			targetKey := k
 			if isOverride {
-				targetKey = trimKeyWrap(k)
+				targetKey = overrideBaseKey(k)
 			}
 			dst[targetKey] = cloneSlice(sslice)
 			continue
@@ -150,10 +164,30 @@ func MergeYAMLMap(dst, src map[string]any, isOverride bool) {
 
 		targetKey := k
 		if isOverride {
-			targetKey = trimKeyWrap(k)
+			targetKey = overrideBaseKey(k)
 		}
 		dst[targetKey] = cloneValue(v)
 	}
+}
+
+func overrideKeyPhase(k string, isOverride bool) int {
+	if !isOverride || len(k) <= 1 {
+		return 0
+	}
+	if strings.HasPrefix(k, "+") {
+		return 1
+	}
+	if strings.HasSuffix(k, "+") {
+		return 2
+	}
+	return 0
+}
+
+func overrideBaseKey(k string) string {
+	if len(k) > 1 && strings.HasSuffix(k, "!") {
+		return trimKeyWrap(strings.TrimSuffix(k, "!"))
+	}
+	return trimKeyWrap(k)
 }
 
 // MergeRuntimeLayers merges all five managed configuration layers from lowest to highest priority:

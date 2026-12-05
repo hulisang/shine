@@ -270,6 +270,9 @@ func (m *Model) profileCard(c ui.C, p config.ProfileMeta) {
 				if p.Type == "remote" && p.UpdateMinutes > 0 {
 					metaLine += " · 自动更新 " + formatUpdateInterval(p.UpdateMinutes)
 				}
+				if len(p.Overrides) > 0 {
+					metaLine += fmt.Sprintf(" · %d 个覆写", len(p.Overrides))
+				}
 				ui.Text(c, metaLine).FontSize(11).Muted().Ellipsis()
 			})
 
@@ -358,6 +361,13 @@ func (m *Model) profileCard(c ui.C, p config.ProfileMeta) {
 			}
 			items.Separator()
 		}
+		if items.Item("覆写绑定...").Clicked() {
+			c.After(func() {
+				m.ProfileOverridesID = prof.ID
+				m.ProfileOverridesName = prof.Name
+				m.ProfileOverridesModalOpen = true
+			})
+		}
 		if items.Item("编辑文件").Clicked() {
 			c.After(func() {
 				raw, err := m.App.Store.ReadProfileYAML(prof.ID)
@@ -402,8 +412,14 @@ func (m *Model) profileEditModal(c ui.C) {
 		return
 	}
 	m.syncProfileEditorSnapshots()
-	ui.Modal(c, &m.EditModalOpen, "编辑配置 YAML", ui.ModalSpec{
-		Description: "支持行号、YAML 语法高亮以及查找替换（Ctrl+F / Ctrl+H），保存前会自动校验格式。",
+	title := "编辑配置 YAML"
+	desc := "支持行号、YAML 语法高亮以及查找替换（Ctrl+F / Ctrl+H），保存前会自动校验格式。"
+	if m.EditTargetKind == "override" {
+		title = "编辑覆写 YAML"
+		desc = "支持行号、语法高亮与查找替换，兼容 ! / + / <> / null 覆写规则，保存前自动校验。"
+	}
+	ui.Modal(c, &m.EditModalOpen, title, ui.ModalSpec{
+		Description: desc,
 		Width:       780,
 	}, func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
@@ -425,7 +441,7 @@ func (m *Model) profileEditModal(c ui.C) {
 			if m.EditFindOpen {
 				codeeditor.FindBarView(c, "查找与替换", &m.EditFind).FillWidth()
 			}
-			codeeditor.View(c, "配置 YAML", &m.EditCode).FillWidth().Height(400)
+			m.paintEditCodeControl(c).FillWidth().Height(400)
 		})
 	}, func() {
 		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Justify(ui.End).Children(func() {
@@ -436,7 +452,13 @@ func (m *Model) profileEditModal(c ui.C) {
 			if ui.Button(c, "保存 YAML").Clicked() {
 				content := m.EditDoc.String()
 				m.EditYAML = content
-				if err := m.App.SaveProfileYAML(m.EditProfileID, content); err != nil {
+				var err error
+				if m.EditTargetKind == "override" {
+					err = m.App.SaveOverrideYAML(m.EditProfileID, content)
+				} else {
+					err = m.App.SaveProfileYAML(m.EditProfileID, content)
+				}
+				if err != nil {
 					c.After(func() { m.Toaster.Show("保存失败", err.Error(), ui.ToastError) })
 					return
 				}

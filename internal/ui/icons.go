@@ -208,4 +208,20 @@ var (
 		gfx.MoveTo(7, 9), gfx.LineTo(12, 4), gfx.LineTo(17, 9),
 		gfx.MoveTo(4, 17), gfx.LineTo(4, 20), gfx.LineTo(20, 20), gfx.LineTo(20, 17),
 	)
+
+	IconOverride = strokeIcon(
+		gfx.MoveTo(12, 3), gfx.LineTo(21, 8), gfx.LineTo(12, 13), gfx.LineTo(3, 8), gfx.ClosePath(),
+		gfx.MoveTo(3, 12.5), gfx.LineTo(12, 17.5), gfx.LineTo(21, 12.5),
+		gfx.MoveTo(3, 17), gfx.LineTo(12, 22), gfx.LineTo(21, 17),
+	)
+
+	IconArrowUp = strokeIcon(
+		gfx.MoveTo(12, 19), gfx.LineTo(12, 5),
+		gfx.MoveTo(6, 11), gfx.LineTo(12, 5), gfx.LineTo(18, 11),
+	)
+
+	IconArrowDown = strokeIcon(
+		gfx.MoveTo(12, 5), gfx.LineTo(12, 19),
+		gfx.MoveTo(6, 13), gfx.LineTo(12, 19), gfx.LineTo(18, 13),
+	)
 )
