@@ -1,12 +1,22 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,7 +25,9 @@ import (
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/update"
 
+	"shine/internal/appupdate"
 	"shine/internal/config"
 	"shine/internal/mihomo"
 	"shine/internal/state"
@@ -1649,4 +1661,179 @@ func TestPhase41GlobalShortcutsUIAndConflicts(t *testing.T) {
 			t.Errorf("Settings shortcuts conflict layout at %dx%d problems: %+v", size[0], size[1], problems)
 		}
 	}
+}
+
+func TestParseVivaAppMetadata(t *testing.T) {
+	ver, id := parseVivaAppMetadata(embeddedVivaTOML)
+	if ver == "" || id != "dev.shine.mihomo" {
+		t.Fatalf("parseVivaAppMetadata = (%q, %q), want non-empty version and dev.shine.mihomo", ver, id)
+	}
+	if appupdate.CurrentVersion() != ver || appupdate.AppID() != id {
+		t.Fatalf("runtime metadata (%q, %q) != viva.toml (%q, %q)", appupdate.CurrentVersion(), appupdate.AppID(), ver, id)
+	}
+}
+
+func TestPhase42AppUpdateUIRejectionAndVerifiedInstallFlow(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, roguePriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	w, err := zw.Create("shine.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte("MZ-shine-0.2.0-portable"))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	goodZip := zipBuf.Bytes()
+	corruptZip := append([]byte(nil), goodZip...)
+	corruptZip[len(corruptZip)-1] ^= 0xFF
+	goodSum := sha256.Sum256(goodZip)
+
+	var feedBytes []byte
+	var sigText string
+	var serveZip []byte
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest.json":
+			_, _ = w.Write(feedBytes)
+		case "/latest.json.sig":
+			_, _ = w.Write([]byte(sigText))
+		case "/shine-0.2.0-windows-amd64.zip":
+			_, _ = w.Write(serveZip)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	feed := update.Feed{
+		Schema:  update.SchemaVersion,
+		App:     "dev.shine.mihomo",
+		Channel: "stable",
+		Latest: update.Release{
+			Version: "0.2.0",
+			Date:    time.Now().UTC(),
+			Assets: []update.Asset{
+				{
+					OS:     "windows",
+					Arch:   "amd64",
+					Format: update.FormatZIP,
+					URL:    srv.URL + "/shine-0.2.0-windows-amd64.zip",
+					Size:   int64(len(goodZip)),
+					SHA256: hex.EncodeToString(goodSum[:]),
+				},
+			},
+		},
+	}
+	feedBytes, err = json.Marshal(feed)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var installedPayloadOK atomic.Bool
+	var quitCalled atomic.Bool
+	svc, err := appupdate.NewService(appupdate.Config{
+		FeedURL:        srv.URL + "/latest.json",
+		PublicKeys:     []ed25519.PublicKey{pub},
+		AppID:          "dev.shine.mihomo",
+		Channel:        "stable",
+		CurrentVersion: "0.1.0",
+		InstallKind:    appupdate.InstallKindPortable,
+		GOOS:           "windows",
+		GOARCH:         "amd64",
+		HTTP:           srv.Client(),
+		InstallFunc: func(opts update.InstallOptions, quit func()) error {
+			if data, err := os.ReadFile(filepath.Join(opts.Payload, "shine.exe")); err == nil && string(data) == "MZ-shine-0.2.0-portable" {
+				installedPayloadOK.Store(true)
+			}
+			quit()
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.App.SetAppUpdateService(svc, appupdate.InstallKindPortable, "0.1.0", srv.URL+"/latest.json")
+	m.App.SetAppQuitHandler(func() { quitCalled.Store(true) })
+
+	waitFor := func(cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			m.OnWake()
+			if err := driver.Paint(); err != nil {
+				t.Fatal(err)
+			}
+			if cond() {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for app update state")
+	}
+
+	clickControl(t, driver, "应用设置")
+	// Scroll to the bottom of Settings where the App Update card sits.
+	for range 4 {
+		if err := driver.Scroll(gfx.ScrollEvent{X: 600, Y: 400, DeltaY: 450}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Rogue signature must be rejected and surfaced clearly in UI.
+	sigText, _ = update.Sign(feedBytes, roguePriv)
+	clickControl(t, driver, "检查更新")
+	waitFor(func() bool { return !m.App.AppUpdate.Checking && m.App.AppUpdate.LastError != "" })
+	if !screenContains(driver, "Ed25519 签名验证失败") {
+		t.Fatalf("expected signature failure message on screen, got LastError=%q", m.App.AppUpdate.LastError)
+	}
+
+	// 2. Valid signature discovers v0.2.0, but corrupted archive SHA-256 is rejected and discarded.
+	sigText, _ = update.Sign(feedBytes, priv)
+	serveZip = corruptZip
+	clickControl(t, driver, "检查更新")
+	waitFor(func() bool { return !m.App.AppUpdate.Checking && m.App.AppUpdate.Available != nil })
+	if !screenContains(driver, "发现新版本 v0.2.0") {
+		t.Fatal("expected discovered update v0.2.0 on screen")
+	}
+	clickControl(t, driver, "下载更新")
+	waitFor(func() bool { return !m.App.AppUpdate.Downloading && m.App.AppUpdate.LastError != "" })
+	if !screenContains(driver, "SHA-256 校验失败") || m.App.AppUpdate.Available.DownloadPath != "" {
+		t.Fatalf("expected SHA-256 failure and no ready download, got err=%q path=%q", m.App.AppUpdate.LastError, m.App.AppUpdate.Available.DownloadPath)
+	}
+
+	// 3. Valid archive passes verification and installs via portable Payload flow + quit callback.
+	serveZip = goodZip
+	clickControl(t, driver, "下载更新")
+	waitFor(func() bool { return !m.App.AppUpdate.Downloading && m.App.AppUpdate.Available.DownloadPath != "" })
+	m.Toaster = ui.Toaster{}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+			t.Errorf("App Update card layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
+	if err := driver.Resize(1080, 700); err != nil {
+		t.Fatal(err)
+	}
+
+	clickControl(t, driver, "安装并重启")
+	waitFor(func() bool { return quitCalled.Load() && installedPayloadOK.Load() })
 }

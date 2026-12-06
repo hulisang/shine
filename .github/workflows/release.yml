@@ -1,0 +1,114 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    env:
+      VIVA_UPDATE_KEY: ${{ secrets.VIVA_UPDATE_KEY }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve release tag and validate version
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$') {
+            throw "Invalid release tag: $tag (expected vX.Y.Z)"
+          }
+          $ver = $tag.TrimStart('v')
+          $toml = Get-Content -Raw viva.toml
+          if ($toml -notmatch ('(?m)^version\s*=\s*"' + [regex]::Escape($ver) + '"')) {
+            throw "viva.toml [app] version does not match tag $tag (expected version = `"$ver`")"
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Configure embedded update feed URL and verify Ed25519 signing key
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:VIVA_UPDATE_KEY)) {
+            throw "Missing repository secret VIVA_UPDATE_KEY (generate with 'go tool viva update-keygen')"
+          }
+          $feedUrl = "https://github.com/${{ github.repository }}/releases/latest/download/latest.json"
+          $feedLines = Get-Content internal/appupdate/feed_url.txt | Where-Object { $_ -and (-not $_.TrimStart().StartsWith("#")) }
+          if (-not $feedLines) {
+            Set-Content -Path internal/appupdate/feed_url.txt -Value "$feedUrl`n" -Encoding UTF8
+          }
+          $pubLines = Get-Content internal/appupdate/public_keys.txt | Where-Object { $_ -and (-not $_.TrimStart().StartsWith("#")) }
+          if (-not $pubLines) {
+            $derivedPub = (go run ./cmd/prepare-geodata -print-public-key).Trim()
+            if (-not $derivedPub) { throw "Failed to derive public key from VIVA_UPDATE_KEY" }
+            Set-Content -Path internal/appupdate/public_keys.txt -Value "$derivedPub`n" -Encoding UTF8
+          }
+          go run ./cmd/prepare-geodata -verify-update-key
+
+      - name: Vet and test
+        shell: pwsh
+        run: |
+          go vet ./...
+          go vet -tags vivadev ./...
+          go tool viva vet
+          go test -count=1 ./...
+
+      - name: Ensure NSIS (makensis) is on PATH
+        shell: pwsh
+        run: |
+          $nsisDir = "C:\Program Files (x86)\NSIS"
+          if (-not (Test-Path (Join-Path $nsisDir "makensis.exe"))) {
+            choco install nsis --no-progress -y
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $nsisDir
+
+      - name: Package Windows ZIP + NSIS and sign Viva update feed
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $baseUrl = "https://github.com/${{ github.repository }}/releases/download/$tag"
+          $notesUrl = "https://github.com/${{ github.repository }}/releases/tag/$tag"
+          .\scripts\package-windows.ps1 `
+            -Format zip,nsis `
+            -Arch amd64 `
+            -Out release-dist `
+            -FeedBaseURL $baseUrl `
+            -FeedNotes $notesUrl `
+            -FeedChannel stable `
+            -FeedValidFor 2160h
+          Get-ChildItem release-dist
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $files = (Get-ChildItem release-dist -File | ForEach-Object { $_.FullName })
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --title "Shine $tag" --generate-notes
+          }

@@ -4,3 +4,11 @@ id = "dev.shine.mihomo"
 version = "0.1.0"
 executable = "shine"
 package = "."
+icon = "assets/icon.png"
+
+[build]
+out = "build"
+
+[windows]
+publisher = "Shine"
+scope = "user"

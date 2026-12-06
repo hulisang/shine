@@ -214,8 +214,12 @@
 
 ### 4.2 正式打包与应用更新（与平台移植分开验收）
 
-- [ ] Windows：在便携测试包基础上完善 zip 与 NSIS，补齐 `viva package`、`makensis` 和 GitHub Actions 构建；在干净环境验证首次安装、覆盖升级保留用户数据、卸载后不残留系统代理。
-- [ ] Shine 应用更新（区别于 Phase 3 的 Mihomo 更新）：GitHub Releases 存放产物，`viva/update` 检查 Ed25519 签名清单；明确清单生成和签名、应用内置公钥、CI 私钥管理、产物大小与 SHA-256，以及安装版和便携版各自的更新流程。先验证拒绝错误签名及坏包，再开放更新入口。
+- [x] Windows：在便携测试包基础上完善 zip 与 NSIS，补齐 `viva package`、`makensis` 和 GitHub Actions 构建；在干净环境验证首次安装、覆盖升级保留用户数据、卸载后不残留系统代理。
+  - [x] **实现与构建链路（2026-12-06）**：补齐 `assets/icon.png`（256×256）与 `viva.toml` `[windows]` 用户态安装配置；扩展 `cmd/prepare-geodata` 与 `scripts/package-windows.ps1` 支持 `zip,nsis` 出包、`makensis` / `NSIS_HOME` 探测、跨盘原子落盘、`viva feed` 签名清单与 `SHA256SUMS.txt`；补齐 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 及 `docs/RELEASE.md`，并新增 `--recover-sysproxy` 独立代理恢复入口（GitHub Actions 云端运行待推送远端仓库后触发）。
+  - [x] **Windows 沙箱实机验收（2026-12-06，Windows Sandbox `26100` + NSIS `v3.11`）**：实测 `shine-0.1.0-windows-amd64-setup.exe /S` 干净安装至 `%LOCALAPPDATA%\Programs\Shine`（注册表 `DisplayVersion=0.1.0`），启动并接入真实 Mihomo `v1.19.34` 开启系统代理（WinINet `ProxyEnable=1`）；经 `0.2.0` 覆盖升级后 `%APPDATA%\Shine` 用户文件与设置完整保留、注册表更新为 `0.2.0`；正常退出并执行 `Uninstall.exe /S` 后程序目录、卸载注册表项清空且 WinINet 无代理残留（`ProxyEnable=0`、无 `AutoConfigURL`）。
+- [x] Shine 应用更新（区别于 Phase 3 的 Mihomo 更新）：GitHub Releases 存放产物，`viva/update` 检查 Ed25519 签名清单；明确清单生成和签名、应用内置公钥、CI 私钥管理、产物大小与 SHA-256，以及安装版和便携版各自的更新流程。先验证拒绝错误签名及坏包，再开放更新入口。
+  - [x] **实现与自动化回归（2026-12-06）**：新增 `internal/appupdate` 与 `internal/state/app_update.go`，基于 `viva/update` 校验 Ed25519 签名清单（内置 `public_keys.txt` 支持多钥轮换、`feed_url.txt`、嵌入 `viva.toml` 版本与 AppID，CI 私钥仅走 `VIVA_UPDATE_KEY` Secret 并在出包前校验公私钥匹配）；按运行目录 `Uninstall.exe`/卸载注册表自动区分安装版（NSIS 静默升级）与便携版（带 zip-slip/符号链接/根可执行文件检查解包后走 `update.Install` 原子目录替换），并在设置页开放「应用更新」卡片（未配置公钥的开发构建默认禁用）。单测与 UI 回归覆盖缺签、错钥、篡改清单、过期清单、错 AppID、错 SHA-256、错大小、zip-slip 拒绝及安装/便携双流程，`go vet`、`viva vet`、`go test -count=1 ./...` 及 `-tags vivahead` 检查全绿。
+  - [x] **Windows 沙箱实机验收（2026-12-06，Windows Sandbox `26100` + 本地可信 HTTPS 更新源）**：使用 `viva update-keygen` 与 `viva feed` 签发 `v0.2.0`（含 NSIS 与 ZIP 双产物及 24h 过期时间）；在真实运行窗口实测拒绝错误 Ed25519 签名与篡改末尾字节的坏包（UI 明确报错且 `updates/` 零残留）；放行真包后分别完成安装版 `0.1.0 → 0.2.0` 静默 NSIS 升级自动重启与便携版 `0.1.0 → 0.2.0` 原子替换自动重启（便携版升级不写入 NSIS 注册表或 `Uninstall.exe`）。
 
 ### 4.3 macOS 与 Linux 移植
 

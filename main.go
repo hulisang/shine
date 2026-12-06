@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"slices"
+	"sync"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -27,6 +28,12 @@ func main() {
 		return
 	}
 	platform := sys.Default()
+	if slices.Contains(os.Args[1:], "--recover-sysproxy") {
+		if err := platform.RecoverSysProxy(); err != nil {
+			log.Fatalf("shine: recover system proxy: %v", err)
+		}
+		return
+	}
 	proxyRecovery := platform.RecoverSysProxy()
 	if proxyRecovery != nil {
 		log.Printf("shine: startup system proxy recovery: %v", proxyRecovery)
@@ -45,6 +52,19 @@ func main() {
 		var mainWin *app.Window
 		var stopAppearance func()
 
+		var quitOnce sync.Once
+		quitApp := func() {
+			quitOnce.Do(func() {
+				if stopAppearance != nil {
+					stopAppearance()
+					stopAppearance = nil
+				}
+				appState.Shutdown()
+				a.Quit()
+			})
+		}
+		appState.SetAppQuitHandler(quitApp)
+
 		winCfg := buildWindowConfig(model)
 		winCfg.OnCloseRequest = func(allow func()) {
 			if model.App.Cfg.CloseToTray && mainWin != nil {
@@ -53,14 +73,7 @@ func main() {
 			}
 			allow()
 		}
-		winCfg.OnClosed = func() {
-			if stopAppearance != nil {
-				stopAppearance()
-				stopAppearance = nil
-			}
-			appState.Shutdown()
-			a.Quit()
-		}
+		winCfg.OnClosed = quitApp
 
 		var openErr error
 		mainWin, openErr = a.OpenWindow(winCfg, new(gfx.Canvas))
@@ -173,16 +186,9 @@ func main() {
 					},
 					{Separator: true},
 					{
-						ID:    "quit",
-						Title: t("退出应用", "Quit Shine"),
-						OnSelect: func() {
-							if stopAppearance != nil {
-								stopAppearance()
-								stopAppearance = nil
-							}
-							appState.Shutdown()
-							a.Quit()
-						},
+						ID:       "quit",
+						Title:    t("退出应用", "Quit Shine"),
+						OnSelect: quitApp,
 					},
 				}
 			},

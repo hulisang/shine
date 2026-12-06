@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-check:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet and test
+        shell: pwsh
+        run: |
+          go vet ./...
+          go vet -tags vivadev ./...
+          go tool viva vet
+          go test -count=1 ./...
+
+      - name: Ensure NSIS (makensis) is on PATH
+        shell: pwsh
+        run: |
+          $nsisDir = "C:\Program Files (x86)\NSIS"
+          if (-not (Test-Path (Join-Path $nsisDir "makensis.exe"))) {
+            choco install nsis --no-progress -y
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $nsisDir
+
+      - name: Smoke-test Windows ZIP + NSIS packaging
+        shell: pwsh
+        run: |
+          .\scripts\package-windows.ps1 -Format zip,nsis -SkipGeodata -Out dist-smoke
+          Get-ChildItem dist-smoke
+          if (-not (Test-Path "dist-smoke\shine-*-windows-amd64.zip")) { throw "Missing portable ZIP" }
+          if (-not (Test-Path "dist-smoke\shine-*-windows-amd64-setup.exe")) { throw "Missing NSIS setup" }
+          if (-not (Test-Path "dist-smoke\SHA256SUMS.txt")) { throw "Missing SHA256SUMS.txt" }

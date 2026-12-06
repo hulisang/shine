@@ -12,6 +12,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
 
+	"shine/internal/appupdate"
 	"shine/internal/config"
 	"shine/internal/geodata"
 	"shine/internal/mihomo"
@@ -139,6 +140,7 @@ type AppState struct {
 	AutoRestartPending    bool
 	AutoRestartHalted     bool
 	ShortcutStatuses      map[string]ShortcutBindingStatus
+	AppUpdate             AppUpdateState
 	ConfigRev             uint64
 
 	testingGroupSession   uint64
@@ -201,6 +203,12 @@ type AppState struct {
 	shortcuts              *ShortcutManager
 	toggleWindowFn         func()
 	inShortcutStatuses     map[string]ShortcutBindingStatus
+	appUpdateMu            sync.Mutex
+	appUpdateSvc           *appupdate.Service
+	appUpdateCur           AppUpdateState
+	appUpdateCancel        context.CancelFunc
+	appQuitFn              func()
+	inAppUpdate            *AppUpdateState
 	inTestingGrp           bool
 	inTestingPrx           bool
 	inClearFlushFakeIP     bool
@@ -245,6 +253,8 @@ func newAppState(store *config.Store, platform sys.Platform, inv *app.Invalidato
 		CoreReleaseErrors:      map[mihomo.CoreChannel]string{},
 		CheckingCoreRelease:    map[mihomo.CoreChannel]bool{},
 		ShortcutStatuses:       map[string]ShortcutBindingStatus{},
+		AppUpdate:              initialAppUpdateState(),
+		appUpdateCur:           initialAppUpdateState(),
 		shortcuts:              NewShortcutManager(nil),
 		inFlightProfiles:       map[string]struct{}{},
 		inFlightOverrides:      map[string]struct{}{},
@@ -387,6 +397,8 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	s.inAutoRestart = nil
 	shortcutStatuses := s.inShortcutStatuses
 	s.inShortcutStatuses = nil
+	appUpdate := s.inAppUpdate
+	s.inAppUpdate = nil
 	clearGroupDelay, clearProxyDelay := s.inTestingGrp, s.inTestingPrx
 	s.inTestingGrp, s.inTestingPrx = false, false
 	clearFlushFakeIP := s.inClearFlushFakeIP
@@ -475,6 +487,9 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	}
 	if shortcutStatuses != nil {
 		s.ShortcutStatuses = shortcutStatuses
+	}
+	if appUpdate != nil {
+		s.AppUpdate = *appUpdate
 	}
 	if dirtyCfg {
 		s.Cfg = s.Store.Config()

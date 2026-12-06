@@ -5,7 +5,9 @@ import (
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/update"
 
+	"shine/internal/appupdate"
 	"shine/internal/config"
 	"shine/internal/state"
 )
@@ -196,6 +198,9 @@ func (m *Model) pageSettings(c ui.C) {
 				})
 			})
 
+		// App self-update card (Ed25519 signed feed via viva/update)
+		m.pageSettingsAppUpdateCard(c)
+
 		// Storage & About card
 		ui.Column(c).FillWidth().Pad(14).Gap(10).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).
@@ -212,10 +217,113 @@ func (m *Model) pageSettings(c ui.C) {
 				})
 				ui.Divider(c)
 				ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
-					ui.Text(c, m.T("Shine v0.1.0 · 基于 Viva 构建的原生 GPU Mihomo 客户端", "Shine v0.1.0 · Native GPU Mihomo Desktop Client built with Viva")).FontSize(12).Muted()
+					ver := m.App.AppUpdate.CurrentVersion
+					if ver == "" {
+						ver = appupdate.CurrentVersion()
+					}
+					ui.Text(c, fmt.Sprintf(
+						m.T("Shine v%s · 基于 Viva 构建的原生 GPU Mihomo 客户端", "Shine v%s · Native GPU Mihomo Desktop Client built with Viva"),
+						ver,
+					)).FontSize(12).Muted()
 				})
 			})
 	})
+}
+
+func (m *Model) pageSettingsAppUpdateCard(c ui.C) {
+	theme := c.Theme()
+	upd := m.App.AppUpdate
+
+	installLabel := m.T("便携版 (ZIP)", "Portable (ZIP)")
+	if upd.InstallKind == appupdate.InstallKindInstalled {
+		installLabel = m.T("安装版 (NSIS)", "Installed (NSIS)")
+	}
+
+	ui.Column(c).FillWidth().Pad(14).Gap(10).Radius(12).
+		Background(theme.Card).Border(1, theme.Border).
+		Children(func() {
+			ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+					ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
+						ui.Text(c, m.T("应用更新", "App Update")).FontSize(14).Bold()
+						ui.Text(c, "v"+upd.CurrentVersion).FontSize(11).Muted().Mono()
+						ui.Text(c, installLabel).FontSize(10).Bold().Color(theme.Primary).
+							PadSides(2, 6, 2, 6).Radius(4).Background(theme.Primary.WithAlpha(0.14))
+					})
+					ui.Wrap(c, m.T(
+						"通过 Ed25519 签名清单检查并验证 SHA-256 与文件大小；安装版静默运行 NSIS 升级，便携版原子替换程序文件。",
+						"Verifies Ed25519 signed feeds, size, and SHA-256; installed copies run silent NSIS upgrade and portable copies swap files atomically.",
+					)).FontSize(11).Muted().FillWidth()
+				})
+				if upd.Checking {
+					ui.Spinner(c)
+				}
+				if ui.Button(c, m.T("检查更新", "Check Updates")).Outline().Small().
+					Disabled(!upd.Configured || upd.Checking || upd.Downloading || upd.Installing).
+					Shrink(0).Clicked() {
+					m.App.CheckAppUpdateAsync()
+				}
+			})
+
+			if !upd.Configured {
+				reason := upd.UnconfiguredReason
+				if reason == "" {
+					reason = m.T("未配置发布更新源与签名公钥（开发构建）", "Update feed or Ed25519 public key not configured (dev build)")
+				}
+				ui.Wrap(c, reason).FontSize(11).Muted().FillWidth()
+			} else if upd.UpToDate && upd.Available == nil && upd.LastError == "" {
+				ui.Text(c, m.T("当前已是最新版本", "You are running the latest version")).FontSize(12).Color(theme.Success)
+			}
+
+			if upd.Available != nil {
+				av := upd.Available
+				pkgLabel := m.T("便携 ZIP", "Portable ZIP")
+				if av.Asset.Format == update.FormatNSIS {
+					pkgLabel = m.T("NSIS 安装包", "NSIS Setup")
+				}
+				shaShort := av.Asset.SHA256
+				if len(shaShort) > 16 {
+					shaShort = shaShort[:16] + "..."
+				}
+				ui.Column(c).FillWidth().Pad(10).Gap(8).Radius(8).
+					Background(theme.Background).Border(1, theme.Border).
+					Children(func() {
+						ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+							ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+								ui.Text(c, fmt.Sprintf(m.T("发现新版本 v%s（%s）", "Update available: v%s (%s)"), av.Version, pkgLabel)).FontSize(13).Bold()
+								ui.Text(c, fmt.Sprintf("%s · SHA-256 %s", state.FormatBytes(av.Asset.Size), shaShort)).FontSize(11).Muted().Mono().Ellipsis()
+							})
+							switch {
+							case upd.Installing:
+								ui.Spinner(c)
+								ui.Text(c, upd.InstallStep).FontSize(11).Muted()
+							case upd.Downloading:
+								if ui.Button(c, m.T("取消下载", "Cancel")).Outline().Small().Shrink(0).Clicked() {
+									m.App.CancelAppUpdateDownload()
+								}
+							case av.DownloadPath != "":
+								if ui.Button(c, m.T("安装并重启", "Install & Restart")).Small().Shrink(0).Clicked() {
+									m.App.InstallAppUpdateAsync()
+								}
+							default:
+								if ui.Button(c, m.T("下载更新", "Download Update")).Small().Shrink(0).Clicked() {
+									m.App.DownloadAppUpdateAsync()
+								}
+							}
+						})
+						if upd.Downloading && upd.TotalBytes > 0 {
+							frac := float32(upd.DownloadedBytes) / float32(upd.TotalBytes)
+							ui.Progress(c, frac).FillWidth()
+							ui.Text(c, fmt.Sprintf("%s / %s", state.FormatBytes(upd.DownloadedBytes), state.FormatBytes(upd.TotalBytes))).
+								FontSize(11).Muted().Mono()
+						}
+					})
+			}
+
+			if upd.LastError != "" {
+				ui.Wrap(c, upd.LastError).FontSize(11).Color(theme.Danger).FillWidth()
+			}
+		})
 }
 
 func (m *Model) pageSettingsShortcutsCard(c ui.C) {
