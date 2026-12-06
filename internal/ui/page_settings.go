@@ -201,6 +201,9 @@ func (m *Model) pageSettings(c ui.C) {
 		// App self-update card (Ed25519 signed feed via viva/update)
 		m.pageSettingsAppUpdateCard(c)
 
+		// WebDAV backup & restore card
+		m.pageSettingsWebDAVCard(c)
+
 		// Storage & About card
 		ui.Column(c).FillWidth().Pad(14).Gap(10).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).
@@ -324,6 +327,147 @@ func (m *Model) pageSettingsAppUpdateCard(c ui.C) {
 				ui.Wrap(c, upd.LastError).FontSize(11).Color(theme.Danger).FillWidth()
 			}
 		})
+}
+
+func (m *Model) webdavDraftConfig() config.WebDAVConfig {
+	return config.WebDAVConfig{
+		URL:            m.WebDAVURL,
+		Dir:            m.WebDAVDir,
+		Username:       m.WebDAVUsername,
+		Password:       m.WebDAVPassword,
+		IncludeSecrets: m.WebDAVIncludeSecrets,
+	}
+}
+
+func (m *Model) pageSettingsWebDAVCard(c ui.C) {
+	theme := c.Theme()
+	dav := m.App.WebDAV
+
+	ui.Column(c).FillWidth().Pad(14).Gap(10).Radius(12).
+		Background(theme.Card).Border(1, theme.Border).
+		Children(func() {
+			ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+					ui.Text(c, m.T("WebDAV 备份与恢复", "WebDAV Backup & Restore")).FontSize(14).Bold()
+					ui.Wrap(c, m.T(
+						"纳入 config.json、订阅 YAML 与覆写 YAML（含 SHA-256 校验清单）；排除 cores/、work/、updates/ 与 WebDAV 密码。恢复前完整校验，坏备份绝不覆盖本地数据。",
+						"Includes config.json, profile YAMLs, and override YAMLs with SHA-256 manifest; excludes cores/, work/, updates/, and WebDAV password. Invalid backups never overwrite local data.",
+					)).FontSize(11).Muted().FillWidth()
+				})
+				if dav.Busy {
+					ui.Spinner(c)
+				}
+			})
+
+			ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
+				ui.TextField(c, &m.WebDAVURL, m.T("WebDAV 地址", "WebDAV URL"), "https://dav.example.com/dav").Grow(2).Basis(0)
+				ui.TextField(c, &m.WebDAVDir, m.T("远程目录", "Remote Folder"), "shine").Grow(1).Basis(0)
+			})
+
+			ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
+				ui.TextField(c, &m.WebDAVUsername, m.T("用户名", "Username"), m.T("WebDAV 账号", "Account")).Grow(1).Basis(0)
+				ui.TextField(c, &m.WebDAVPassword, m.T("密码 / 应用专用密码", "Password / App Password"), m.T("仅保存于本机，不写入备份包", "Stored locally only, never exported")).Grow(1).Basis(0)
+			})
+
+			ui.Row(c).FillWidth().Items(ui.Center).Gap(10).Children(func() {
+				ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+					ui.Text(c, m.T("备份中包含控制器密钥与代理认证", "Include controller secret & proxy auth")).FontSize(13)
+					ui.Wrap(c, m.T(
+						"默认关闭（导出时剔除 core.secret 与 core.authentication）；订阅与覆写文件仍包含节点凭据，请仅使用 HTTPS 可信 WebDAV。",
+						"Off by default (scrubs core.secret and core.authentication); profile and override files still contain node credentials—use trusted HTTPS WebDAV.",
+					)).FontSize(11).Muted().FillWidth()
+				})
+				ui.Switch(c, &m.WebDAVIncludeSecrets, "").Label(m.T("包含敏感密钥", "Include secrets")).Shrink(0)
+			})
+
+			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				if ui.Button(c, m.T("保存 WebDAV", "Save WebDAV")).Outline().Small().Disabled(dav.Busy).Shrink(0).Clicked() {
+					if m.App.SaveWebDAVConfig(m.webdavDraftConfig()) {
+						saved := m.App.Store.Config().WebDAV
+						m.WebDAVURL = saved.URL
+						m.WebDAVDir = saved.Dir
+						m.WebDAVUsername = saved.Username
+						m.WebDAVPassword = saved.Password
+						m.WebDAVIncludeSecrets = saved.IncludeSecrets
+					}
+				}
+				if ui.Button(c, m.T("测试连接", "Test")).Outline().Small().Disabled(dav.Busy).Shrink(0).Clicked() {
+					m.App.TestWebDAVAsync(m.webdavDraftConfig())
+				}
+				if ui.Button(c, m.T("刷新列表", "Refresh")).Outline().Small().Disabled(dav.Busy).Shrink(0).Clicked() {
+					m.App.RefreshWebDAVBackupsAsync(m.webdavDraftConfig())
+				}
+				ui.Spacer(c)
+				if ui.Button(c, m.T("立即备份", "Backup Now")).Small().Disabled(dav.Busy).Shrink(0).Clicked() {
+					cfg := m.webdavDraftConfig()
+					m.App.SaveWebDAVConfig(cfg)
+					m.App.UploadWebDAVBackupAsync(cfg)
+				}
+			})
+
+			if dav.LastStatus != "" && dav.LastError == "" {
+				ui.Text(c, dav.LastStatus).FontSize(11).Color(theme.Success)
+			}
+			if dav.LastError != "" {
+				ui.Wrap(c, dav.LastError).FontSize(11).Color(theme.Danger).FillWidth()
+			}
+
+			if len(dav.Backups) > 0 {
+				ui.Column(c).FillWidth().Gap(6).Children(func() {
+					ui.Text(c, fmt.Sprintf(m.T("远端备份列表（%d）", "Remote Backups (%d)"), len(dav.Backups))).FontSize(12).Bold()
+					for _, item := range dav.Backups {
+						backup := item
+						meta := state.FormatBytes(backup.Size)
+						if !backup.Modified.IsZero() {
+							meta += " · " + backup.Modified.Local().Format("2006-01-02 15:04")
+						}
+						ui.Row(c.Key("dav-"+backup.Name)).FillWidth().PadSides(8, 10, 8, 10).Gap(8).Radius(8).
+							Items(ui.Center).Background(theme.Background).Border(1, theme.Border).
+							Children(func() {
+								ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
+									ui.Text(c, backup.Name).FontSize(12).Bold().Mono().Ellipsis()
+									ui.Text(c, meta).FontSize(11).Muted()
+								})
+								if ui.Button(c, m.T("恢复", "Restore")).Outline().XSmall().Disabled(dav.Busy).Shrink(0).Clicked() {
+									m.WebDAVRestoreTarget = backup.Name
+									m.WebDAVRestoreModal = true
+								}
+								if ui.Button(c, m.T("删除", "Delete")).DestructiveOutline().XSmall().Disabled(dav.Busy).Shrink(0).Clicked() {
+									m.App.DeleteWebDAVBackupAsync(m.webdavDraftConfig(), backup.Name)
+								}
+							})
+					}
+				})
+			}
+		})
+}
+
+func (m *Model) webdavRestoreModal(c ui.C) {
+	if !m.WebDAVRestoreModal {
+		return
+	}
+	target := m.WebDAVRestoreTarget
+	ui.Modal(c, &m.WebDAVRestoreModal, m.T("确认从 WebDAV 恢复？", "Restore from WebDAV?"), ui.ModalSpec{
+		Width: 440,
+	}, func() {
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			ui.Wrap(c, fmt.Sprintf(
+				m.T("将下载并校验 %s，通过后替换本地配置、订阅与覆写。本机内核路径、开机自启与 WebDAV 登录凭据会保留，系统代理与 TUN 保持关闭。",
+					"This will download and verify %s, then replace local config, profiles, and overrides. Local core path, launch-on-login, and WebDAV credentials are preserved, while system proxy and TUN remain off."),
+				target,
+			)).FontSize(12).FillWidth()
+		})
+	}, func() {
+		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, m.T("取消", "Cancel")).Outline().Clicked() {
+				m.WebDAVRestoreModal = false
+			}
+			if ui.Button(c, m.T("确认恢复", "Confirm Restore")).Clicked() {
+				m.WebDAVRestoreModal = false
+				m.App.RestoreWebDAVBackupAsync(m.webdavDraftConfig(), target)
+			}
+		})
+	})
 }
 
 func (m *Model) pageSettingsShortcutsCard(c ui.C) {

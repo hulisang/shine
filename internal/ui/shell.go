@@ -56,7 +56,7 @@ func (m *Model) View(c ui.C) {
 			ui.Column(c).Width(1).FillHeight().Background(theme.Border)
 			m.mainContent(c)
 		})
-		if !m.EditModalOpen && !m.ScheduleModalOpen && !m.OverrideRenameModalOpen && !m.ProfileOverridesModalOpen {
+		if !m.EditModalOpen && !m.ScheduleModalOpen && !m.OverrideRenameModalOpen && !m.ProfileOverridesModalOpen && !m.WebDAVRestoreModal {
 			m.paintToasts(c, components.ToastQueueLimit)
 		}
 	})
@@ -65,6 +65,7 @@ func (m *Model) View(c ui.C) {
 	m.profileScheduleModal(c)
 	m.profileOverridesModal(c)
 	m.overrideRenameModal(c)
+	m.webdavRestoreModal(c)
 	m.connectionDetailDrawer(c)
 }
 

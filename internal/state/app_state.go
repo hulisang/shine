@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -141,6 +142,7 @@ type AppState struct {
 	AutoRestartHalted     bool
 	ShortcutStatuses      map[string]ShortcutBindingStatus
 	AppUpdate             AppUpdateState
+	WebDAV                WebDAVState
 	ConfigRev             uint64
 
 	testingGroupSession   uint64
@@ -209,6 +211,10 @@ type AppState struct {
 	appUpdateCancel        context.CancelFunc
 	appQuitFn              func()
 	inAppUpdate            *AppUpdateState
+	webdavMu               sync.Mutex
+	webdavHTTP             *http.Client
+	webdavCur              WebDAVState
+	inWebDAV               *WebDAVState
 	inTestingGrp           bool
 	inTestingPrx           bool
 	inClearFlushFakeIP     bool
@@ -399,6 +405,8 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	s.inShortcutStatuses = nil
 	appUpdate := s.inAppUpdate
 	s.inAppUpdate = nil
+	webdavState := s.inWebDAV
+	s.inWebDAV = nil
 	clearGroupDelay, clearProxyDelay := s.inTestingGrp, s.inTestingPrx
 	s.inTestingGrp, s.inTestingPrx = false, false
 	clearFlushFakeIP := s.inClearFlushFakeIP
@@ -490,6 +498,9 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	}
 	if appUpdate != nil {
 		s.AppUpdate = *appUpdate
+	}
+	if webdavState != nil {
+		s.WebDAV = *webdavState
 	}
 	if dirtyCfg {
 		s.Cfg = s.Store.Config()

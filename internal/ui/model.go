@@ -160,6 +160,16 @@ type Model struct {
 	ShortcutCycleMode string
 	ShortcutToggleWin string
 
+	// WebDAV backup & restore draft fields
+	WebDAVURL            string
+	WebDAVDir            string
+	WebDAVUsername       string
+	WebDAVPassword       string
+	WebDAVIncludeSecrets bool
+	WebDAVRestoreModal   bool
+	WebDAVRestoreTarget  string
+	syncedWebDAVRestore  uint64
+
 	// TUN page draft fields
 	TUNEnable      bool
 	TUNStack       string
@@ -212,6 +222,11 @@ func NewModel(appState *state.AppState) *Model {
 		ShortcutSysProxy:     cfg.Shortcuts.ToggleSysProxy,
 		ShortcutCycleMode:    cfg.Shortcuts.CycleMode,
 		ShortcutToggleWin:    cfg.Shortcuts.ToggleWindow,
+		WebDAVURL:            cfg.WebDAV.URL,
+		WebDAVDir:            cfg.WebDAV.Dir,
+		WebDAVUsername:       cfg.WebDAV.Username,
+		WebDAVPassword:       cfg.WebDAV.Password,
+		WebDAVIncludeSecrets: cfg.WebDAV.IncludeSecrets,
 	}
 	m.initProfileEditor()
 	m.initOverrideDiff()
@@ -305,11 +320,50 @@ func parseHostsMap(raw string) map[string]string {
 func (m *Model) OnWake() {
 	m.App.Drain(&m.Toaster)
 	m.SyncSystemAppearance()
+	if m.App.WebDAV.RestoreSeq != m.syncedWebDAVRestore {
+		m.syncedWebDAVRestore = m.App.WebDAV.RestoreSeq
+		m.syncAllDraftsFromConfig()
+		m.rebuildTheme()
+	}
 	if m.App.Cfg.Core.BinaryPath != m.syncedCoreBinPath {
 		m.CoreBinPath = m.App.Cfg.Core.BinaryPath
 		m.syncedCoreBinPath = m.App.Cfg.Core.BinaryPath
 	}
 	m.syncTrafficChart()
+}
+
+func (m *Model) syncAllDraftsFromConfig() {
+	cfg := m.App.Cfg
+	m.SysProxyMode = cfg.SysProxy.Mode
+	m.SysProxyHost = cfg.SysProxy.Host
+	m.SysProxyBypass = strings.Join(cfg.SysProxy.Bypass, "\n")
+	m.SysProxyPACPort = strconv.Itoa(cfg.SysProxy.PACPort)
+	m.SysProxyPACScript = cfg.SysProxy.PACScript
+	m.CoreBinPath = cfg.Core.BinaryPath
+	m.syncedCoreBinPath = cfg.Core.BinaryPath
+	m.CoreController = cfg.Core.ControllerAddr
+	m.CoreSecret = cfg.Core.Secret
+	m.CoreMixedPort = strconv.Itoa(cfg.Core.MixedPort)
+	m.CoreHTTPPort = formatOptionalPort(cfg.Core.Explicit.HTTPPort)
+	m.CoreSocksPort = formatOptionalPort(cfg.Core.Explicit.SocksPort)
+	m.CoreRedirPort = formatOptionalPort(cfg.Core.Explicit.RedirPort)
+	m.CoreTProxyPort = formatOptionalPort(cfg.Core.Explicit.TProxyPort)
+	m.CoreBindAddress = cfg.Core.BindAddress
+	m.CoreAuth = strings.Join(cfg.Core.Authentication, "\n")
+	m.CoreDelayURL = cfg.Core.DelayTestURL
+	m.CoreAutoGCMinutes = strconv.Itoa(cfg.Core.AutoGCMinutes)
+	m.CoreAutoRestartMax = strconv.Itoa(cfg.Core.AutoRestartMax)
+	m.ShortcutSysProxy = cfg.Shortcuts.ToggleSysProxy
+	m.ShortcutCycleMode = cfg.Shortcuts.CycleMode
+	m.ShortcutToggleWin = cfg.Shortcuts.ToggleWindow
+	m.WebDAVURL = cfg.WebDAV.URL
+	m.WebDAVDir = cfg.WebDAV.Dir
+	m.WebDAVUsername = cfg.WebDAV.Username
+	m.WebDAVPassword = cfg.WebDAV.Password
+	m.WebDAVIncludeSecrets = cfg.WebDAV.IncludeSecrets
+	m.syncDNSDraft(cfg.DNS)
+	m.syncSnifferDraft(cfg.Sniffer)
+	m.syncTUNDraft(cfg.TUN)
 }
 
 // Lang returns the resolved active display language (LangZH or LangEN).

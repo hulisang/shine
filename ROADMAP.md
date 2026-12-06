@@ -228,4 +228,6 @@
 
 ### 4.4 备份与恢复
 
-- [ ] WebDAV 备份/恢复配置与订阅：明确纳入的文件和敏感字段；验证新安装恢复及错误备份不覆盖可用数据。
+- [x] WebDAV 备份/恢复配置与订阅：明确纳入的文件和敏感字段；验证新安装恢复及错误备份不覆盖可用数据。
+  - [x] **实现与自动化回归（2026-12-06）**：新增 `internal/webdav`（零新增外部依赖的 RFC 4918 WebDAV 客户端与自校验 ZIP 备份引擎）、`internal/state/webdav.go`、设置页「WebDAV 备份与恢复」卡片（带恢复确认弹窗）及说明文档 `docs/WEBDAV.md`。明确纳入 `manifest.json`（逐文件大小与 SHA-256）、`config.json`、`profiles/*.yaml` 与 `overrides/*.yaml`，排除 `cores/`、`work/`、`updates/` 与代理恢复日志；永不导出 `webdav.password`、`core.binary_path` 与 `auto_start`，恢复时保持 `sys_proxy.enabled` 与 `tun.enable` 为关闭；`core.secret` 与 `core.authentication` 默认脱敏并支持显式开关，远端地址强制 HTTPS（仅回环允许 HTTP）。恢复前在内存全量校验清单、SHA-256、路径穿越与 YAML 合法性，通过 `Store.ReplaceBackupState` 加锁原子落盘并在失败时自动回滚。`go vet`、`viva vet`、全量 `go test -count=1 ./...`（含 9 类坏包拒绝与新装恢复回归）及 `-tags vivahead` 检查全绿。
+  - [x] **Windows 沙箱实机验收（2026-12-06，Windows Sandbox `26100` + 本地可信 HTTPS WebDAV + 官方 Mihomo `v1.19.34`）**：实例 A 在真窗口完成连接测试与备份上传，落盘 ZIP 核对仅含清单声明文件且未泄露 `core.secret`、`webdav.password` 或本机路径；新装实例 B 先恢复服务端预埋坏包被明确拒绝且本地 `KeepMeLocal` 订阅与浅色主题零改动，随后确认恢复正常备份后界面即时热切为深色翡翠绿主题、恢复 `OfficeSub` 订阅与 `DebugOv` 覆写、保留本机内核路径与 WebDAV 密码且系统代理/TUN 保持关闭，同时真实 Mihomo 自动热重载并在代理组页展示 `SG-01`（第三方外部 WebDAV 服务商未在本轮实测）。

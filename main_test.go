@@ -7,8 +7,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +19,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1785,9 +1789,19 @@ func TestPhase42AppUpdateUIRejectionAndVerifiedInstallFlow(t *testing.T) {
 	}
 
 	clickControl(t, driver, "应用设置")
-	// Scroll to the bottom of Settings where the App Update card sits.
-	for range 4 {
-		if err := driver.Scroll(gfx.ScrollEvent{X: 600, Y: 400, DeltaY: 450}); err != nil {
+	// Scroll until the App Update card is in view.
+	for range 12 {
+		found := false
+		for _, h := range driver.Snapshot().Hits {
+			if h.Label == "检查更新" && !h.IsLabel {
+				found = true
+				break
+			}
+		}
+		if found {
+			break
+		}
+		if err := driver.Scroll(gfx.ScrollEvent{X: 600, Y: 400, DeltaY: 220}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1836,4 +1850,218 @@ func TestPhase42AppUpdateUIRejectionAndVerifiedInstallFlow(t *testing.T) {
 
 	clickControl(t, driver, "安装并重启")
 	waitFor(func() bool { return quitCalled.Load() && installedPayloadOK.Load() })
+}
+
+func TestPhase44WebDAVBackupRestoreAndBadBackupProtection(t *testing.T) {
+	// In-memory RFC 4918 WebDAV TLS test server.
+	var mu sync.Mutex
+	dirs := map[string]bool{"/dav": true}
+	files := map[string][]byte{}
+	wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("user1:davpass"))
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != wantAuth {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		clean := strings.TrimRight(r.URL.Path, "/")
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case "MKCOL":
+			if dirs[clean] {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			dirs[clean] = true
+			w.WriteHeader(http.StatusCreated)
+		case "PROPFIND":
+			if !dirs[clean] {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			var b strings.Builder
+			b.WriteString(`<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">`)
+			fmt.Fprintf(&b, `<D:response><D:href>%s/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`, clean)
+			if r.Header.Get("Depth") != "0" {
+				for p, data := range files {
+					if strings.HasPrefix(p, clean+"/") {
+						fmt.Fprintf(&b, `<D:response><D:href>%s</D:href><D:propstat><D:prop><D:getcontentlength>%d</D:getcontentlength><D:getlastmodified>%s</D:getlastmodified><D:resourcetype/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`,
+							p, len(data), time.Now().UTC().Format(http.TimeFormat))
+					}
+				}
+			}
+			b.WriteString(`</D:multistatus>`)
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusMultiStatus)
+			_, _ = w.Write([]byte(b.String()))
+		case http.MethodPut:
+			data, _ := io.ReadAll(r.Body)
+			files[clean] = data
+			w.WriteHeader(http.StatusCreated)
+		case http.MethodGet:
+			data, ok := files[clean]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write(data)
+		case http.MethodDelete:
+			delete(files, clean)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer srv.Close()
+
+	scrollUntil := func(t *testing.T, d *app.Driver, name string) {
+		t.Helper()
+		for range 16 {
+			for _, h := range d.Snapshot().Hits {
+				if h.Label == name && !h.IsLabel {
+					return
+				}
+			}
+			if err := d.Scroll(gfx.ScrollEvent{X: 600, Y: 400, DeltaY: 220}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Fatalf("could not scroll to control %q", name)
+	}
+	waitUntil := func(t *testing.T, d *app.Driver, m *shineui.Model, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			m.OnWake()
+			if err := d.Paint(); err != nil {
+				t.Fatal(err)
+			}
+			if cond() {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for WebDAV operation")
+	}
+
+	// 1. Instance A creates a profile + override + custom accent/shortcut and backs up via UI.
+	driverA, modelA, _ := newTestDriver(t)
+	modelA.App.SetWebDAVHTTPClient(srv.Client())
+	if _, err := modelA.App.Store.CreateLocalProfile("OfficeSub", []byte("proxies:\n  - {name: SG-01, type: ss, server: 2.2.2.2, port: 443, cipher: aes-128-gcm, password: p}\nrules:\n  - MATCH,DIRECT\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := modelA.App.Store.CreateOverride("MyOv", []byte("log-level: warning\n"), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := modelA.App.Store.Update(func(c *config.AppConfig) {
+		c.AccentHex = 0x10B981
+		c.Shortcuts.ToggleWindow = "Ctrl+Alt+S"
+		c.Core.Secret = "do-not-leak-by-default"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	modelA.App.Cfg = modelA.App.Store.Config()
+	modelA.WebDAVURL = srv.URL + "/dav"
+	modelA.WebDAVDir = "shine"
+	modelA.WebDAVUsername = "user1"
+	modelA.WebDAVPassword = "davpass"
+
+	clickControl(t, driverA, "应用设置")
+	scrollUntil(t, driverA, "立即备份")
+	clickControl(t, driverA, "立即备份")
+	waitUntil(t, driverA, modelA, func() bool {
+		return !modelA.App.WebDAV.Busy && len(modelA.App.WebDAV.Backups) == 1
+	})
+	goodBackupName := modelA.App.WebDAV.Backups[0].Name
+
+	// Plant a corrupted backup archive alongside the valid backup on WebDAV.
+	mu.Lock()
+	files["/dav/shine/shine-backup-corrupt.zip"] = []byte("not-a-valid-zip-archive")
+	mu.Unlock()
+
+	// 2. Fresh Instance B has its own local profile & binary path; bad backup must NOT overwrite it.
+	driverB, modelB, _ := newTestDriver(t)
+	modelB.App.SetWebDAVHTTPClient(srv.Client())
+	if _, err := modelB.App.Store.CreateLocalProfile("KeepMe", []byte("rules:\n  - MATCH,DIRECT\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := modelB.App.Store.Update(func(c *config.AppConfig) {
+		c.Core.BinaryPath = `C:\local-b\mihomo.exe`
+		c.WebDAV = config.WebDAVConfig{
+			URL:      srv.URL + "/dav",
+			Dir:      "shine",
+			Username: "user1",
+			Password: "davpass",
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	modelB.App.Cfg = modelB.App.Store.Config()
+	modelB.WebDAVURL = srv.URL + "/dav"
+	modelB.WebDAVDir = "shine"
+	modelB.WebDAVUsername = "user1"
+	modelB.WebDAVPassword = "davpass"
+
+	clickControl(t, driverB, "应用设置")
+	scrollUntil(t, driverB, "测试连接")
+	clickControl(t, driverB, "测试连接")
+	waitUntil(t, driverB, modelB, func() bool {
+		return !modelB.App.WebDAV.Busy && len(modelB.App.WebDAV.Backups) == 2
+	})
+
+	// Attempt restoring the corrupted backup via confirmation modal.
+	modelB.WebDAVRestoreTarget = "shine-backup-corrupt.zip"
+	modelB.WebDAVRestoreModal = true
+	if err := driverB.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	clickControl(t, driverB, "确认恢复")
+	waitUntil(t, driverB, modelB, func() bool {
+		return !modelB.App.WebDAV.Busy && modelB.App.WebDAV.LastError != ""
+	})
+	if got := modelB.App.Store.Config().Profiles; len(got) != 1 || got[0].Name != "KeepMe" {
+		t.Fatalf("corrupted backup altered existing profiles: %+v", got)
+	}
+
+	// Now restore the valid backup via confirmation modal and verify live sync + local preservation.
+	modelB.WebDAVRestoreTarget = goodBackupName
+	modelB.WebDAVRestoreModal = true
+	if err := driverB.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	clickControl(t, driverB, "确认恢复")
+	waitUntil(t, driverB, modelB, func() bool {
+		return !modelB.App.WebDAV.Busy && modelB.App.WebDAV.RestoreSeq == 1
+	})
+	restored := modelB.App.Store.Config()
+	if len(restored.Profiles) != 1 || restored.Profiles[0].Name != "OfficeSub" {
+		t.Fatalf("expected restored OfficeSub profile, got %+v", restored.Profiles)
+	}
+	if len(restored.Overrides) != 1 || restored.Overrides[0].Name != "MyOv" {
+		t.Fatalf("expected restored MyOv override, got %+v", restored.Overrides)
+	}
+	if restored.AccentHex != 0x10B981 || modelB.ShortcutToggleWin != "Ctrl+Alt+S" {
+		t.Fatalf("restored UI/shortcut drafts did not sync: accent=%#x shortcut=%q", restored.AccentHex, modelB.ShortcutToggleWin)
+	}
+	if restored.Core.BinaryPath != `C:\local-b\mihomo.exe` || restored.WebDAV.Password != "davpass" {
+		t.Fatalf("machine-local binary_path or webdav password lost on restore: bin=%q pwd=%q", restored.Core.BinaryPath, restored.WebDAV.Password)
+	}
+	if restored.Core.Secret != "" {
+		t.Fatalf("core.secret should have been scrubbed by default when IncludeSecrets=false, got %q", restored.Core.Secret)
+	}
+
+	// Verify WebDAV card layout is clean at desktop and compact widths.
+	modelB.Toaster = ui.Toaster{}
+	if err := driverB.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driverB.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driverB.Snapshot()); len(problems) != 0 {
+			t.Errorf("WebDAV card layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
 }

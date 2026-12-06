@@ -67,6 +67,25 @@ type ShortcutSettings struct {
 	ToggleWindow   string `json:"toggle_window,omitempty"`
 }
 
+// WebDAVConfig holds WebDAV remote backup settings.
+// Password is never exported into backup archives.
+type WebDAVConfig struct {
+	URL            string `json:"url,omitempty"`
+	Username       string `json:"username,omitempty"`
+	Password       string `json:"password,omitempty"`
+	Dir            string `json:"dir,omitempty"`
+	IncludeSecrets bool   `json:"include_secrets,omitempty"`
+}
+
+func (w *WebDAVConfig) normalize() {
+	w.URL = strings.TrimSpace(w.URL)
+	w.Username = strings.TrimSpace(w.Username)
+	w.Dir = strings.Trim(strings.TrimSpace(strings.ReplaceAll(w.Dir, `\`, "/")), "/")
+	if w.Dir == "" {
+		w.Dir = "shine"
+	}
+}
+
 // DefaultSiderCards returns the default Sparkle-inspired 2-column sidebar card order.
 func DefaultSiderCards() []PageID {
 	return []PageID{
@@ -655,6 +674,7 @@ type AppConfig struct {
 	DNS              DNSSettings      `json:"dns"`
 	Sniffer          SnifferSettings  `json:"sniffer"`
 	TUN              TUNSettings      `json:"tun"`
+	WebDAV           WebDAVConfig     `json:"webdav,omitempty"`
 }
 
 // UserPatchMap builds the combined Layer 4 sparse patch from explicit Core, DNS, and Sniffer settings.
@@ -801,6 +821,7 @@ func DefaultConfig() AppConfig {
 		DNS:     DefaultDNSSettings(),
 		Sniffer: DefaultSnifferSettings(),
 		TUN:     DefaultTUNSettings(),
+		WebDAV:  WebDAVConfig{Dir: "shine"},
 	}
 }
 
@@ -921,6 +942,7 @@ func (c *AppConfig) normalize() {
 	c.Shortcuts.ToggleSysProxy = strings.TrimSpace(c.Shortcuts.ToggleSysProxy)
 	c.Shortcuts.CycleMode = strings.TrimSpace(c.Shortcuts.CycleMode)
 	c.Shortcuts.ToggleWindow = strings.TrimSpace(c.Shortcuts.ToggleWindow)
+	c.WebDAV.normalize()
 	if c.AccentHex == 0 {
 		c.AccentHex = 0x0EA5E9
 	}
@@ -1157,6 +1179,147 @@ func (s *Store) saveLocked() error {
 		return err
 	}
 	return writeStaged(s.configPath(), data)
+}
+
+// SnapshotForBackup reads a consistent snapshot of AppConfig together with every referenced
+// profile YAML and override YAML under Store's read lock.
+func (s *Store) SnapshotForBackup() (AppConfig, map[string][]byte, map[string][]byte, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	cfg := s.cfg.clone()
+	profiles := make(map[string][]byte, len(cfg.Profiles))
+	for _, p := range cfg.Profiles {
+		if !IsSafeResourceID(p.ID) {
+			return AppConfig{}, nil, nil, fmt.Errorf("invalid profile id %q", p.ID)
+		}
+		data, err := os.ReadFile(s.ProfilePath(p.ID))
+		if err != nil {
+			return AppConfig{}, nil, nil, fmt.Errorf("read profile %s (%s): %w", p.Name, p.ID, err)
+		}
+		profiles[p.ID] = data
+	}
+	overrides := make(map[string][]byte, len(cfg.Overrides))
+	for _, ov := range cfg.Overrides {
+		if !IsSafeResourceID(ov.ID) {
+			return AppConfig{}, nil, nil, fmt.Errorf("invalid override id %q", ov.ID)
+		}
+		data, err := os.ReadFile(s.OverridePath(ov.ID))
+		if err != nil {
+			return AppConfig{}, nil, nil, fmt.Errorf("read override %s (%s): %w", ov.Name, ov.ID, err)
+		}
+		overrides[ov.ID] = data
+	}
+	return cfg, profiles, overrides, nil
+}
+
+// ReplaceBackupState atomically replaces config.json, profiles/*.yaml, and overrides/*.yaml
+// under Store's write lock, rolling back every touched file if any step fails.
+func (s *Store) ReplaceBackupState(nextCfg AppConfig, profiles map[string][]byte, overrides map[string][]byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	prevCfg := s.cfg.clone()
+	prevProfiles, err := snapshotYAMLDir(s.ProfileDir())
+	if err != nil {
+		return fmt.Errorf("snapshot existing profiles: %w", err)
+	}
+	prevOverrides, err := snapshotYAMLDir(s.OverrideDir())
+	if err != nil {
+		return fmt.Errorf("snapshot existing overrides: %w", err)
+	}
+
+	rollback := func() {
+		_ = restoreYAMLDir(s.ProfileDir(), prevProfiles)
+		_ = restoreYAMLDir(s.OverrideDir(), prevOverrides)
+		s.cfg = prevCfg
+		_ = s.saveLocked()
+	}
+
+	if err := restoreYAMLDir(s.ProfileDir(), profiles); err != nil {
+		rollback()
+		return fmt.Errorf("restore profiles: %w", err)
+	}
+	if err := restoreYAMLDir(s.OverrideDir(), overrides); err != nil {
+		rollback()
+		return fmt.Errorf("restore overrides: %w", err)
+	}
+
+	normalized := nextCfg.clone()
+	normalized.normalize()
+	s.cfg = normalized
+	if err := s.saveLocked(); err != nil {
+		rollback()
+		return fmt.Errorf("save restored config: %w", err)
+	}
+	return nil
+}
+
+// IsSafeResourceID checks that a profile or override ID is a plain filename stem with no path separators.
+func IsSafeResourceID(id string) bool {
+	if id == "" || id == "." || id == ".." {
+		return false
+	}
+	for _, r := range id {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func snapshotYAMLDir(dir string) (map[string][]byte, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string][]byte{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]byte, len(entries))
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".yaml") {
+			continue
+		}
+		id := strings.TrimSuffix(e.Name(), ".yaml")
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		out[id] = data
+	}
+	return out, nil
+}
+
+func restoreYAMLDir(dir string, files map[string][]byte) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for id, data := range files {
+		if !IsSafeResourceID(id) {
+			return fmt.Errorf("invalid yaml resource id %q", id)
+		}
+		if err := writeStaged(filepath.Join(dir, id+".yaml"), data); err != nil {
+			return err
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".yaml") {
+			continue
+		}
+		id := strings.TrimSuffix(e.Name(), ".yaml")
+		if _, keep := files[id]; !keep {
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // NewID generates a compact random identifier for profiles.
