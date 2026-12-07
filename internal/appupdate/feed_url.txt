@@ -1,4 +1,2 @@
 # HTTPS URL of the signed Viva update feed (latest.json).
-# Example for GitHub Releases:
-#   https://github.com/<owner>/<repo>/releases/latest/download/latest.json
-# Release CI stamps this automatically from GITHUB_REPOSITORY when left empty.
+https://github.com/hulisang/shine/releases/latest/download/latest.json

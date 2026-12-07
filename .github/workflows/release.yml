@@ -135,6 +135,7 @@ jobs:
           mkdir -p release-mac
           ARCH=arm64 FORMAT=zip,dmg OUT=release-mac bash ./scripts/package-macos.sh
           ARCH=amd64 FORMAT=zip,dmg OUT=release-mac bash ./scripts/package-macos.sh
+          rm -rf release-mac/*.app
           ls -la release-mac
 
       - name: Upload macOS artifacts
@@ -210,7 +211,7 @@ jobs:
             -notes "https://github.com/${{ github.repository }}/releases/tag/${TAG}" \
             -channel stable \
             -valid-for 2160h
-          (cd release-all && sha256sum * > SHA256SUMS.txt)
+          (cd release-all && sha256sum -- * > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt .)
           ls -la release-all
 
       - name: Publish GitHub Release

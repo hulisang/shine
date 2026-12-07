@@ -1,5 +1,4 @@
 # Shine Ed25519 update feed public keys (one 32-byte standard base64 key per line).
-# Generate a key pair once with:
-#   go tool viva update-keygen -private update.key -public internal/appupdate/public_keys.txt
 # Keep update.key ONLY in GitHub Actions secret VIVA_UPDATE_KEY (never commit it).
 # To rotate keys, add the new public key on a second line before switching VIVA_UPDATE_KEY.
+omsalxn1UQs3b+VvnDbuvPF6OlHoOE9D4cfyOW0/8BM=
