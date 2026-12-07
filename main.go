@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -25,7 +26,8 @@ import (
 
 func init() {
 	// AppKit on macOS requires the native event loop to run on the initial OS thread.
-	if runtime.GOOS == "darwin" {
+	// Skip under go test binaries so the test harness does not hold the main thread while tests run.
+	if runtime.GOOS == "darwin" && (len(os.Args) == 0 || !strings.HasSuffix(os.Args[0], ".test")) {
 		runtime.LockOSThread()
 	}
 }
@@ -88,6 +90,9 @@ func main() {
 			case <-stopSignals:
 			}
 		}()
+
+		// Sync real OS appearance on the native event-loop thread before opening the window.
+		model.SyncSystemAppearance()
 
 		winCfg := buildWindowConfig(model)
 		winCfg.OnCloseRequest = func(allow func()) {

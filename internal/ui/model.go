@@ -181,9 +181,11 @@ type Model struct {
 }
 
 // NewModel builds an initialized Model synced with AppState.
+// System appearance is intentionally deferred until the first paint / RunApplication
+// callback so headless tests on macOS never call AppKit before Driver opens.
 func NewModel(appState *state.AppState) *Model {
 	cfg := appState.Cfg
-	sysAppearance := app.SystemAppearance()
+	sysAppearance := app.AppearanceUnknown
 	m := &Model{
 		App:                  appState,
 		SystemAppearance:     sysAppearance,

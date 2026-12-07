@@ -26,4 +26,4 @@ exec go tool viva package \
   --arch "$ARCH" \
   --format "$FORMAT" \
   --out "$OUT" \
-  "${EXTRA_ARGS[@]}"
+  ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}

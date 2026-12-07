@@ -549,6 +549,7 @@ func TestProfilesHeaderWithLongDataDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := shineui.NewModel(state.New(store, &fakePlatform{}, &app.Invalidator{}))
+	m.SystemLanguages = func() []string { return []string{"zh-CN"} }
 	driver, err := app.NewDriver(buildWindowConfig(m), nil)
 	if err != nil {
 		t.Fatal(err)
