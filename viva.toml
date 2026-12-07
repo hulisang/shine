@@ -20,5 +20,5 @@ category = "public.app-category.utilities"
 [linux]
 category = "Network"
 comment = "Native GPU Mihomo desktop proxy client"
-maintainer = "Shine <30273222260@qq.com>"
+maintainer = "Shine <40879374+hulisang@users.noreply.github.com>"
 keywords = ["proxy", "mihomo", "clash", "network"]
