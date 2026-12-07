@@ -10,6 +10,7 @@
 ![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)
 ![UI](https://img.shields.io/badge/UI-Viva%20GPU-2563EB)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-475569)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E.svg)](LICENSE)
 
 **简体中文** · [English](README_EN.md)
 
@@ -131,3 +132,7 @@ bash ./scripts/package-macos.sh --no-sign
 - [正式发版、签名密钥与 GitHub Actions 指南](docs/RELEASE.md)
 - [WebDAV 备份结构、脱敏策略与恢复机制](docs/WEBDAV.md)
 - [完整开发路线图与验收记录](ROADMAP.md)
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。

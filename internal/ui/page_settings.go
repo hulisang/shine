@@ -281,8 +281,11 @@ func (m *Model) pageSettingsAppUpdateCard(c ui.C) {
 			if upd.Available != nil {
 				av := upd.Available
 				pkgLabel := m.T("便携 ZIP", "Portable ZIP")
-				if av.Asset.Format == update.FormatNSIS {
+				switch av.Asset.Format {
+				case update.FormatNSIS:
 					pkgLabel = m.T("NSIS 安装包", "NSIS Setup")
+				case update.FormatTarGz:
+					pkgLabel = "Linux tar.gz"
 				}
 				shaShort := av.Asset.SHA256
 				if len(shaShort) > 16 {

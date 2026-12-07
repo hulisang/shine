@@ -10,6 +10,7 @@
 ![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)
 ![UI](https://img.shields.io/badge/UI-Viva%20GPU-2563EB)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-475569)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E.svg)](LICENSE)
 
 [简体中文](README.md) · **English**
 
@@ -131,3 +132,7 @@ bash ./scripts/package-macos.sh --no-sign
 - [Release, Signing Keys & GitHub Actions Guide](docs/RELEASE.md)
 - [WebDAV Backup Schema, Redaction & Restore Guide](docs/WEBDAV.md)
 - [Development Roadmap & Verification Log](ROADMAP.md)
+
+## License
+
+Released under the [MIT License](LICENSE).

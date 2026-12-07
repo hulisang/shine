@@ -521,6 +521,21 @@ func DescribeError(err error, langEN bool) string {
 			return "Installer Authenticode signature check failed"
 		}
 		return "安装程序签名校验未通过（已拒绝执行）"
+	case errors.Is(err, update.ErrManagedExternally):
+		if langEN {
+			return "Managed by system package manager (dpkg/rpm); please upgrade via package"
+		}
+		return "当前版本由系统包管理器（dpkg/rpm）安装，请使用新版安装包升级"
+	case errors.Is(err, update.ErrNotWritable):
+		if langEN {
+			return "Install directory is not writable for self-update"
+		}
+		return "安装目录不可写，无法原地自动替换更新"
+	case errors.Is(err, update.ErrUnsupported):
+		if langEN {
+			return "In-place self-update is not supported for this package format"
+		}
+		return "当前运行形态不支持原地自动更新"
 	case errors.Is(err, update.ErrNoAsset):
 		if langEN {
 			return "No matching update package found for this install type"
