@@ -45,3 +45,49 @@ jobs:
           if (-not (Test-Path "dist-smoke\shine-*-windows-amd64.zip")) { throw "Missing portable ZIP" }
           if (-not (Test-Path "dist-smoke\shine-*-windows-amd64-setup.exe")) { throw "Missing NSIS setup" }
           if (-not (Test-Path "dist-smoke\SHA256SUMS.txt")) { throw "Missing SHA256SUMS.txt" }
+
+  linux-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go vet -tags vivadev ./...
+          go tool viva vet
+          go test -count=1 ./...
+
+      - name: Smoke-test Linux tar.gz + deb packaging
+        run: |
+          bash ./scripts/package-linux.sh
+          ls -la build
+
+  macos-check:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go vet -tags vivadev ./...
+          go tool viva vet
+          go test -count=1 ./...
+
+      - name: Smoke-test unsigned macOS app + zip + dmg packaging
+        run: |
+          bash ./scripts/package-macos.sh --no-sign
+          ls -la build

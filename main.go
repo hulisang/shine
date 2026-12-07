@@ -5,8 +5,11 @@ package main
 import (
 	"log"
 	"os"
+	"os/signal"
+	"runtime"
 	"slices"
 	"sync"
+	"syscall"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -19,6 +22,13 @@ import (
 	"shine/internal/sys"
 	shineui "shine/internal/ui"
 )
+
+func init() {
+	// AppKit on macOS requires the native event loop to run on the initial OS thread.
+	if runtime.GOOS == "darwin" {
+		runtime.LockOSThread()
+	}
+}
 
 func main() {
 	if handled, err := mihomo.RunSidecarGuard(os.Args[1:]); handled {
@@ -53,8 +63,10 @@ func main() {
 		var stopAppearance func()
 
 		var quitOnce sync.Once
+		stopSignals := make(chan struct{})
 		quitApp := func() {
 			quitOnce.Do(func() {
+				close(stopSignals)
 				if stopAppearance != nil {
 					stopAppearance()
 					stopAppearance = nil
@@ -64,6 +76,18 @@ func main() {
 			})
 		}
 		appState.SetAppQuitHandler(quitApp)
+
+		// Handle OS termination signals cleanly so sidecar Mihomo, Unix sockets, and system proxy are restored.
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+		go func() {
+			defer signal.Stop(sigCh)
+			select {
+			case <-sigCh:
+				quitApp()
+			case <-stopSignals:
+			}
+		}()
 
 		winCfg := buildWindowConfig(model)
 		winCfg.OnCloseRequest = func(allow func()) {

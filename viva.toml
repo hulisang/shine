@@ -12,3 +12,13 @@ out = "build"
 [windows]
 publisher = "Shine"
 scope = "user"
+
+[mac]
+min_system = "12.0"
+category = "public.app-category.utilities"
+
+[linux]
+category = "Network"
+comment = "Native GPU Mihomo desktop proxy client"
+maintainer = "Shine <30273222260@qq.com>"
+keywords = ["proxy", "mihomo", "clash", "network"]
