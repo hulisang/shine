@@ -49,20 +49,22 @@ func BuildThemeEx(mode config.ThemeMode, sys app.Appearance, accentHex uint32, b
 
 	if !ResolveThemeDark(mode, sys) {
 		t := gfx.LightTheme()
-		t.Background = gfx.RGB24(0xF4F6FA)
+		t.Background = gfx.RGB24(0xF6F7F9)
 		t.Card = gfx.RGB24(0xFFFFFF)
 		t.CardElevated = gfx.RGB24(0xFFFFFF)
-		t.Border = gfx.RGB24(0xE2E8F0)
-		t.Hover = gfx.RGB24(0xEEF2F6)
-		t.Muted = gfx.RGB24(0xE8EEF5)
-		t.MutedForeground = gfx.RGB24(0x64748B)
-		t.Foreground = gfx.RGB24(0x0F172A)
-		t.CardForeground = gfx.RGB24(0x0F172A)
+		t.Popover = gfx.RGB24(0xFFFFFF)
+		t.Border = gfx.RGB24(0xE5E7EE)
+		t.Hover = gfx.RGB24(0xEFF1F5)
+		t.Input = gfx.RGB24(0xFFFFFF)
+		t.Muted = gfx.RGB24(0xECEEF3)
+		t.MutedForeground = gfx.RGB24(0x6B7280)
+		t.Foreground = gfx.RGB24(0x111318)
+		t.CardForeground = gfx.RGB24(0x111318)
 		t.Primary = accent
 		t.PrimaryForeground = gfx.RGB24(0xFFFFFF)
-		t.Ring = accent.WithAlpha(0.45)
-		t.Selection = accent.WithAlpha(0.18)
-		t.SelectionForeground = gfx.RGB24(0x0F172A)
+		t.Ring = accent.WithAlpha(0.38)
+		t.Selection = accent.WithAlpha(0.14)
+		t.SelectionForeground = gfx.RGB24(0x111318)
 		t.Success = gfx.RGB24(0x16A34A)
 		t.Danger = gfx.RGB24(0xDC2626)
 		if backdropActive {
@@ -79,33 +81,33 @@ func BuildThemeEx(mode config.ThemeMode, sys app.Appearance, accentHex uint32, b
 		return t
 	}
 
-	// Default: Sparkle-inspired refined Dark Theme.
+	// Default: refined neutral charcoal Dark Theme (low-noise hairline borders, calm luminance steps).
 	t := gfx.DarkTheme()
-	t.Background = gfx.RGB24(0x0F1117)
-	t.Card = gfx.RGB24(0x171B24)
-	t.CardElevated = gfx.RGB24(0x1E2330)
-	t.Popover = gfx.RGB24(0x1C212E)
-	t.Border = gfx.RGB24(0x272D3D)
-	t.Hover = gfx.RGB24(0x222838)
-	t.Input = gfx.RGB24(0x131720)
-	t.Muted = gfx.RGB24(0x1E2432)
-	t.MutedForeground = gfx.RGB24(0x8B95A8)
-	t.Foreground = gfx.RGB24(0xF1F5F9)
-	t.CardForeground = gfx.RGB24(0xF1F5F9)
+	t.Background = gfx.RGB24(0x0D0F12)
+	t.Card = gfx.RGB24(0x14171D)
+	t.CardElevated = gfx.RGB24(0x1A1E26)
+	t.Popover = gfx.RGB24(0x181B22)
+	t.Border = gfx.RGB24(0x232730)
+	t.Hover = gfx.RGB24(0x1C2029)
+	t.Input = gfx.RGB24(0x101318)
+	t.Muted = gfx.RGB24(0x1A1E27)
+	t.MutedForeground = gfx.RGB24(0x808899)
+	t.Foreground = gfx.RGB24(0xEDF0F5)
+	t.CardForeground = gfx.RGB24(0xEDF0F5)
 	t.Primary = accent
 	t.PrimaryForeground = gfx.RGB24(0xFFFFFF)
-	t.Ring = accent.WithAlpha(0.55)
-	t.Selection = accent.WithAlpha(0.24)
+	t.Ring = accent.WithAlpha(0.45)
+	t.Selection = accent.WithAlpha(0.20)
 	t.SelectionForeground = gfx.RGB24(0xFFFFFF)
-	t.Success = gfx.RGB24(0x22C55E)
-	t.Danger = gfx.RGB24(0xEF4444)
+	t.Success = gfx.RGB24(0x10B981)
+	t.Danger = gfx.RGB24(0xF87171)
 	if backdropActive {
 		t.Background = t.Background.WithAlpha(0.72)
 		t.Card = t.Card.WithAlpha(0.84)
 	}
 	t.Chart = [5]gfx.Color{
 		accent,              // Download
-		gfx.RGB24(0x22C55E), // Upload
+		gfx.RGB24(0x10B981), // Upload
 		gfx.RGB24(0xA78BFA),
 		gfx.RGB24(0xFBBF24),
 		gfx.RGB24(0xFB7185),

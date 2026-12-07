@@ -53,7 +53,7 @@ func (m *Model) View(c ui.C) {
 		ui.Divider(c)
 		ui.Row(c).Grow(1).FillWidth().Children(func() {
 			m.sidebar(c)
-			ui.Column(c).Width(1).FillHeight().Background(theme.Border)
+			ui.Column(c).Width(1).FillHeight().Background(theme.Border.WithAlpha(0.75))
 			m.mainContent(c)
 		})
 		if !m.EditModalOpen && !m.ScheduleModalOpen && !m.OverrideRenameModalOpen && !m.ProfileOverridesModalOpen && !m.WebDAVRestoreModal {
@@ -172,15 +172,15 @@ func (m *Model) titlebar(c ui.C) {
 		PadSides(0, padR, 0, padL).
 		Gap(10).
 		Items(ui.Center).
-		Background(theme.Card).
+		Background(theme.Card.Mix(theme.Background, 0.55)).
 		MovesWindow().
 		Children(func() {
 			// Brand icon + title
-			ui.Row(c).Size(24, 24).Radius(6).Background(theme.Primary).Center().Children(func() {
-				ui.Icon(c, IconSparkle).Size(14, 14).Color(theme.PrimaryForeground)
+			ui.Row(c).Size(22, 22).Radius(6).Background(theme.Primary).Center().Children(func() {
+				ui.Icon(c, IconSparkle).Size(13, 13).Color(theme.PrimaryForeground)
 			})
 			ui.Text(c, "Shine").FontSize(14).Bold()
-			ui.Text(c, "Mihomo").FontSize(11).Muted().
+			ui.Text(c, "Mihomo").FontSize(10).Muted().
 				PadSides(2, 6, 2, 6).Radius(4).Background(theme.Muted)
 
 			ui.Spacer(c)
@@ -196,14 +196,14 @@ func (m *Model) titlebar(c ui.C) {
 				statusColor = gfx.RGB24(0xF59E0B)
 			}
 			ui.Row(c).Gap(6).Items(ui.Center).
-				PadSides(4, 10, 4, 8).Radius(12).Background(theme.Muted).
+				PadSides(3, 10, 3, 8).Radius(12).Background(theme.Card).Border(1, theme.Border.WithAlpha(0.75)).
 				Children(func() {
-					ui.Row(c).Size(7, 7).Radius(4).Background(statusColor)
+					ui.Row(c).Size(6, 6).Radius(3).Background(statusColor)
 					verText := m.coreStateText(m.App.CoreStatus.State)
 					if m.App.CoreStatus.Version != "" {
 						verText = m.App.CoreStatus.Version
 					}
-					ui.Text(c, verText).FontSize(11).Color(theme.Foreground)
+					ui.Text(c, verText).FontSize(11).Color(theme.Foreground).Mono()
 				})
 
 			// Quick theme toggle
@@ -222,7 +222,7 @@ func (m *Model) titlebar(c ui.C) {
 func (m *Model) sidebar(c ui.C) {
 	theme := c.Theme()
 
-	ui.Column(c).Width(284).FillHeight().Pad(12).Gap(10).Background(theme.Background).Children(func() {
+	ui.Column(c).Width(284).FillHeight().Pad(12).Gap(10).Background(theme.Card.Mix(theme.Background, 0.65)).Children(func() {
 		// Sparkle's iconic Outbound Mode Switcher (Rule / Global / Direct)
 		curMode := m.App.EffectiveCoreMode()
 		if ui.Choice(c, &curMode, outboundModeValues, m.outboundModeLabel).FillWidth().Changed() {
@@ -276,24 +276,24 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 	m.siderCardIDs[hitID] = id
 
 	bg := theme.Card
-	borderCol := theme.Border
+	borderCol := theme.Border.WithAlpha(0.72)
 	titleCol := theme.CardForeground
 	subCol := theme.MutedForeground
 	iconBg := theme.Muted
-	iconCol := theme.Foreground
+	iconCol := theme.MutedForeground
 
 	if active {
-		bg = theme.Primary.Mix(theme.Card, 0.84)
-		borderCol = theme.Primary
-		iconBg = theme.Primary
-		iconCol = theme.PrimaryForeground
+		bg = theme.Primary.Mix(theme.Card, 0.90)
+		borderCol = theme.Primary.WithAlpha(0.55)
+		iconBg = theme.Primary.WithAlpha(0.16)
+		iconCol = theme.Primary
 	} else if accentOn {
-		iconBg = theme.Primary.WithAlpha(0.18)
+		iconBg = theme.Primary.WithAlpha(0.10)
 		iconCol = theme.Primary
 	}
 	if m.SiderDrag.Dragging() && m.SiderDrag.Target() == hitID {
-		borderCol = theme.Primary
-		bg = theme.Primary.Mix(theme.Card, 0.78)
+		borderCol = theme.Primary.WithAlpha(0.7)
+		bg = theme.Primary.Mix(theme.Card, 0.84)
 	}
 
 	card := ui.Column(c.Key("card-"+string(id))).
@@ -302,10 +302,10 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 		Height(78).
 		Pad(8).
 		Gap(2).
-		Radius(12).
+		Radius(10).
 		Background(bg).
 		Border(1, borderCol).
-		Hover(ui.Look{}.Border(theme.Primary.WithAlpha(0.6))).
+		Hover(ui.Look{}.Background(theme.Hover).Border(theme.Border)).
 		Transition().
 		Hit(hitID, title).
 		DragSource(&m.SiderDrag).
@@ -425,8 +425,8 @@ func (m *Model) siderCardInfo(id config.PageID) (title, sub string, icon gfx.Ico
 func (m *Model) trafficSparklineCard(c ui.C) {
 	theme := c.Theme()
 
-	ui.Column(c).FillWidth().Pad(10).Gap(6).Radius(12).
-		Background(theme.Card).Border(1, theme.Border).
+	ui.Column(c).FillWidth().Pad(10).Gap(6).Radius(10).
+		Background(theme.Card).Border(1, theme.Border.WithAlpha(0.72)).
 		Children(func() {
 			ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
 				ui.Text(c, m.T("实时流量", "Traffic")).FontSize(12).Bold()

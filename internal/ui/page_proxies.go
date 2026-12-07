@@ -103,8 +103,8 @@ func (m *Model) proxyGroupCard(c ui.C, grp state.ProxyGroupView, areaWidth float
 		return
 	}
 
-	ui.Column(c.Key("grp-"+grp.Name)).FillWidth().Pad(12).Gap(10).Radius(12).
-		Background(theme.Card).Border(1, theme.Border).
+	ui.Column(c.Key("grp-"+grp.Name)).FillWidth().Pad(12).Gap(10).Radius(10).
+		Background(theme.Card).Border(1, theme.Border.WithAlpha(0.80)).
 		Children(func() {
 			// Group header row
 			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
@@ -117,10 +117,10 @@ func (m *Model) proxyGroupCard(c ui.C, grp state.ProxyGroupView, areaWidth float
 				}
 				ui.Text(c, grp.Name).FontSize(14).Bold()
 				ui.Text(c, grp.Type).FontSize(11).Muted().
-					PadSides(2, 7, 2, 7).Radius(6).Background(theme.Muted)
+					PadSides(2, 7, 2, 7).Radius(5).Background(theme.Muted)
 				if grp.Now != "" {
 					ui.Text(c, grp.Now).FontSize(11).Color(theme.Primary).
-						PadSides(2, 8, 2, 8).Radius(6).Background(theme.Primary.WithAlpha(0.14)).Ellipsis()
+						PadSides(2, 8, 2, 8).Radius(5).Background(theme.Primary.WithAlpha(0.12)).Ellipsis()
 				}
 				ui.Spacer(c)
 				ui.Text(c, fmt.Sprintf("%d", len(members))).FontSize(11).Muted()
@@ -225,15 +225,15 @@ func (m *Model) proxyNodeCard(c ui.C, grp state.ProxyGroupView, node mihomo.Prox
 		delayText = fmt.Sprintf("%d ms", delay)
 	}
 
-	bg := theme.Background
-	borderCol := theme.Border
+	bg := theme.Background.Mix(theme.Card, 0.40)
+	borderCol := theme.Border.WithAlpha(0.72)
 	if selected {
-		bg = theme.Primary.Mix(theme.Card, 0.85)
-		borderCol = theme.Primary
+		bg = theme.Primary.Mix(theme.Card, 0.90)
+		borderCol = theme.Primary.WithAlpha(0.60)
 	}
 	if located {
-		bg = theme.Primary.Mix(theme.Card, 0.72)
-		borderCol = theme.Primary
+		bg = theme.Primary.Mix(theme.Card, 0.80)
+		borderCol = theme.Primary.WithAlpha(0.85)
 	}
 
 	nodeKey := grp.Name + "/" + node.Name
@@ -243,10 +243,10 @@ func (m *Model) proxyNodeCard(c ui.C, grp state.ProxyGroupView, node mihomo.Prox
 		PadSides(8, 8, 8, 10).
 		Gap(6).
 		Items(ui.Center).
-		Radius(10).
+		Radius(8).
 		Background(bg).
 		Border(1, borderCol).
-		Hover(ui.Look{}.Border(theme.Primary.WithAlpha(0.75))).
+		Hover(ui.Look{}.Background(theme.Hover.WithAlpha(0.55)).Border(theme.Primary.WithAlpha(0.45))).
 		Transition().
 		Children(func() {
 			selectArea = ui.Column(c.Key("node-body-"+nodeKey)).
@@ -259,8 +259,8 @@ func (m *Model) proxyNodeCard(c ui.C, grp state.ProxyGroupView, node mihomo.Prox
 					ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
 						ui.Text(c, node.Type).FontSize(10).Muted().Ellipsis()
 						if node.UDP {
-							ui.Text(c, "UDP").FontSize(9).Color(theme.Primary).
-								PadSides(1, 4, 1, 4).Radius(4).Background(theme.Primary.WithAlpha(0.12))
+							ui.Text(c, "UDP").FontSize(9).Muted().
+								PadSides(1, 5, 1, 5).Radius(4).Background(theme.Muted)
 						}
 						ui.Spacer(c)
 						if testing {
