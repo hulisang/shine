@@ -11,6 +11,8 @@
 ![UI](https://img.shields.io/badge/UI-Viva%20GPU-2563EB)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-475569)
 
+**简体中文** · [English](README_EN.md)
+
 [功能特性](#功能特性) · [界面预览](#界面预览) · [平台支持](#平台支持与验证状态) · [架构概览](#架构概览) · [开发与构建](#开发与构建) · [相关文档](#相关文档)
 
 </div>
