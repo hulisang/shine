@@ -6,6 +6,7 @@
 
 **原生 GPU 渲染的 Mihomo 桌面代理客户端 — 基于 Go 与 Viva，零 WebView、零 Electron**
 
+[![Release](https://img.shields.io/github/v/release/hulisang/shine?label=Release&color=2563EB)](https://github.com/hulisang/shine/releases/latest)
 [![CI](https://github.com/hulisang/shine/actions/workflows/ci.yml/badge.svg)](https://github.com/hulisang/shine/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)
 ![UI](https://img.shields.io/badge/UI-Viva%20GPU-2563EB)
@@ -14,9 +15,21 @@
 
 **简体中文** · [English](README_EN.md)
 
-[功能特性](#功能特性) · [界面预览](#界面预览) · [平台支持](#平台支持与验证状态) · [架构概览](#架构概览) · [开发与构建](#开发与构建) · [相关文档](#相关文档)
+[下载安装](#下载安装) · [功能特性](#功能特性) · [界面预览](#界面预览) · [平台支持](#平台支持与验证状态) · [架构概览](#架构概览) · [开发与构建](#开发与构建)
 
 </div>
+
+---
+
+## 下载安装
+
+前往 [**GitHub Releases（最新版）**](https://github.com/hulisang/shine/releases/latest) 下载对应平台安装包（所有产物均附带 `SHA256SUMS.txt` 与 Ed25519 签名更新清单 `latest.json`）：
+
+- **Windows (`amd64`)**：推荐安装版 `*-windows-amd64-setup.exe`（NSIS，无管理员需求、内置 GeoData），或解压即用的便携版 `*-windows-amd64.zip`。
+- **Linux (`amd64`)**：Debian / Ubuntu 使用 `*_amd64.deb`，其他发行版或需要原地自动更新使用 `*-linux-amd64.tar.gz`。
+- **macOS (`arm64` / `amd64`)**：下载对应架构的 `*-darwin-*.dmg`（当前构建尚未经过 Apple Developer ID 签名与公证，首次打开需在系统设置中放行）。
+
+安装后可在「应用设置 → 应用更新」中通过 Ed25519 签名验证在线检查并升级新版本。
 
 ---
 

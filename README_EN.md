@@ -6,6 +6,7 @@
 
 **A native GPU-rendered Mihomo desktop proxy client built with Go and Viva — zero WebView, zero Electron**
 
+[![Release](https://img.shields.io/github/v/release/hulisang/shine?label=Release&color=2563EB)](https://github.com/hulisang/shine/releases/latest)
 [![CI](https://github.com/hulisang/shine/actions/workflows/ci.yml/badge.svg)](https://github.com/hulisang/shine/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)
 ![UI](https://img.shields.io/badge/UI-Viva%20GPU-2563EB)
@@ -14,9 +15,21 @@
 
 [简体中文](README.md) · **English**
 
-[Features](#features) · [Preview](#preview) · [Platform Support](#platform-support--verification-status) · [Architecture](#architecture) · [Development & Packaging](#development--packaging) · [Documentation](#documentation)
+[Download](#download) · [Features](#features) · [Preview](#preview) · [Platform Support](#platform-support--verification-status) · [Architecture](#architecture) · [Development](#development--packaging)
 
 </div>
+
+---
+
+## Download
+
+Grab the latest builds from [**GitHub Releases**](https://github.com/hulisang/shine/releases/latest) (all releases include `SHA256SUMS.txt` and an Ed25519-signed `latest.json` update feed):
+
+- **Windows (`amd64`)**: `*-windows-amd64-setup.exe` (per-user NSIS installer with bundled GeoData) or portable `*-windows-amd64.zip`.
+- **Linux (`amd64`)**: `*_amd64.deb` for Debian/Ubuntu, or portable `*-linux-amd64.tar.gz` (supports in-place self-updates).
+- **macOS (`arm64` / `amd64`)**: `*-darwin-*.dmg` for Apple Silicon or Intel (current builds are unsigned/unnotarized; Gatekeeper requires manual approval on first launch).
+
+Once installed, open **Settings → App Update** to check and apply Ed25519-verified upgrades in place.
 
 ---
 
