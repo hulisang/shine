@@ -18,12 +18,16 @@ esac
 
 FORMAT="${FORMAT:-app,zip,dmg}"
 OUT="${OUT:-build}"
+APP_OUT="$OUT"
+case "$APP_OUT" in
+  *.app) mkdir -p "$(dirname -- "$APP_OUT")" ;;
+  *) mkdir -p "$APP_OUT"; APP_OUT="${APP_OUT%/}/Shine.app" ;;
+esac
 EXTRA_ARGS=("$@")
 
-mkdir -p "$OUT"
 exec go tool viva package \
   --target darwin \
   --arch "$ARCH" \
   --format "$FORMAT" \
-  --out "$OUT" \
+  --out "$APP_OUT" \
   ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
