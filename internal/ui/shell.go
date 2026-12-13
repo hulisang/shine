@@ -45,38 +45,38 @@ func (m *Model) coreStateText(st mihomo.CoreState) string {
 }
 
 // View renders the entire Shine application window (Sparkle-inspired 2-column layout).
-func (m *Model) View(c ui.C) {
-	theme := c.Theme()
+func (m *Model) View() {
+	theme := ui.PageTheme()
 
-	ui.Column(c).Fill().Background(theme.Background).Children(func() {
-		m.titlebar(c)
-		ui.Divider(c)
-		ui.Row(c).Grow(1).FillWidth().Children(func() {
-			m.sidebar(c)
-			ui.Column(c).Width(1).FillHeight().Background(theme.Border.WithAlpha(0.75))
-			m.mainContent(c)
+	ui.Column().Fill().Background(theme.Background).Children(func() {
+		m.titlebar()
+		ui.Divider()
+		ui.Row().Grow(1).FillWidth().Children(func() {
+			m.sidebar()
+			ui.Column().Width(1).FillHeight().Background(theme.Border.WithAlpha(0.75))
+			m.mainContent()
 		})
 		if !m.EditModalOpen && !m.ScheduleModalOpen && !m.OverrideRenameModalOpen && !m.ProfileOverridesModalOpen && !m.WebDAVRestoreModal {
-			m.paintToasts(c, components.ToastQueueLimit)
+			m.paintToasts(components.ToastQueueLimit)
 		}
 	})
 
-	m.profileEditModal(c)
-	m.profileScheduleModal(c)
-	m.profileOverridesModal(c)
-	m.overrideRenameModal(c)
-	m.webdavRestoreModal(c)
-	m.connectionDetailDrawer(c)
+	m.profileEditModal()
+	m.profileScheduleModal()
+	m.profileOverridesModal()
+	m.overrideRenameModal()
+	m.webdavRestoreModal()
+	m.connectionDetailDrawer()
 }
 
 // paintToasts keeps Viva's timing and deduplication, but declares regular layout
 // rows rather than painting a stack over the page and its popups.
-func (m *Model) paintToasts(c ui.C, limit int) {
+func (m *Model) paintToasts(limit int) {
 	t := &m.Toaster
 	if t.Len() == 0 {
 		return
 	}
-	canvas, theme := c.Canvas(), c.Theme()
+	canvas, theme := ui.Canvas(), ui.PageTheme()
 	now := time.Unix(0, 0).Add(canvas.Now())
 	// These identities are only used by this toaster's private lifetime queue.
 	t.SetScope(gfx.Item(1).Scope())
@@ -100,7 +100,7 @@ func (m *Model) paintToasts(c ui.C, limit int) {
 		}
 	}
 	var held bool
-	notices := ui.Row(c).Gap(8)
+	notices := ui.Row().Gap(8)
 	height := float32(40)
 	if limit == 1 {
 		// The dialog footer shares its single line with Cancel and Save.
@@ -122,32 +122,34 @@ func (m *Model) paintToasts(c ui.C, limit int) {
 			case ui.ToastError:
 				color = theme.Danger
 			}
-			rowID := ui.ID(c.Key(fmt.Sprintf("toast-hit-%d", id)))
-			row := ui.Row(c.KeyInt(int(id))).Grow(1).Basis(0).Height(height).Radius(6).
+			ui.Key(fmt.Sprintf("toast-hit-%d", id))
+			rowID := ui.ID()
+			ui.KeyInt(int(id))
+			row := ui.Row().Grow(1).Basis(0).Height(height).Radius(6).
 				PadX(8).Gap(8).Items(ui.Center).Background(theme.Popover).Border(1, theme.Border).
 				Hit(rowID, title).TabStop(false)
 			if description != "" {
 				row.Tooltip(description)
 			}
 			row.Children(func() {
-				ui.Row(c).Size(3, 16).Radius(2).Background(color)
+				ui.Row().Size(3, 16).Radius(2).Background(color)
 				if limit == 1 || description == "" {
 					message := title
 					if description != "" {
 						message += " · " + description
 					}
-					ui.Text(c, message).Grow(1).Basis(0).FontSize(11).Bold().Ellipsis()
+					ui.Text(message).Grow(1).Basis(0).FontSize(11).Bold().Ellipsis()
 				} else {
-					ui.Column(c).Grow(1).Basis(0).Children(func() {
-						ui.Text(c, title).FontSize(11).Bold().Ellipsis()
-						ui.Text(c, description).FontSize(11).Muted().Ellipsis()
+					ui.Column().Grow(1).Basis(0).Children(func() {
+						ui.Text(title).FontSize(11).Bold().Ellipsis()
+						ui.Text(description).FontSize(11).Muted().Ellipsis()
 					})
 				}
-				closeButton := ui.Button(c, "关闭通知").Ghost().XSmall().Icon(IconClose).IconOnly()
+				closeButton := ui.Button("关闭通知").Ghost().XSmall().Icon(IconClose).IconOnly()
 				closeID := closeButton.N().ID
 				held = held || canvas.Hovered() == rowID || canvas.Hovered() == closeID || canvas.Focused() == closeID
 				if closeButton.Clicked() {
-					c.After(func() { t.Close(id) })
+					ui.After(func() { t.Close(id) })
 				}
 			})
 		}
@@ -162,13 +164,13 @@ func (m *Model) paintToasts(c ui.C, limit int) {
 	}
 }
 
-func (m *Model) titlebar(c ui.C) {
-	theme := c.Theme()
-	lead, trail := c.TitlebarInsets()
+func (m *Model) titlebar() {
+	theme := ui.PageTheme()
+	lead, trail := ui.TitlebarInsets()
 	padL := max(lead+12, float32(14))
 	padR := max(trail+12, float32(14))
 
-	ui.Row(c).Height(40).FillWidth().
+	ui.Row().Height(40).FillWidth().
 		PadSides(0, padR, 0, padL).
 		Gap(10).
 		Items(ui.Center).
@@ -176,14 +178,14 @@ func (m *Model) titlebar(c ui.C) {
 		MovesWindow().
 		Children(func() {
 			// Brand icon + title
-			ui.Row(c).Size(22, 22).Radius(6).Background(theme.Primary).Center().Children(func() {
-				ui.Icon(c, IconSparkle).Size(13, 13).Color(theme.PrimaryForeground)
+			ui.Row().Size(22, 22).Radius(6).Background(theme.Primary).Center().Children(func() {
+				ui.Icon(IconSparkle).Size(13, 13).Color(theme.PrimaryForeground)
 			})
-			ui.Text(c, "Shine").FontSize(14).Bold()
-			ui.Text(c, "Mihomo").FontSize(10).Muted().
+			ui.Text("Shine").FontSize(14).Bold()
+			ui.Text("Mihomo").FontSize(10).Muted().
 				PadSides(2, 6, 2, 6).Radius(4).Background(theme.Muted)
 
-			ui.Spacer(c)
+			ui.Spacer()
 
 			// Core status pill
 			statusColor := theme.MutedForeground
@@ -195,15 +197,15 @@ func (m *Model) titlebar(c ui.C) {
 			case mihomo.StateStarting, mihomo.StateStopping:
 				statusColor = gfx.RGB24(0xF59E0B)
 			}
-			ui.Row(c).Gap(6).Items(ui.Center).
+			ui.Row().Gap(6).Items(ui.Center).
 				PadSides(3, 10, 3, 8).Radius(12).Background(theme.Card).Border(1, theme.Border.WithAlpha(0.75)).
 				Children(func() {
-					ui.Row(c).Size(6, 6).Radius(3).Background(statusColor)
+					ui.Row().Size(6, 6).Radius(3).Background(statusColor)
 					verText := m.coreStateText(m.App.CoreStatus.State)
 					if m.App.CoreStatus.Version != "" {
 						verText = m.App.CoreStatus.Version
 					}
-					ui.Text(c, verText).FontSize(11).Color(theme.Foreground).Mono()
+					ui.Text(verText).FontSize(11).Color(theme.Foreground).Mono()
 				})
 
 			// Quick theme toggle
@@ -213,40 +215,41 @@ func (m *Model) titlebar(c ui.C) {
 				themeIcon = IconMoon
 				themeLabel = m.T("切换深色主题", "Switch to Dark Theme")
 			}
-			if ui.Button(c, themeLabel).Ghost().XSmall().Icon(themeIcon).IconOnly().Clicked() {
+			if ui.Button(themeLabel).Ghost().XSmall().Icon(themeIcon).IconOnly().Clicked() {
 				m.ToggleDarkLight()
 			}
 		})
 }
 
-func (m *Model) sidebar(c ui.C) {
-	theme := c.Theme()
+func (m *Model) sidebar() {
+	theme := ui.PageTheme()
 
-	ui.Column(c).Width(284).FillHeight().Pad(12).Gap(10).Background(theme.Card.Mix(theme.Background, 0.65)).Children(func() {
+	ui.Column().Width(284).FillHeight().Pad(12).Gap(10).Background(theme.Card.Mix(theme.Background, 0.65)).Children(func() {
 		// Sparkle's iconic Outbound Mode Switcher (Rule / Global / Direct)
 		curMode := m.App.EffectiveCoreMode()
-		if ui.Choice(c, &curMode, outboundModeValues, m.outboundModeLabel).FillWidth().Changed() {
+		if ui.Choice(&curMode, outboundModeValues, m.outboundModeLabel).FillWidth().Changed() {
 			m.App.SetOutboundMode(curMode)
 		}
 
 		// Scrollable 2-column Sparkle feature card grid (drag cards to reorder)
 		clear(m.siderCardIDs)
-		ui.Scroll(c).Grow(1).FillWidth().Gap(6).Scrollbars().Children(func() {
+		ui.Scroll().Grow(1).FillWidth().Gap(6).Scrollbars().Children(func() {
 			order := m.App.Cfg.VisibleSiderCards()
 			for i := 0; i < len(order); i += 2 {
 				rowKey := fmt.Sprintf("sider-row-%d", i)
-				ui.Row(c.Key(rowKey)).FillWidth().Gap(6).Children(func() {
-					m.siderCard(c, order[i])
+				ui.Key(rowKey)
+				ui.Row().FillWidth().Gap(6).Children(func() {
+					m.siderCard(order[i])
 					if i+1 < len(order) {
-						m.siderCard(c, order[i+1])
+						m.siderCard(order[i+1])
 					} else {
-						ui.Spacer(c)
+						ui.Spacer()
 					}
 				})
 			}
 
 			// Sparkle-style Live Traffic Sparkline Card
-			m.trafficSparklineCard(c)
+			m.trafficSparklineCard()
 		})
 	})
 }
@@ -268,11 +271,12 @@ func (m *Model) handleSiderDrop(source, target gfx.ID) {
 	})
 }
 
-func (m *Model) siderCard(c ui.C, id config.PageID) {
-	theme := c.Theme()
+func (m *Model) siderCard(id config.PageID) {
+	theme := ui.PageTheme()
 	active := m.Page == id
 	title, sub, icon, accentOn := m.siderCardInfo(id)
-	hitID := ui.ID(c.Key("hit-" + string(id)))
+	ui.Key("hit-" + string(id))
+	hitID := ui.ID()
 	m.siderCardIDs[hitID] = id
 
 	bg := theme.Card
@@ -296,7 +300,8 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 		bg = theme.Primary.Mix(theme.Card, 0.84)
 	}
 
-	card := ui.Column(c.Key("card-"+string(id))).
+	ui.Key("card-" + string(id))
+	card := ui.Column().
 		Grow(1).
 		Basis(0).
 		Height(78).
@@ -311,19 +316,19 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 		DragSource(&m.SiderDrag).
 		DropTarget(&m.SiderDrag, m.acceptSiderDrop, m.handleSiderDrop).
 		Children(func() {
-			ui.Row(c).FillWidth().Height(24).Items(ui.Center).Children(func() {
-				ui.Row(c).Size(24, 24).Radius(6).Background(iconBg).Center().Children(func() {
-					ui.Icon(c, icon).Size(13, 13).Color(iconCol)
+			ui.Row().FillWidth().Height(24).Items(ui.Center).Children(func() {
+				ui.Row().Size(24, 24).Radius(6).Background(iconBg).Center().Children(func() {
+					ui.Icon(icon).Size(13, 13).Color(iconCol)
 				})
-				ui.Spacer(c)
+				ui.Spacer()
 				if id == config.PageSysProxy {
 					enabled := m.App.Cfg.SysProxy.Enabled
-					if ui.Switch(c, &enabled, "").Small().Label(m.T("切换系统代理", "Toggle System Proxy")).Changed() {
+					if ui.Switch(&enabled, "").Small().Label(m.T("切换系统代理", "Toggle System Proxy")).Changed() {
 						m.App.ToggleSysProxy()
 					}
 				} else if id == config.PageTUN {
 					enabled := m.App.Cfg.TUN.Enable
-					if ui.Switch(c, &enabled, "").Small().Label(m.T("切换虚拟网卡", "Toggle TUN")).Changed() {
+					if ui.Switch(&enabled, "").Small().Label(m.T("切换虚拟网卡", "Toggle TUN")).Changed() {
 						m.TUNEnable = enabled
 						m.App.SetTUNEnabled(enabled)
 					}
@@ -334,23 +339,23 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 					} else if m.App.CoreStatus.State == mihomo.StateError {
 						dotCol = theme.Danger
 					}
-					ui.Row(c).Size(8, 8).Radius(4).Background(dotCol)
+					ui.Row().Size(8, 8).Radius(4).Background(dotCol)
 				}
 			})
 
-			ui.Spacer(c)
-			ui.Text(c, title).FontSize(13).Bold().Color(titleCol).Ellipsis()
-			ui.Text(c, sub).FontSize(11).Color(subCol).Ellipsis()
+			ui.Spacer()
+			ui.Text(title).FontSize(13).Bold().Color(titleCol).Ellipsis()
+			ui.Text(sub).FontSize(11).Color(subCol).Ellipsis()
 		})
 
 	if card.Clicked() {
 		m.Page = id
 	}
 	if id != config.PageSettings {
-		ui.ContextMenu(c, card, func(items *ui.MenuItems) {
+		ui.ContextMenu(card, func(items *ui.MenuItems) {
 			if items.Item(m.T("隐藏卡片", "Hide Card")).Clicked() {
 				cardID := id
-				c.After(func() {
+				ui.After(func() {
 					if m.updateConfig(m.T("保存侧边栏设置失败", "Failed to save sidebar settings"), func(cfg *config.AppConfig) {
 						cfg.SetSiderCardHidden(cardID, true)
 					}) && m.Page == cardID {
@@ -359,7 +364,7 @@ func (m *Model) siderCard(c ui.C, id config.PageID) {
 				})
 			}
 			if items.Item(m.T("自定义侧边栏...", "Customize Sidebar...")).Clicked() {
-				c.After(func() { m.Page = config.PageSettings })
+				ui.After(func() { m.Page = config.PageSettings })
 			}
 		})
 	}
@@ -422,76 +427,76 @@ func (m *Model) siderCardInfo(id config.PageID) (title, sub string, icon gfx.Ico
 	}
 }
 
-func (m *Model) trafficSparklineCard(c ui.C) {
-	theme := c.Theme()
+func (m *Model) trafficSparklineCard() {
+	theme := ui.PageTheme()
 
-	ui.Column(c).FillWidth().Pad(10).Gap(6).Radius(10).
+	ui.Column().FillWidth().Pad(10).Gap(6).Radius(10).
 		Background(theme.Card).Border(1, theme.Border.WithAlpha(0.72)).
 		Children(func() {
-			ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
-				ui.Text(c, m.T("实时流量", "Traffic")).FontSize(12).Bold()
-				ui.Spacer(c)
-				ui.Text(c, "↓ "+state.FormatSpeed(m.App.TrafficDown)).FontSize(11).Color(theme.Chart[0]).Mono()
+			ui.Row().FillWidth().Items(ui.Center).Children(func() {
+				ui.Text(m.T("实时流量", "Traffic")).FontSize(12).Bold()
+				ui.Spacer()
+				ui.Text("↓ " + state.FormatSpeed(m.App.TrafficDown)).FontSize(11).Color(theme.Chart[0]).Mono()
 			})
-			ui.Row(c).FillWidth().Items(ui.Center).Children(func() {
-				ui.Text(c, m.T("总计 ", "Total ")+state.FormatBytes(m.App.TotalDown+m.App.TotalUp)).FontSize(10).Muted()
-				ui.Spacer(c)
-				ui.Text(c, "↑ "+state.FormatSpeed(m.App.TrafficUp)).FontSize(11).Color(theme.Chart[1]).Mono()
+			ui.Row().FillWidth().Items(ui.Center).Children(func() {
+				ui.Text(m.T("总计 ", "Total ") + state.FormatBytes(m.App.TotalDown+m.App.TotalUp)).FontSize(10).Muted()
+				ui.Spacer()
+				ui.Text("↑ " + state.FormatSpeed(m.App.TrafficUp)).FontSize(11).Color(theme.Chart[1]).Mono()
 			})
-			chart.View(c, m.T("侧边栏流量图", "Sidebar Traffic Chart"), &m.TrafficChart).FillWidth().Height(64)
+			chart.View(m.T("侧边栏流量图", "Sidebar Traffic Chart"), &m.TrafficChart).FillWidth().Height(64)
 		})
 }
 
-func (m *Model) mainContent(c ui.C) {
-	ui.Column(c).Grow(1).Basis(0).FillHeight().Children(func() {
+func (m *Model) mainContent() {
+	ui.Column().Grow(1).Basis(0).FillHeight().Children(func() {
 		switch m.Page {
 		case config.PageProxies:
-			m.pageProxies(c)
+			m.pageProxies()
 		case config.PageProfiles:
-			m.pageProfiles(c)
+			m.pageProfiles()
 		case config.PageOverrides:
-			m.pageOverrides(c)
+			m.pageOverrides()
 		case config.PageConnections:
-			m.pageConnections(c)
+			m.pageConnections()
 		case config.PageRules:
-			m.pageRules(c)
+			m.pageRules()
 		case config.PageResources:
-			m.pageResources(c)
+			m.pageResources()
 		case config.PageLogs:
-			m.pageLogs(c)
+			m.pageLogs()
 		case config.PageSysProxy:
-			m.pageSysProxy(c)
+			m.pageSysProxy()
 		case config.PageTUN:
-			m.pageTUN(c)
+			m.pageTUN()
 		case config.PageMihomo:
-			m.pageMihomo(c)
+			m.pageMihomo()
 		case config.PageDNS:
-			m.pageDNS(c)
+			m.pageDNS()
 		case config.PageSniffer:
-			m.pageSniffer(c)
+			m.pageSniffer()
 		case config.PageSettings:
-			m.pageSettings(c)
+			m.pageSettings()
 		default:
-			m.pageProxies(c)
+			m.pageProxies()
 		}
 	})
 }
 
 // pageHeader renders a consistent Sparkle-style header strip across every right-hand view.
-func pageHeader(c ui.C, title, subtitle string, actions func()) {
-	theme := c.Theme()
-	ui.Row(c).FillWidth().PadSides(14, 18, 12, 18).Gap(10).Items(ui.Center).
+func pageHeader(title, subtitle string, actions func()) {
+	theme := ui.PageTheme()
+	ui.Row().FillWidth().PadSides(14, 18, 12, 18).Gap(10).Items(ui.Center).
 		Background(theme.Background).
 		Children(func() {
-			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(18).Bold()
+			ui.Column().Grow(1).Basis(0).Gap(2).Children(func() {
+				ui.Text(title).FontSize(18).Bold()
 				if subtitle != "" {
-					ui.Text(c, subtitle).FontSize(12).Muted().Ellipsis()
+					ui.Text(subtitle).FontSize(12).Muted().Ellipsis()
 				}
 			})
 			if actions != nil {
-				ui.Row(c).Gap(8).Items(ui.Center).Children(actions)
+				ui.Row().Gap(8).Items(ui.Center).Children(actions)
 			}
 		})
-	ui.Divider(c)
+	ui.Divider()
 }

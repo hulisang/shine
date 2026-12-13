@@ -30,12 +30,6 @@ type LinuxEnvironment struct {
 	RawDesktop    string
 }
 
-// GlobalShortcutsSupported reports Viva's documented global shortcut support on this Linux session:
-// X11 supports system-wide grabs; Wayland returns app.ErrUnsupported (focused shortcuts still work).
-func (e LinuxEnvironment) GlobalShortcutsSupported() bool {
-	return e.DisplayServer == DisplayX11
-}
-
 // DetectLinuxEnvironment inspects standard XDG / display environment variables.
 func DetectLinuxEnvironment(getenv func(string) string) LinuxEnvironment {
 	if getenv == nil {

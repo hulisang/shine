@@ -121,6 +121,17 @@ func TestShortcutManagerApplyConflictsAndTrigger(t *testing.T) {
 	}
 }
 
+func TestGlobalShortcutBackendUnavailable(t *testing.T) {
+	// A Wayland session may lack the GlobalShortcuts portal.
+	mgr := NewShortcutManager(func(app.GlobalShortcut, func()) (func(), error) {
+		return nil, app.ErrUnsupported
+	})
+	statuses := mgr.Apply(config.ShortcutSettings{ToggleWindow: "Ctrl+Alt+S"}, ShortcutHandlers{})
+	if st := statuses[ShortcutActionToggleWindow]; st.Registered || st.Conflict || st.Error == "" {
+		t.Fatalf("expected unsupported shortcut without a conflict, got %+v", st)
+	}
+}
+
 func TestAppStateCycleOutboundModeAndSaveShortcuts(t *testing.T) {
 	store, err := config.OpenStore(t.TempDir())
 	if err != nil {

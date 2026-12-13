@@ -227,24 +227,23 @@ func TestDarwinLaunchAgent(t *testing.T) {
 
 func TestLinuxEnvironmentMatrix(t *testing.T) {
 	cases := []struct {
-		name      string
-		env       map[string]string
-		desktop   LinuxDesktop
-		display   LinuxDisplayServer
-		shortcuts bool
+		name    string
+		env     map[string]string
+		desktop LinuxDesktop
+		display LinuxDisplayServer
 	}{
-		{"GNOME X11", map[string]string{"XDG_CURRENT_DESKTOP": "ubuntu:GNOME", "XDG_SESSION_TYPE": "x11", "DISPLAY": ":0"}, LinuxDesktopGNOME, DisplayX11, true},
-		{"GNOME Wayland", map[string]string{"XDG_CURRENT_DESKTOP": "GNOME", "XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0"}, LinuxDesktopGNOME, DisplayWayland, false},
-		{"KDE X11", map[string]string{"XDG_CURRENT_DESKTOP": "KDE", "DISPLAY": ":0"}, LinuxDesktopKDE, DisplayX11, true},
-		{"KDE Wayland", map[string]string{"XDG_CURRENT_DESKTOP": "KDE", "WAYLAND_DISPLAY": "wayland-0"}, LinuxDesktopKDE, DisplayWayland, false},
-		{"Sway Wayland", map[string]string{"XDG_CURRENT_DESKTOP": "sway", "WAYLAND_DISPLAY": "wayland-1"}, LinuxDesktopOther, DisplayWayland, false},
+		{"GNOME X11", map[string]string{"XDG_CURRENT_DESKTOP": "ubuntu:GNOME", "XDG_SESSION_TYPE": "x11", "DISPLAY": ":0"}, LinuxDesktopGNOME, DisplayX11},
+		{"GNOME Wayland", map[string]string{"XDG_CURRENT_DESKTOP": "GNOME", "XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0"}, LinuxDesktopGNOME, DisplayWayland},
+		{"KDE X11", map[string]string{"XDG_CURRENT_DESKTOP": "KDE", "DISPLAY": ":0"}, LinuxDesktopKDE, DisplayX11},
+		{"KDE Wayland", map[string]string{"XDG_CURRENT_DESKTOP": "KDE", "WAYLAND_DISPLAY": "wayland-0"}, LinuxDesktopKDE, DisplayWayland},
+		{"Sway Wayland", map[string]string{"XDG_CURRENT_DESKTOP": "sway", "WAYLAND_DISPLAY": "wayland-1"}, LinuxDesktopOther, DisplayWayland},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := DetectLinuxEnvironment(func(k string) string { return tc.env[k] })
-			if got.Desktop != tc.desktop || got.DisplayServer != tc.display || got.GlobalShortcutsSupported() != tc.shortcuts {
-				t.Fatalf("DetectLinuxEnvironment = %+v (shortcuts=%v), want (%s, %s, %v)",
-					got, got.GlobalShortcutsSupported(), tc.desktop, tc.display, tc.shortcuts)
+			if got.Desktop != tc.desktop || got.DisplayServer != tc.display {
+				t.Fatalf("DetectLinuxEnvironment = %+v, want (%s, %s)",
+					got, tc.desktop, tc.display)
 			}
 		})
 	}

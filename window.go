@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/ui/desktop"
 
 	"shine/internal/sys"
 	shineui "shine/internal/ui"
@@ -13,7 +14,6 @@ func buildWindowConfig(m *shineui.Model) app.Config {
 		View:              m.View,
 		Theme:             &m.Theme,
 		FollowSystemTheme: true,
-		Invalidator:       m.App.Inv,
 	})
 
 	winIcon := app.WindowIcon{
@@ -32,6 +32,7 @@ func buildWindowConfig(m *shineui.Model) app.Config {
 		WindowMode:       app.WindowCustomTitlebar,
 		TitlebarHeight:   40,
 		Invalidator:      m.App.Inv,
+		Delivery:         &m.Delivery,
 		OnWake:           m.OnWake,
 		OnFileDrop:       m.OnFileDrop,
 		WindowBackdrop:   m.WindowBackdropStyle,
@@ -48,5 +49,5 @@ func buildWindowConfig(m *shineui.Model) app.Config {
 		},
 	}
 
-	return ui.Configure(page, base)
+	return desktop.Configure(page, base)
 }

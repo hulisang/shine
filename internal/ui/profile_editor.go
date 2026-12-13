@@ -214,8 +214,8 @@ func (m *Model) revealEditorCaret() {
 	m.EditCode.Code.Reveal(m.EditDoc.ByteOffset(m.EditDoc.Caret()))
 }
 
-func (m *Model) paintEditCodeControl(c ui.C) ui.Box {
-	return ui.Control(c, "配置 YAML", &m.editCodeHandlers).Draw(m.drawEditCode)
+func (m *Model) paintEditCodeControl() ui.Box {
+	return ui.Control("配置 YAML", &m.editCodeHandlers).Draw(m.drawEditCode)
 }
 
 func (m *Model) drawEditCode(d *ui.DrawContext) {
@@ -617,7 +617,7 @@ func (m *Model) OnFileDrop(event gfx.FileDropEvent) gfx.EventResult {
 						return
 					}
 					name := strings.TrimSuffix(filepath.Base(file.Name()), filepath.Ext(file.Name()))
-					m.App.Inv.Post(func() {
+					m.postImport(func() {
 						if dropAsOverride {
 							if meta, err := m.App.ImportLocalOverride(name, data, false); err != nil {
 								m.Toaster.Show("导入覆写失败", err.Error(), ui.ToastError)

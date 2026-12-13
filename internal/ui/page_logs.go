@@ -27,41 +27,41 @@ func (m *Model) logFilterLabel(opt string) string {
 	}
 }
 
-func (m *Model) pageLogs(c ui.C) {
-	theme := c.Theme()
+func (m *Model) pageLogs() {
+	theme := ui.PageTheme()
 	subtitle := fmt.Sprintf(m.T("已缓存 %d 条 · 日志等级：%s", "%d buffered · Level: %s"), len(m.App.Logs), logLevelLabel(m.App.EffectiveLogLevel()))
 
-	pageHeader(c, m.T("实时日志", "Logs"), subtitle, func() {
+	pageHeader(m.T("实时日志", "Logs"), subtitle, func() {
 		pauseLabel := m.T("暂停", "Pause")
 		if m.App.LogsPaused {
 			pauseLabel = m.T("继续", "Resume")
 		}
-		if ui.Button(c, pauseLabel).Outline().Small().Clicked() {
+		if ui.Button(pauseLabel).Outline().Small().Clicked() {
 			m.App.LogsPaused = !m.App.LogsPaused
 		}
-		if ui.Button(c, m.T("清空", "Clear")).DestructiveOutline().Small().Clicked() {
+		if ui.Button(m.T("清空", "Clear")).DestructiveOutline().Small().Clicked() {
 			m.App.Logs = nil
 		}
 	})
 
-	ui.Column(c).Grow(1).FillWidth().Pad(16).Gap(10).Children(func() {
-		ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-			ui.Choice(c, &m.LogLevel, logLevelChoices, m.logFilterLabel)
-			ui.TextField(c, &m.LogSearch, m.T("筛选日志", "Filter logs"), m.T("搜索日志内容...", "Search log messages...")).
+	ui.Column().Grow(1).FillWidth().Pad(16).Gap(10).Children(func() {
+		ui.Row().FillWidth().Gap(10).Items(ui.Center).Children(func() {
+			ui.Choice(&m.LogLevel, logLevelChoices, m.logFilterLabel)
+			ui.TextField(&m.LogSearch, m.T("筛选日志", "Filter logs"), m.T("搜索日志内容...", "Search log messages...")).
 				Icon(IconSearch).Grow(1)
 		})
 
 		filtered := m.filteredLogs()
 		if len(filtered) == 0 {
-			ui.Column(c).Grow(1).FillWidth().Center().Gap(8).Pad(24).Children(func() {
-				ui.Icon(c, IconLogs).Size(28, 28).Color(theme.MutedForeground)
-				ui.Text(c, m.T("暂无日志记录", "No log entries")).FontSize(14).Muted()
+			ui.Column().Grow(1).FillWidth().Center().Gap(8).Pad(24).Children(func() {
+				ui.Icon(IconLogs).Size(28, 28).Color(theme.MutedForeground)
+				ui.Text(m.T("暂无日志记录", "No log entries")).FontSize(14).Muted()
 			})
 			return
 		}
 
-		ui.Column(c).Grow(1).FillWidth().Radius(10).Background(theme.Card).Border(1, theme.Border).Pad(4).Children(func() {
-			ui.List(c, &m.LogList, len(filtered), func(row ui.ListRow) {
+		ui.Column().Grow(1).FillWidth().Radius(10).Background(theme.Card).Border(1, theme.Border).Pad(4).Children(func() {
+			ui.List(&m.LogList, len(filtered), func(row ui.ListRow) {
 				entry := filtered[row.Index]
 				lvl := strings.ToUpper(entry.Type)
 				if lvl == "" {
@@ -73,10 +73,10 @@ func (m *Model) pageLogs(c ui.C) {
 				}
 				col := LogLevelColor(*theme, entry.Type)
 				row.Element.PadSides(4, 8, 4, 8).Gap(8).Items(ui.Center).Children(func() {
-					ui.Text(row.C, ts).FontSize(11).Muted().Mono().Width(64)
-					ui.Text(row.C, lvl).FontSize(10).Bold().Color(col).
+					ui.Text(ts).FontSize(11).Muted().Mono().Width(64)
+					ui.Text(lvl).FontSize(10).Bold().Color(col).
 						PadSides(1, 6, 1, 6).Radius(4).Background(col.WithAlpha(0.14)).Width(58)
-					ui.Text(row.C, entry.Payload).FontSize(12).Mono().Ellipsis().Grow(1)
+					ui.Text(entry.Payload).FontSize(12).Mono().Ellipsis().Grow(1)
 				})
 			}).Label(m.T("Mihomo 日志", "Mihomo Logs")).Grow(1).FillWidth()
 		})

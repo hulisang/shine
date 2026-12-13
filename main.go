@@ -102,7 +102,11 @@ func main() {
 			}
 			allow()
 		}
-		winCfg.OnClosed = quitApp
+		closePage := winCfg.OnClosed
+		winCfg.OnClosed = func() {
+			closePage()
+			quitApp()
+		}
 
 		var openErr error
 		mainWin, openErr = a.OpenWindow(winCfg, new(gfx.Canvas))

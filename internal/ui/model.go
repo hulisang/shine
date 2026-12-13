@@ -24,6 +24,7 @@ import (
 // Model holds all UI-thread view state for the Shine desktop window.
 type Model struct {
 	App              *state.AppState
+	Delivery         app.Delivery
 	Theme            gfx.Theme
 	SystemAppearance app.Appearance
 	BackdropActive   bool
@@ -316,6 +317,12 @@ func parseHostsMap(raw string) map[string]string {
 		return nil
 	}
 	return out
+}
+
+func (m *Model) postImport(apply func()) {
+	if !m.Delivery.Post(apply) {
+		m.App.PushToast("导入失败", "无法将文件发送到窗口，请重试", ui.ToastError)
+	}
 }
 
 // OnWake drains background AppState inbox updates on the window thread before repaint.

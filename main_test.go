@@ -706,6 +706,32 @@ func TestProxiesHideUnavailableExpandCollapseAndLocate(t *testing.T) {
 	}
 }
 
+func TestProfileFileDialogImport(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+	clickControl(t, driver, "订阅管理")
+	path := filepath.Join(t.TempDir(), "dialog-sub.yaml")
+	const yaml = "rules:\n  - MATCH,DIRECT\n"
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.QueueOpenFiles([]string{path}, nil); err != nil {
+		t.Fatal(err)
+	}
+	clickControl(t, driver, "导入文件")
+	if err := driver.Pump(); err != nil {
+		t.Fatal(err)
+	}
+	profiles := m.App.Store.Config().Profiles
+	if len(profiles) != 1 || profiles[0].Name != "dialog-sub" || profiles[0].Type != "local" {
+		t.Fatalf("unexpected imported profiles: %+v", profiles)
+	}
+	got, err := m.App.Store.ReadProfileYAML(profiles[0].ID)
+	if err != nil || got != yaml {
+		t.Fatalf("imported YAML = %q, err = %v", got, err)
+	}
+	controlHit(t, driver, "编辑 dialog-sub")
+}
+
 func TestProfileCodeEditorFindReplaceAndFileDrop(t *testing.T) {
 	driver, m, _ := newTestDriver(t)
 	meta, err := m.App.CreateLocalProfile("EditorTarget")
@@ -1296,8 +1322,8 @@ func TestMihomoCoreOpsPageFieldsAndLayout(t *testing.T) {
 	driver, m, _ := newTestDriver(t)
 	clickControl(t, driver, "内核设置")
 
-	// Scroll down into Ports/Listen/Auth and Core Ops cards.
-	if err := driver.Scroll(gfx.ScrollEvent{X: 600, Y: 400, DeltaY: 600}); err != nil {
+	// Keep the ports/auth heading and save button in the same viewport.
+	if err := driver.Scroll(gfx.ScrollEvent{X: 600, Y: 400, DeltaY: 500}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"端口、监听与认证", "HTTP 端口", "SOCKS 端口", "Redir 端口", "TProxy 端口", "绑定地址", "代理认证凭据（authentication）"} {

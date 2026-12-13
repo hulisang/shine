@@ -35,11 +35,11 @@ func (m *Model) sysProxySummary(proxy state.SysProxyStatus) string {
 	}
 }
 
-func (m *Model) pageSysProxy(c ui.C) {
-	theme := c.Theme()
+func (m *Model) pageSysProxy() {
+	theme := ui.PageTheme()
 	proxy := m.App.SystemProxyStatus()
-	pageHeader(c, m.T("系统代理设置", "System Proxy"), m.sysProxySummary(proxy), func() {
-		if ui.Button(c, m.T("恢复默认", "Reset Defaults")).Outline().Small().Clicked() {
+	pageHeader(m.T("系统代理设置", "System Proxy"), m.sysProxySummary(proxy), func() {
+		if ui.Button(m.T("恢复默认", "Reset Defaults")).Outline().Small().Clicked() {
 			def := config.DefaultBypass()
 			m.SysProxyMode = config.SysProxyModeManual
 			m.SysProxyHost = "127.0.0.1"
@@ -50,75 +50,75 @@ func (m *Model) pageSysProxy(c ui.C) {
 		}
 	})
 
-	ui.Scroll(c).Grow(1).FillWidth().Pad(16).Gap(12).Scrollbars().Children(func() {
+	ui.Scroll().Grow(1).FillWidth().Pad(16).Gap(12).Scrollbars().Children(func() {
 		// Master enable & mode card
-		ui.Column(c).FillWidth().Pad(14).Gap(10).Radius(12).
+		ui.Column().FillWidth().Pad(14).Gap(10).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
-				ui.Row(c).FillWidth().Items(ui.Center).Gap(12).Children(func() {
-					ui.Column(c).Gap(2).Grow(1).Basis(0).Children(func() {
-						ui.Text(c, m.T("开启系统代理", "Enable System Proxy")).FontSize(14).Bold()
-						ui.Wrap(c, m.T("当内置内核就绪时自动接管系统代理；支持手动代理与本地 PAC 脚本模式，关闭或退出时恢复原系统设置。", "Automatically configures system proxy when the core is ready; supports Manual and local PAC modes and restores original settings on disable or exit.")).FontSize(11).Muted().FillWidth()
+				ui.Row().FillWidth().Items(ui.Center).Gap(12).Children(func() {
+					ui.Column().Gap(2).Grow(1).Basis(0).Children(func() {
+						ui.Text(m.T("开启系统代理", "Enable System Proxy")).FontSize(14).Bold()
+						ui.Wrap(m.T("当内置内核就绪时自动接管系统代理；支持手动代理与本地 PAC 脚本模式，关闭或退出时恢复原系统设置。", "Automatically configures system proxy when the core is ready; supports Manual and local PAC modes and restores original settings on disable or exit.")).FontSize(11).Muted().FillWidth()
 					})
 					enabled := m.App.Cfg.SysProxy.Enabled
-					if ui.Switch(c, &enabled, "").Label(m.T("开启系统代理", "Enable System Proxy")).Shrink(0).Changed() {
+					if ui.Switch(&enabled, "").Label(m.T("开启系统代理", "Enable System Proxy")).Shrink(0).Changed() {
 						m.App.ToggleSysProxy()
 					}
 				})
 
-				ui.Row(c).FillWidth().Items(ui.Center).Gap(10).Children(func() {
-					ui.Text(c, m.T("代理模式", "Proxy Mode")).FontSize(13).Width(88).Shrink(0)
-					if ui.Choice(c, &m.SysProxyMode, sysProxyModes, m.sysProxyModeLabel).Shrink(0).Changed() {
+				ui.Row().FillWidth().Items(ui.Center).Gap(10).Children(func() {
+					ui.Text(m.T("代理模式", "Proxy Mode")).FontSize(13).Width(88).Shrink(0)
+					if ui.Choice(&m.SysProxyMode, sysProxyModes, m.sysProxyModeLabel).Shrink(0).Changed() {
 						m.App.SetSysProxyMode(m.SysProxyMode)
 					}
-					ui.Spacer(c)
+					ui.Spacer()
 					if proxy.Mode == config.SysProxyModePAC && proxy.PACURL != "" {
-						ui.Text(c, m.T("PAC 运行中", "PAC Active")).FontSize(11).Bold().Color(theme.Primary).
+						ui.Text(m.T("PAC 运行中", "PAC Active")).FontSize(11).Bold().Color(theme.Primary).
 							PadSides(2, 6, 2, 6).Radius(4).Background(theme.Primary.WithAlpha(0.14)).Shrink(0)
 					}
 				})
 
 				if proxy.Mode == config.SysProxyModePAC && proxy.PACURL != "" {
-					ui.Wrap(c, m.T("本地 PAC 地址：", "Local PAC URL: ")+proxy.PACURL).FontSize(11).Muted().Mono().FillWidth()
+					ui.Wrap(m.T("本地 PAC 地址：", "Local PAC URL: ") + proxy.PACURL).FontSize(11).Muted().Mono().FillWidth()
 				}
 			})
 
 		// Host, bypass & PAC settings card
-		ui.Column(c).FillWidth().Pad(14).Gap(12).Radius(12).
+		ui.Column().FillWidth().Pad(14).Gap(12).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
-				ui.Text(c, m.T("代理地址、绕过与 PAC 配置", "Host, Bypass & PAC")).FontSize(14).Bold()
+				ui.Text(m.T("代理地址、绕过与 PAC 配置", "Host, Bypass & PAC")).FontSize(14).Bold()
 
-				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-					ui.Text(c, m.T("代理主机", "Proxy Host")).FontSize(13).Width(88).Shrink(0)
-					ui.TextField(c, &m.SysProxyHost, m.T("代理主机", "Proxy Host"), "127.0.0.1").Width(180)
-					ui.Text(c, fmt.Sprintf(m.T("当前混合端口：%d", "Mixed port: %d"), m.App.Cfg.Core.MixedPort)).FontSize(12).Muted().Shrink(0)
+				ui.Row().FillWidth().Gap(10).Items(ui.Center).Children(func() {
+					ui.Text(m.T("代理主机", "Proxy Host")).FontSize(13).Width(88).Shrink(0)
+					ui.TextField(&m.SysProxyHost, m.T("代理主机", "Proxy Host"), "127.0.0.1").Width(180)
+					ui.Text(fmt.Sprintf(m.T("当前混合端口：%d", "Mixed port: %d"), m.App.Cfg.Core.MixedPort)).FontSize(12).Muted().Shrink(0)
 				})
 
 				if m.SysProxyMode == config.SysProxyModePAC {
-					ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-						ui.Text(c, m.T("PAC 端口", "PAC Port")).FontSize(13).Width(88).Shrink(0)
-						ui.TextField(c, &m.SysProxyPACPort, m.T("PAC 监听端口", "PAC Listen Port"), m.T("0 = 自动分配", "0 = Auto")).Width(120)
-						ui.Wrap(c, m.T("仅监听 127.0.0.1，填 0 自动分配空闲端口；服务停止时自动恢复系统代理。", "Listens on 127.0.0.1 only. Use 0 to auto-assign a free port.")).FontSize(11).Muted().Grow(1).Basis(0)
+					ui.Row().FillWidth().Gap(10).Items(ui.Center).Children(func() {
+						ui.Text(m.T("PAC 端口", "PAC Port")).FontSize(13).Width(88).Shrink(0)
+						ui.TextField(&m.SysProxyPACPort, m.T("PAC 监听端口", "PAC Listen Port"), m.T("0 = 自动分配", "0 = Auto")).Width(120)
+						ui.Wrap(m.T("仅监听 127.0.0.1，填 0 自动分配空闲端口；服务停止时自动恢复系统代理。", "Listens on 127.0.0.1 only. Use 0 to auto-assign a free port.")).FontSize(11).Muted().Grow(1).Basis(0)
 					})
 				}
 
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, m.T("代理绕过列表（每行一条）", "Bypass List (one per line)")).FontSize(13)
-					ui.TextArea(c, &m.SysProxyBypass, m.T("代理绕过列表", "Proxy Bypass List"), "localhost\n127.*\n<local>").
+				ui.Column().FillWidth().Gap(6).Children(func() {
+					ui.Text(m.T("代理绕过列表（每行一条）", "Bypass List (one per line)")).FontSize(13)
+					ui.TextArea(&m.SysProxyBypass, m.T("代理绕过列表", "Proxy Bypass List"), "localhost\n127.*\n<local>").
 						FillWidth().Height(140)
 				})
 
 				if m.SysProxyMode == config.SysProxyModePAC {
-					ui.Column(c).FillWidth().Gap(6).Children(func() {
-						ui.Text(c, m.T("自定义 PAC 脚本（可选）", "Custom PAC Script (optional)")).FontSize(13)
-						ui.TextArea(c, &m.SysProxyPACScript, m.T("自定义 PAC 脚本", "Custom PAC Script"), m.T("留空将按绕过列表自动生成 FindProxyForURL；支持 %proxy_host% 与 %proxy_port% 占位符", "Leave empty to auto-generate FindProxyForURL from the bypass list; supports %proxy_host% and %proxy_port%.")).
+					ui.Column().FillWidth().Gap(6).Children(func() {
+						ui.Text(m.T("自定义 PAC 脚本（可选）", "Custom PAC Script (optional)")).FontSize(13)
+						ui.TextArea(&m.SysProxyPACScript, m.T("自定义 PAC 脚本", "Custom PAC Script"), m.T("留空将按绕过列表自动生成 FindProxyForURL；支持 %proxy_host% 与 %proxy_port% 占位符", "Leave empty to auto-generate FindProxyForURL from the bypass list; supports %proxy_host% and %proxy_port%.")).
 							FillWidth().Height(120)
 					})
 				}
 
-				ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-					if ui.Button(c, m.T("保存并应用", "Save & Apply")).Clicked() {
+				ui.Row().FillWidth().Justify(ui.End).Gap(8).Children(func() {
+					if ui.Button(m.T("保存并应用", "Save & Apply")).Clicked() {
 						m.saveSysProxyDraft()
 					}
 				})

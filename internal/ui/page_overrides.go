@@ -129,15 +129,15 @@ func (m *Model) refreshOverridePreview(force bool) {
 	}
 }
 
-func (m *Model) pageOverrides(c ui.C) {
+func (m *Model) pageOverrides() {
 	globalActive, profileActive := m.activeOverrideCounts()
 	subtitle := fmt.Sprintf(m.T("共 %d 个覆写 · 全局生效 %d · 当前订阅绑定 %d", "%d overrides · %d global · %d profile"), len(m.App.Cfg.Overrides), globalActive, profileActive)
 
-	pageHeader(c, m.T("覆写", "Overrides"), subtitle, func() {
-		if ui.Button(c, m.T("导入文件", "Import File")).Icon(IconUpload).Outline().Small().Clicked() {
-			c.After(m.openImportOverrideDialog)
+	pageHeader(m.T("覆写", "Overrides"), subtitle, func() {
+		if ui.Button(m.T("导入文件", "Import File")).Icon(IconUpload).Outline().Small().Clicked() {
+			ui.After(m.openImportOverrideDialog)
 		}
-		if ui.Button(c, m.T("新建空白", "New Blank")).Icon(IconPlus).Outline().Small().Clicked() {
+		if ui.Button(m.T("新建空白", "New Blank")).Icon(IconPlus).Outline().Small().Clicked() {
 			name := fmt.Sprintf(m.T("空白覆写 %d", "Override %d"), len(m.App.Cfg.Overrides)+1)
 			meta, err := m.App.CreateLocalOverride(name, nil, false)
 			if err != nil {
@@ -146,44 +146,44 @@ func (m *Model) pageOverrides(c ui.C) {
 				m.Toaster.Show(m.T("已创建覆写", "Override created"), meta.Name, ui.ToastSuccess)
 			}
 		}
-		if ui.Button(c, m.T("重载内核", "Reload Core")).Icon(IconRefresh).Small().Clicked() {
+		if ui.Button(m.T("重载内核", "Reload Core")).Icon(IconRefresh).Small().Clicked() {
 			m.App.ReloadActiveProfileAsync()
 		}
 	})
 
-	ui.Column(c).Grow(1).FillWidth().Pad(16).Gap(12).Children(func() {
-		ui.Row(c).FillWidth().Gap(12).Items(ui.Center).Children(func() {
-			if ui.Choice(c, &m.OverrideTab, overrideTabChoices, m.overrideTabLabel).Changed() {
+	ui.Column().Grow(1).FillWidth().Pad(16).Gap(12).Children(func() {
+		ui.Row().FillWidth().Gap(12).Items(ui.Center).Children(func() {
+			if ui.Choice(&m.OverrideTab, overrideTabChoices, m.overrideTabLabel).Changed() {
 				if m.OverrideTab == "生效配置与差异" {
 					m.refreshOverridePreview(true)
 				}
 			}
-			ui.Text(c, m.profileApplyStatus()).FontSize(11).Muted().Ellipsis().Grow(1).Basis(0)
+			ui.Text(m.profileApplyStatus()).FontSize(11).Muted().Ellipsis().Grow(1).Basis(0)
 		})
 
 		if m.OverrideTab == "生效配置与差异" {
-			m.overrideEffectiveView(c)
+			m.overrideEffectiveView()
 			return
 		}
-		m.overrideListView(c)
+		m.overrideListView()
 	})
 }
 
-func (m *Model) overrideListView(c ui.C) {
-	theme := c.Theme()
+func (m *Model) overrideListView() {
+	theme := ui.PageTheme()
 
 	// Quick remote YAML override import bar
-	ui.Row(c).FillWidth().Pad(12).Gap(12).Radius(12).Items(ui.Center).
+	ui.Row().FillWidth().Pad(12).Gap(12).Radius(12).Items(ui.Center).
 		Background(theme.Card).Border(1, theme.Border).
 		Children(func() {
-			urlField := ui.TextField(c, &m.OverrideURL, "覆写链接", "https://example.com/override.yaml").Grow(2).Basis(0)
-			ui.TextField(c, &m.OverrideName, "覆写名称", "可选名称").Grow(1).Basis(0)
-			ui.Switch(c, &m.OverrideImportGlobal, "全局").Small().Shrink(0)
+			urlField := ui.TextField(&m.OverrideURL, "覆写链接", "https://example.com/override.yaml").Grow(2).Basis(0)
+			ui.TextField(&m.OverrideName, "覆写名称", "可选名称").Grow(1).Basis(0)
+			ui.Switch(&m.OverrideImportGlobal, "全局").Small().Shrink(0)
 			busy := m.App.IsOverrideBusy("__import__")
 			if busy {
-				ui.Spinner(c)
+				ui.Spinner()
 			}
-			importClicked := ui.Button(c, "导入").Icon(IconPlus).Disabled(busy || strings.TrimSpace(m.OverrideURL) == "").Clicked()
+			importClicked := ui.Button("导入").Icon(IconPlus).Disabled(busy || strings.TrimSpace(m.OverrideURL) == "").Clicked()
 			if importClicked || (urlField.Submitted() && strings.TrimSpace(m.OverrideURL) != "") {
 				u := strings.TrimSpace(m.OverrideURL)
 				n := strings.TrimSpace(m.OverrideName)
@@ -195,20 +195,20 @@ func (m *Model) overrideListView(c ui.C) {
 		})
 
 	// Compact Clash Party YAML operator cheatsheet
-	ui.Row(c).FillWidth().PadSides(8, 12, 8, 12).Radius(8).Items(ui.Center).
+	ui.Row().FillWidth().PadSides(8, 12, 8, 12).Radius(8).Items(ui.Center).
 		Background(theme.Muted).
 		Children(func() {
-			ui.Wrap(c, "YAML 合并规则：映射递归合并 · key! 强制覆盖 · +key 列表前置 · key+ 列表追加 · <key> 字面键名 · null 删除非托管键。优先级：订阅 → 全局覆写 → 订阅覆写 → 应用设置 → 托管字段。").
+			ui.Wrap("YAML 合并规则：映射递归合并 · key! 强制覆盖 · +key 列表前置 · key+ 列表追加 · <key> 字面键名 · null 删除非托管键。优先级：订阅 → 全局覆写 → 订阅覆写 → 应用设置 → 托管字段。").
 				FontSize(11).Muted().FillWidth()
 		})
 
 	if len(m.App.Cfg.Overrides) == 0 {
-		ui.Column(c).Grow(1).FillWidth().Center().Gap(10).Pad(32).Children(func() {
-			ui.Row(c).Size(52, 52).Radius(14).Background(theme.Muted).Center().Children(func() {
-				ui.Icon(c, IconOverride).Size(26, 26).Color(theme.Primary)
+		ui.Column().Grow(1).FillWidth().Center().Gap(10).Pad(32).Children(func() {
+			ui.Row().Size(52, 52).Radius(14).Background(theme.Muted).Center().Children(func() {
+				ui.Icon(IconOverride).Size(26, 26).Color(theme.Primary)
 			})
-			ui.Text(c, "暂无覆写配置").FontSize(16).Bold()
-			ui.Paragraph(c, "可在上方粘贴远程 YAML 覆写链接、拖入本地 .yaml 文件，或点击「新建空白」编写覆写规则。", 3).
+			ui.Text("暂无覆写配置").FontSize(16).Bold()
+			ui.Paragraph("可在上方粘贴远程 YAML 覆写链接、拖入本地 .yaml 文件，或点击「新建空白」编写覆写规则。", 3).
 				Muted().TextCenter().MaxWidth(460)
 		})
 		return
@@ -219,9 +219,9 @@ func (m *Model) overrideListView(c ui.C) {
 		overrideByID[ov.ID] = ov
 	}
 
-	ui.Scroll(c).Grow(1).FillWidth().Gap(12).Scrollbars().Children(func() {
+	ui.Scroll().Grow(1).FillWidth().Gap(12).Scrollbars().Children(func() {
 		if len(m.App.Cfg.GlobalOverrides) > 0 {
-			m.overrideOrderCard(c, "全局覆写顺序（从上到下依次应用）", m.App.Cfg.GlobalOverrides, overrideByID, "", nil)
+			m.overrideOrderCard("全局覆写顺序（从上到下依次应用）", m.App.Cfg.GlobalOverrides, overrideByID, "", nil)
 		}
 
 		if active, ok := m.App.ActiveProfileMeta(); ok && len(active.Overrides) > 0 {
@@ -229,36 +229,36 @@ func (m *Model) overrideListView(c ui.C) {
 			for _, gid := range m.App.Cfg.GlobalOverrides {
 				globalSet[gid] = true
 			}
-			m.overrideOrderCard(c, "当前订阅覆写顺序 · "+active.Name, active.Overrides, overrideByID, active.ID, globalSet)
+			m.overrideOrderCard("当前订阅覆写顺序 · "+active.Name, active.Overrides, overrideByID, active.ID, globalSet)
 		}
 
-		ui.Grid(c, 290).FillWidth().Gap(10).Children(func() {
+		ui.Grid(290).FillWidth().Gap(10).Children(func() {
 			for _, ov := range m.App.Cfg.Overrides {
-				m.overrideCard(c, ov)
+				m.overrideCard(ov)
 			}
 		})
 	})
 }
 
 func (m *Model) overrideOrderCard(
-	c ui.C,
 	title string,
 	ids []string,
 	byID map[string]config.OverrideMeta,
 	profileID string,
 	globalSet map[string]bool,
 ) {
-	theme := c.Theme()
+	theme := ui.PageTheme()
 	isProfile := profileID != ""
 	keyPrefix := "global-ord-"
 	if isProfile {
 		keyPrefix = "prof-ord-"
 	}
 
-	ui.Column(c.Key(keyPrefix+"card")).FillWidth().Pad(12).Gap(8).Radius(12).
+	ui.Key(keyPrefix + "card")
+	ui.Column().FillWidth().Pad(12).Gap(8).Radius(12).
 		Background(theme.Card).Border(1, theme.Border).
 		Children(func() {
-			ui.Text(c, title).FontSize(13).Bold().Ellipsis().FillWidth()
+			ui.Text(title).FontSize(13).Bold().Ellipsis().FillWidth()
 			for idx, rawID := range ids {
 				id := rawID
 				ov, ok := byID[id]
@@ -270,19 +270,20 @@ func (m *Model) overrideOrderCard(
 				}
 				i := idx
 				last := len(ids) - 1
-				ui.Row(c.Key(keyPrefix+id)).FillWidth().PadSides(6, 10, 6, 10).Gap(8).Radius(8).
+				ui.Key(keyPrefix + id)
+				ui.Row().FillWidth().PadSides(6, 10, 6, 10).Gap(8).Radius(8).
 					Items(ui.Center).Background(theme.Background).Border(1, theme.Border).
 					Children(func() {
-						ui.Text(c, fmt.Sprintf("#%d", i+1)).FontSize(11).Bold().Mono().Color(theme.Primary)
-						ui.Text(c, name).FontSize(12).Bold().Ellipsis().Grow(1).Basis(0)
+						ui.Text(fmt.Sprintf("#%d", i+1)).FontSize(11).Bold().Mono().Color(theme.Primary)
+						ui.Text(name).FontSize(12).Bold().Ellipsis().Grow(1).Basis(0)
 						if !ok {
-							ui.Text(c, "缺失").FontSize(10).Color(theme.Danger).
+							ui.Text("缺失").FontSize(10).Color(theme.Danger).
 								PadSides(2, 6, 2, 6).Radius(5).Background(theme.Muted)
 						} else if !enabled {
-							ui.Text(c, "已禁用").FontSize(10).Muted().
+							ui.Text("已禁用").FontSize(10).Muted().
 								PadSides(2, 6, 2, 6).Radius(5).Background(theme.Muted)
 						} else if isProfile && globalSet[id] {
-							ui.Text(c, "已在全局生效").FontSize(10).Muted().
+							ui.Text("已在全局生效").FontSize(10).Muted().
 								PadSides(2, 6, 2, 6).Radius(5).Background(theme.Muted)
 						}
 
@@ -294,8 +295,8 @@ func (m *Model) overrideOrderCard(
 							downLabel = "订阅下移 " + name
 							removeLabel = "解绑 " + name
 						}
-						if ui.Button(c, upLabel).Outline().XSmall().Icon(IconArrowUp).IconOnly().Disabled(i == 0).Clicked() {
-							c.After(func() {
+						if ui.Button(upLabel).Outline().XSmall().Icon(IconArrowUp).IconOnly().Disabled(i == 0).Clicked() {
+							ui.After(func() {
 								var err error
 								if isProfile {
 									err = m.App.MoveProfileOverride(profileID, id, -1)
@@ -307,8 +308,8 @@ func (m *Model) overrideOrderCard(
 								}
 							})
 						}
-						if ui.Button(c, downLabel).Outline().XSmall().Icon(IconArrowDown).IconOnly().Disabled(i == last).Clicked() {
-							c.After(func() {
+						if ui.Button(downLabel).Outline().XSmall().Icon(IconArrowDown).IconOnly().Disabled(i == last).Clicked() {
+							ui.After(func() {
 								var err error
 								if isProfile {
 									err = m.App.MoveProfileOverride(profileID, id, 1)
@@ -320,8 +321,8 @@ func (m *Model) overrideOrderCard(
 								}
 							})
 						}
-						if ui.Button(c, removeLabel).Ghost().XSmall().Icon(IconClose).IconOnly().Clicked() {
-							c.After(func() {
+						if ui.Button(removeLabel).Ghost().XSmall().Icon(IconClose).IconOnly().Clicked() {
+							ui.After(func() {
 								var err error
 								if isProfile {
 									next := removeStringCopy(ids, id)
@@ -339,8 +340,8 @@ func (m *Model) overrideOrderCard(
 		})
 }
 
-func (m *Model) overrideCard(c ui.C, ov config.OverrideMeta) {
-	theme := c.Theme()
+func (m *Model) overrideCard(ov config.OverrideMeta) {
+	theme := ui.PageTheme()
 	globalIdx := m.globalOverrideIndex(ov.ID)
 	isGlobal := globalIdx >= 0
 	activeProf, hasActiveProf := m.App.ActiveProfileMeta()
@@ -355,27 +356,30 @@ func (m *Model) overrideCard(c ui.C, ov config.OverrideMeta) {
 		borderCol = theme.Primary
 	}
 
-	card := ui.Column(c.Key("ov-"+ov.ID)).Pad(14).Gap(10).Radius(12).
+	ui.Key("ov-hit-" + ov.ID)
+	hitID := ui.ID()
+	ui.Key("ov-" + ov.ID)
+	card := ui.Column().Pad(14).Gap(10).Radius(12).
 		Background(bg).Border(1, borderCol).
-		Hit(ui.ID(c.Key("ov-hit-"+ov.ID)), "覆写 "+ov.Name).
+		Hit(hitID, "覆写 "+ov.Name).
 		Children(func() {
-			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				ui.Text(c, ov.Name).FontSize(14).Bold().Ellipsis().Grow(1).Basis(0)
+			ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(ov.Name).FontSize(14).Bold().Ellipsis().Grow(1).Basis(0)
 				if isGlobal {
-					ui.Text(c, fmt.Sprintf("全局 #%d", globalIdx+1)).FontSize(10).Bold().Color(theme.PrimaryForeground).
+					ui.Text(fmt.Sprintf("全局 #%d", globalIdx+1)).FontSize(10).Bold().Color(theme.PrimaryForeground).
 						PadSides(2, 7, 2, 7).Radius(6).Background(theme.Primary)
 				} else if isBound {
-					ui.Text(c, "订阅绑定").FontSize(10).Bold().Color(theme.Primary).
+					ui.Text("订阅绑定").FontSize(10).Bold().Color(theme.Primary).
 						PadSides(2, 7, 2, 7).Radius(6).Background(theme.Primary.WithAlpha(0.16))
 				} else {
-					ui.Text(c, profileTypeLabel(ov.Type)).FontSize(10).Muted().
+					ui.Text(profileTypeLabel(ov.Type)).FontSize(10).Muted().
 						PadSides(2, 7, 2, 7).Radius(6).Background(theme.Muted)
 				}
 				enabled := ov.Enabled
-				if ui.Switch(c, &enabled, "").Small().Label("启用 " + ov.Name).Changed() {
+				if ui.Switch(&enabled, "").Small().Label("启用 " + ov.Name).Changed() {
 					id := ov.ID
 					next := enabled
-					c.After(func() {
+					ui.After(func() {
 						if err := m.App.SetOverrideEnabled(id, next); err != nil {
 							m.Toaster.Show("切换覆写状态失败", err.Error(), ui.ToastError)
 						}
@@ -391,23 +395,23 @@ func (m *Model) overrideCard(c ui.C, ov config.OverrideMeta) {
 			} else if isBound {
 				metaParts = append(metaParts, "绑定："+activeProf.Name)
 			}
-			ui.Text(c, strings.Join(metaParts, " · ")).FontSize(11).Muted().Ellipsis().FillWidth()
+			ui.Text(strings.Join(metaParts, " · ")).FontSize(11).Muted().Ellipsis().FillWidth()
 
-			ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+			ui.Row().FillWidth().Gap(6).Items(ui.Center).Children(func() {
 				compact := func(button ui.Box, caption string) ui.Box {
 					return button.XSmall().Children(func() {
-						ui.Text(c, caption).FontSize(theme.Metrics.FontSizeS).Weight(gfx.WeightMedium)
+						ui.Text(caption).FontSize(theme.Metrics.FontSizeS).Weight(gfx.WeightMedium)
 					})
 				}
 				globalCaption := "全局"
-				globalBtn := ui.Button(c, "全局 "+ov.Name).Outline()
+				globalBtn := ui.Button("全局 " + ov.Name).Outline()
 				if isGlobal {
 					globalCaption = "取消全局"
-					globalBtn = ui.Button(c, "取消全局 "+ov.Name)
+					globalBtn = ui.Button("取消全局 " + ov.Name)
 				}
 				if compact(globalBtn, globalCaption).Clicked() {
 					id, next := ov.ID, !isGlobal
-					c.After(func() {
+					ui.After(func() {
 						if err := m.App.SetOverrideGlobal(id, next); err != nil {
 							m.Toaster.Show("设置全局覆写失败", err.Error(), ui.ToastError)
 						}
@@ -420,11 +424,11 @@ func (m *Model) overrideCard(c ui.C, ov config.OverrideMeta) {
 						bindCaption = "解绑"
 						bindLabel = "解绑 " + ov.Name
 					}
-					if compact(ui.Button(c, bindLabel).Outline(), bindCaption).Tooltip("绑定到当前订阅：" + activeProf.Name).Clicked() {
+					if compact(ui.Button(bindLabel).Outline(), bindCaption).Tooltip("绑定到当前订阅：" + activeProf.Name).Clicked() {
 						id := ov.ID
 						prof := activeProf
 						bound := isBound
-						c.After(func() {
+						ui.After(func() {
 							var next []string
 							if bound {
 								next = removeStringCopy(prof.Overrides, id)
@@ -438,19 +442,19 @@ func (m *Model) overrideCard(c ui.C, ov config.OverrideMeta) {
 					}
 				}
 				if ov.Type == "remote" && ov.URL != "" {
-					if compact(ui.Button(c, "更新 "+ov.Name).Outline(), "更新").Disabled(busy).Clicked() {
+					if compact(ui.Button("更新 "+ov.Name).Outline(), "更新").Disabled(busy).Clicked() {
 						u, name, id := ov.URL, ov.Name, ov.ID
-						c.After(func() { m.App.DownloadOverrideAsync(u, name, id, isGlobal) })
+						ui.After(func() { m.App.DownloadOverrideAsync(u, name, id, isGlobal) })
 					}
 				}
-				if compact(ui.Button(c, "编辑 "+ov.Name).Outline(), "编辑").Clicked() {
+				if compact(ui.Button("编辑 "+ov.Name).Outline(), "编辑").Clicked() {
 					id, name := ov.ID, ov.Name
-					c.After(func() { m.openOverrideEditorByID(id, name) })
+					ui.After(func() { m.openOverrideEditorByID(id, name) })
 				}
-				ui.Spacer(c)
-				if ui.Button(c, "删除 "+ov.Name).DestructiveOutline().XSmall().Icon(IconTrash).IconOnly().Clicked() {
+				ui.Spacer()
+				if ui.Button("删除 " + ov.Name).DestructiveOutline().XSmall().Icon(IconTrash).IconOnly().Clicked() {
 					id, name := ov.ID, ov.Name
-					c.After(func() {
+					ui.After(func() {
 						if err := m.App.DeleteOverride(id); err != nil {
 							m.Toaster.Show("删除覆写失败", err.Error(), ui.ToastError)
 							return
@@ -462,13 +466,13 @@ func (m *Model) overrideCard(c ui.C, ov config.OverrideMeta) {
 		})
 
 	item := ov
-	ui.ContextMenu(c, card, func(items *ui.MenuItems) {
+	ui.ContextMenu(card, func(items *ui.MenuItems) {
 		toggleText := "启用"
 		if item.Enabled {
 			toggleText = "禁用"
 		}
 		if items.Item(toggleText).Clicked() {
-			c.After(func() {
+			ui.After(func() {
 				if err := m.App.SetOverrideEnabled(item.ID, !item.Enabled); err != nil {
 					m.Toaster.Show("切换覆写状态失败", err.Error(), ui.ToastError)
 				}
@@ -479,7 +483,7 @@ func (m *Model) overrideCard(c ui.C, ov config.OverrideMeta) {
 			globalMenuText = "取消全局覆写"
 		}
 		if items.Item(globalMenuText).Clicked() {
-			c.After(func() {
+			ui.After(func() {
 				if err := m.App.SetOverrideGlobal(item.ID, !isGlobal); err != nil {
 					m.Toaster.Show("设置全局覆写失败", err.Error(), ui.ToastError)
 				}
@@ -493,7 +497,7 @@ func (m *Model) overrideCard(c ui.C, ov config.OverrideMeta) {
 			if items.Item(bindMenuText).Clicked() {
 				prof := activeProf
 				bound := isBound
-				c.After(func() {
+				ui.After(func() {
 					var next []string
 					if bound {
 						next = removeStringCopy(prof.Overrides, item.ID)
@@ -509,10 +513,10 @@ func (m *Model) overrideCard(c ui.C, ov config.OverrideMeta) {
 		items.Separator()
 		if item.Type == "remote" && item.URL != "" {
 			if items.Item("立即更新").Clicked() {
-				c.After(func() { m.App.DownloadOverrideAsync(item.URL, item.Name, item.ID, isGlobal) })
+				ui.After(func() { m.App.DownloadOverrideAsync(item.URL, item.Name, item.ID, isGlobal) })
 			}
 			if items.Item("复制覆写链接").Clicked() {
-				c.After(func() {
+				ui.After(func() {
 					if err := app.SetClipboardText(item.URL); err != nil {
 						m.Toaster.Show("复制失败", err.Error(), ui.ToastError)
 					} else {
@@ -523,21 +527,21 @@ func (m *Model) overrideCard(c ui.C, ov config.OverrideMeta) {
 			items.Separator()
 		}
 		if items.Item("编辑 YAML").Clicked() {
-			c.After(func() { m.openOverrideEditorByID(item.ID, item.Name) })
+			ui.After(func() { m.openOverrideEditorByID(item.ID, item.Name) })
 		}
 		if items.Item("重命名...").Clicked() {
-			c.After(func() {
+			ui.After(func() {
 				m.OverrideRenameID = item.ID
 				m.OverrideRenameName = item.Name
 				m.OverrideRenameModalOpen = true
 			})
 		}
 		if items.Item("导出 / 另存为...").Clicked() {
-			c.After(func() { m.exportOverrideYAML(item) })
+			ui.After(func() { m.exportOverrideYAML(item) })
 		}
 		items.Separator()
 		if items.Item("删除").Clicked() {
-			c.After(func() {
+			ui.After(func() {
 				if err := m.App.DeleteOverride(item.ID); err != nil {
 					m.Toaster.Show("删除覆写失败", err.Error(), ui.ToastError)
 					return
@@ -548,34 +552,34 @@ func (m *Model) overrideCard(c ui.C, ov config.OverrideMeta) {
 	})
 }
 
-func (m *Model) overrideEffectiveView(c ui.C) {
-	theme := c.Theme()
+func (m *Model) overrideEffectiveView() {
+	theme := ui.PageTheme()
 	m.refreshOverridePreview(false)
 
 	// Layer summary + controls bar
-	ui.Column(c).FillWidth().Pad(12).Gap(8).Radius(12).
+	ui.Column().FillWidth().Pad(12).Gap(8).Radius(12).
 		Background(theme.Card).Border(1, theme.Border).
 		Children(func() {
-			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				if ui.Switch(c, &m.OverrideMaskSecrets, "遮盖凭据").Small().Changed() {
+			ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				if ui.Switch(&m.OverrideMaskSecrets, "遮盖凭据").Small().Changed() {
 					m.refreshOverridePreview(true)
 				}
-				if ui.Choice(c, &m.OverrideDiffLayout, overrideLayoutChoices, nil).Changed() {
+				if ui.Choice(&m.OverrideDiffLayout, overrideLayoutChoices, nil).Changed() {
 					m.refreshOverridePreview(false)
 				}
-				ui.Spacer(c)
+				ui.Spacer()
 				if m.OverridePreviewErr == "" {
 					stats := m.OverrideDiff.Snapshot.Result.Stats
 					badgeText := "无差异"
 					if stats.Added > 0 || stats.Removed > 0 {
 						badgeText = fmt.Sprintf("+%d / -%d 行", stats.Added, stats.Removed)
 					}
-					ui.Text(c, badgeText).FontSize(11).Mono().Muted().
+					ui.Text(badgeText).FontSize(11).Mono().Muted().
 						PadSides(3, 8, 3, 8).Radius(6).Background(theme.Muted)
 				}
-				if ui.Button(c, "复制生效配置").Outline().XSmall().Disabled(m.OverridePreviewErr != "" || m.OverridePreview.EffectiveYAML == "").Clicked() {
+				if ui.Button("复制生效配置").Outline().XSmall().Disabled(m.OverridePreviewErr != "" || m.OverridePreview.EffectiveYAML == "").Clicked() {
 					txt := m.OverridePreview.EffectiveYAML
-					c.After(func() {
+					ui.After(func() {
 						if err := app.SetClipboardText(txt); err != nil {
 							m.Toaster.Show("复制失败", err.Error(), ui.ToastError)
 						} else {
@@ -587,26 +591,26 @@ func (m *Model) overrideEffectiveView(c ui.C) {
 						}
 					})
 				}
-				if ui.Button(c, "刷新预览").Outline().XSmall().Clicked() {
+				if ui.Button("刷新预览").Outline().XSmall().Clicked() {
 					m.refreshOverridePreview(true)
 				}
 			})
 
 			chainText := m.effectiveChainSummary()
-			ui.Text(c, chainText).FontSize(11).Muted().Ellipsis().FillWidth()
+			ui.Text(chainText).FontSize(11).Muted().Ellipsis().FillWidth()
 		})
 
 	if m.OverridePreviewErr != "" {
-		ui.Column(c).FillWidth().Pad(14).Gap(6).Radius(12).
+		ui.Column().FillWidth().Pad(14).Gap(6).Radius(12).
 			Background(theme.Card).Border(1, theme.Danger).
 			Children(func() {
-				ui.Text(c, "无法生成生效配置").FontSize(13).Bold().Color(theme.Danger)
-				ui.Wrap(c, m.OverridePreviewErr).FontSize(12).Muted().FillWidth()
+				ui.Text("无法生成生效配置").FontSize(13).Bold().Color(theme.Danger)
+				ui.Wrap(m.OverridePreviewErr).FontSize(12).Muted().FillWidth()
 			})
 		return
 	}
 
-	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+	ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
 		leftTitle := "左侧：基础订阅（" + m.OverridePreview.BaseName + "）"
 		rightTitle := "右侧：实际送给内核的生效配置"
 		if m.OverridePreview.Masked {
@@ -615,15 +619,15 @@ func (m *Model) overrideEffectiveView(c ui.C) {
 			rightTitle += "（明文）"
 		}
 		if m.OverrideDiffLayout == "统一" {
-			ui.Text(c, leftTitle+" → "+rightTitle).FontSize(11).Muted().Ellipsis().FillWidth()
+			ui.Text(leftTitle + " → " + rightTitle).FontSize(11).Muted().Ellipsis().FillWidth()
 		} else {
-			ui.Text(c, leftTitle).FontSize(11).Muted().Ellipsis().Grow(1).Basis(0)
-			ui.Text(c, rightTitle).FontSize(11).Muted().Ellipsis().Grow(1).Basis(0)
+			ui.Text(leftTitle).FontSize(11).Muted().Ellipsis().Grow(1).Basis(0)
+			ui.Text(rightTitle).FontSize(11).Muted().Ellipsis().Grow(1).Basis(0)
 		}
 	})
 
-	ui.Column(c).Grow(1).FillWidth().Radius(10).Border(1, theme.Border).Clip().Children(func() {
-		codeeditor.DiffView(c, "生效配置差异", &m.OverrideDiff).Fill()
+	ui.Column().Grow(1).FillWidth().Radius(10).Border(1, theme.Border).Clip().Children(func() {
+		codeeditor.DiffView("生效配置差异", &m.OverrideDiff).Fill()
 	})
 }
 
@@ -685,7 +689,7 @@ func (m *Model) openImportOverrideDialog() {
 					return
 				}
 				name := strings.TrimSuffix(filepath.Base(file.Name()), filepath.Ext(file.Name()))
-				m.App.Inv.Post(func() {
+				m.postImport(func() {
 					meta, importErr := m.App.ImportLocalOverride(name, data, false)
 					if importErr != nil {
 						m.Toaster.Show("导入覆写失败", importErr.Error(), ui.ToastError)
@@ -753,32 +757,32 @@ func (m *Model) exportOverrideYAML(ov config.OverrideMeta) {
 	}
 }
 
-func (m *Model) overrideRenameModal(c ui.C) {
+func (m *Model) overrideRenameModal() {
 	if !m.OverrideRenameModalOpen {
 		return
 	}
-	ui.Modal(c, &m.OverrideRenameModalOpen, "重命名覆写", ui.ModalSpec{
+	ui.Modal(&m.OverrideRenameModalOpen, "重命名覆写", ui.ModalSpec{
 		Description: "修改覆写显示名称，不会影响已绑定的订阅或排序。",
 		Width:       420,
 	}, func() {
-		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-			ui.Text(c, "覆写名称").FontSize(13).Width(84)
-			ui.TextField(c, &m.OverrideRenameName, "覆写名称", "我的覆写").Grow(1)
+		ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
+			ui.Text("覆写名称").FontSize(13).Width(84)
+			ui.TextField(&m.OverrideRenameName, "覆写名称", "我的覆写").Grow(1)
 		})
 	}, func() {
-		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Justify(ui.End).Children(func() {
-			m.paintToasts(c, 1)
-			if ui.Button(c, "取消").Outline().Clicked() {
+		ui.Row().FillWidth().Gap(8).Items(ui.Center).Justify(ui.End).Children(func() {
+			m.paintToasts(1)
+			if ui.Button("取消").Outline().Clicked() {
 				m.OverrideRenameModalOpen = false
 			}
-			if ui.Button(c, "保存名称").Clicked() {
+			if ui.Button("保存名称").Clicked() {
 				name := strings.TrimSpace(m.OverrideRenameName)
 				if name == "" {
-					c.After(func() { m.Toaster.Show("名称无效", "覆写名称不能为空。", ui.ToastError) })
+					ui.After(func() { m.Toaster.Show("名称无效", "覆写名称不能为空。", ui.ToastError) })
 					return
 				}
 				if err := m.App.RenameOverride(m.OverrideRenameID, name); err != nil {
-					c.After(func() { m.Toaster.Show("重命名失败", err.Error(), ui.ToastError) })
+					ui.After(func() { m.Toaster.Show("重命名失败", err.Error(), ui.ToastError) })
 					return
 				}
 				m.OverrideRenameModalOpen = false
@@ -788,11 +792,11 @@ func (m *Model) overrideRenameModal(c ui.C) {
 	})
 }
 
-func (m *Model) profileOverridesModal(c ui.C) {
+func (m *Model) profileOverridesModal() {
 	if !m.ProfileOverridesModalOpen {
 		return
 	}
-	theme := c.Theme()
+	theme := ui.PageTheme()
 	var target config.ProfileMeta
 	found := false
 	for _, p := range m.App.Cfg.Profiles {
@@ -816,22 +820,22 @@ func (m *Model) profileOverridesModal(c ui.C) {
 		globalSet[gid] = true
 	}
 
-	ui.Modal(c, &m.ProfileOverridesModalOpen, "订阅覆写绑定", ui.ModalSpec{
+	ui.Modal(&m.ProfileOverridesModalOpen, "订阅覆写绑定", ui.ModalSpec{
 		Description: "勾选并排序绑定到此订阅的 YAML 覆写，按从上到下的顺序在全局覆写之后应用。",
 		Width:       560,
 	}, func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			ui.Text(c, target.Name).FontSize(13).Bold().Ellipsis().FillWidth()
+		ui.Column().FillWidth().Gap(10).Children(func() {
+			ui.Text(target.Name).FontSize(13).Bold().Ellipsis().FillWidth()
 
 			if len(m.App.Cfg.Overrides) == 0 {
-				ui.Paragraph(c, "当前还没有任何覆写配置。请先前往左侧「覆写」页面新建或导入 YAML 覆写。", 2).
+				ui.Paragraph("当前还没有任何覆写配置。请先前往左侧「覆写」页面新建或导入 YAML 覆写。", 2).
 					Muted().FillWidth()
 				return
 			}
 
 			if len(target.Overrides) > 0 {
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					ui.Text(c, "已绑定顺序（低 → 高）").FontSize(12).Bold()
+				ui.Column().FillWidth().Gap(6).Children(func() {
+					ui.Text("已绑定顺序（低 → 高）").FontSize(12).Bold()
 					for idx, rawID := range target.Overrides {
 						id := rawID
 						ov, ok := overrideByID[id]
@@ -841,31 +845,32 @@ func (m *Model) profileOverridesModal(c ui.C) {
 						}
 						i := idx
 						last := len(target.Overrides) - 1
-						ui.Row(c.Key("modal-prof-ov-"+id)).FillWidth().PadSides(5, 8, 5, 8).Gap(6).Radius(7).
+						ui.Key("modal-prof-ov-" + id)
+						ui.Row().FillWidth().PadSides(5, 8, 5, 8).Gap(6).Radius(7).
 							Items(ui.Center).Background(theme.Background).Border(1, theme.Border).
 							Children(func() {
-								ui.Text(c, fmt.Sprintf("#%d", i+1)).FontSize(11).Bold().Mono().Color(theme.Primary)
-								ui.Text(c, name).FontSize(12).Ellipsis().Grow(1).Basis(0)
+								ui.Text(fmt.Sprintf("#%d", i+1)).FontSize(11).Bold().Mono().Color(theme.Primary)
+								ui.Text(name).FontSize(12).Ellipsis().Grow(1).Basis(0)
 								if globalSet[id] {
-									ui.Text(c, "全局已含").FontSize(10).Muted().
+									ui.Text("全局已含").FontSize(10).Muted().
 										PadSides(2, 6, 2, 6).Radius(5).Background(theme.Muted)
 								}
-								if ui.Button(c, "弹窗上移 "+name).Outline().XSmall().Icon(IconArrowUp).IconOnly().Disabled(i == 0).Clicked() {
-									c.After(func() {
+								if ui.Button("弹窗上移 " + name).Outline().XSmall().Icon(IconArrowUp).IconOnly().Disabled(i == 0).Clicked() {
+									ui.After(func() {
 										if err := m.App.MoveProfileOverride(target.ID, id, -1); err != nil {
 											m.Toaster.Show("调整顺序失败", err.Error(), ui.ToastError)
 										}
 									})
 								}
-								if ui.Button(c, "弹窗下移 "+name).Outline().XSmall().Icon(IconArrowDown).IconOnly().Disabled(i == last).Clicked() {
-									c.After(func() {
+								if ui.Button("弹窗下移 " + name).Outline().XSmall().Icon(IconArrowDown).IconOnly().Disabled(i == last).Clicked() {
+									ui.After(func() {
 										if err := m.App.MoveProfileOverride(target.ID, id, 1); err != nil {
 											m.Toaster.Show("调整顺序失败", err.Error(), ui.ToastError)
 										}
 									})
 								}
-								if ui.Button(c, "弹窗移除 "+name).Ghost().XSmall().Icon(IconClose).IconOnly().Clicked() {
-									c.After(func() {
+								if ui.Button("弹窗移除 " + name).Ghost().XSmall().Icon(IconClose).IconOnly().Clicked() {
+									ui.After(func() {
 										next := removeStringCopy(target.Overrides, id)
 										if err := m.App.SetProfileOverrides(target.ID, next); err != nil {
 											m.Toaster.Show("解除绑定失败", err.Error(), ui.ToastError)
@@ -877,18 +882,19 @@ func (m *Model) profileOverridesModal(c ui.C) {
 				})
 			}
 
-			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				ui.Text(c, "可选覆写").FontSize(12).Bold()
-				ui.Scroll(c).FillWidth().Height(190).Gap(6).Scrollbars().Children(func() {
+			ui.Column().FillWidth().Gap(6).Children(func() {
+				ui.Text("可选覆写").FontSize(12).Bold()
+				ui.Scroll().FillWidth().Height(190).Gap(6).Scrollbars().Children(func() {
 					for _, ov := range m.App.Cfg.Overrides {
 						item := ov
 						bound := slices.Contains(target.Overrides, item.ID)
-						ui.Row(c.Key("modal-avail-ov-"+item.ID)).FillWidth().PadSides(5, 8, 5, 8).Gap(8).Radius(7).
+						ui.Key("modal-avail-ov-" + item.ID)
+						ui.Row().FillWidth().PadSides(5, 8, 5, 8).Gap(8).Radius(7).
 							Items(ui.Center).Background(theme.Card).Border(1, theme.Border).
 							Children(func() {
 								checked := bound
-								if ui.Checkbox(c, &checked, item.Name).Grow(1).Changed() {
-									c.After(func() {
+								if ui.Checkbox(&checked, item.Name).Grow(1).Changed() {
+									ui.After(func() {
 										var next []string
 										if checked {
 											next = append(append([]string(nil), target.Overrides...), item.ID)
@@ -901,11 +907,11 @@ func (m *Model) profileOverridesModal(c ui.C) {
 									})
 								}
 								if globalSet[item.ID] {
-									ui.Text(c, "全局").FontSize(10).Muted().
+									ui.Text("全局").FontSize(10).Muted().
 										PadSides(2, 6, 2, 6).Radius(5).Background(theme.Muted)
 								}
 								if !item.Enabled {
-									ui.Text(c, "已禁用").FontSize(10).Muted().
+									ui.Text("已禁用").FontSize(10).Muted().
 										PadSides(2, 6, 2, 6).Radius(5).Background(theme.Muted)
 								}
 							})
@@ -914,13 +920,13 @@ func (m *Model) profileOverridesModal(c ui.C) {
 			})
 		})
 	}, func() {
-		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Justify(ui.End).Children(func() {
-			m.paintToasts(c, 1)
-			if ui.Button(c, "前往覆写页").Outline().Clicked() {
+		ui.Row().FillWidth().Gap(8).Items(ui.Center).Justify(ui.End).Children(func() {
+			m.paintToasts(1)
+			if ui.Button("前往覆写页").Outline().Clicked() {
 				m.ProfileOverridesModalOpen = false
 				m.Page = config.PageOverrides
 			}
-			if ui.Button(c, "完成").Clicked() {
+			if ui.Button("完成").Clicked() {
 				m.ProfileOverridesModalOpen = false
 			}
 		})
