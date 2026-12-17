@@ -58,10 +58,10 @@ func (m *Model) pageDNS() {
 			Children(func() {
 				ui.Row().FillWidth().Gap(12).Items(ui.Center).Children(func() {
 					ui.Column().Gap(2).Grow(1).Basis(0).Children(func() {
-						ui.Text("接管订阅 DNS 与 Hosts").FontSize(14).Bold()
-						ui.Wrap("关闭时将不修改订阅和覆写中的 dns 与 hosts 配置。").FontSize(11).Muted().FillWidth()
+						ui.Text(m.T("接管订阅 DNS 与 Hosts", "Manage Profile DNS & Hosts")).FontSize(14).Bold()
+						ui.Wrap(m.T("关闭时将不修改订阅和覆写中的 dns 与 hosts 配置。", "Leaves the dns and hosts settings in the profile and overrides untouched while off.")).FontSize(11).Muted().FillWidth()
 					})
-					if ui.Switch(&m.DNSControl, "").Label("接管订阅 DNS").Changed() {
+					if ui.Switch(&m.DNSControl, "").Label(m.T("接管订阅 DNS", "Manage Profile DNS")).Changed() {
 						m.saveDNSDraft()
 					}
 				})
@@ -69,9 +69,9 @@ func (m *Model) pageDNS() {
 				ui.Divider()
 
 				ui.Row().FillWidth().Gap(16).Items(ui.Center).Children(func() {
-					ui.Switch(&m.DNSEnable, "开启 Mihomo DNS").Disabled(!m.DNSControl)
+					ui.Switch(&m.DNSEnable, m.T("开启 Mihomo DNS", "Enable Mihomo DNS")).Disabled(!m.DNSControl)
 					ui.Spacer()
-					ui.Text("域名映射模式").FontSize(13)
+					ui.Text(m.T("域名映射模式", "Domain Mapping")).FontSize(13)
 					if m.DNSControl {
 						ui.Choice(&m.DNSEnhancedMode, dnsEnhancedModeChoices, m.dnsEnhancedModeLabel)
 					} else {
@@ -82,10 +82,10 @@ func (m *Model) pageDNS() {
 
 				ui.Row().FillWidth().Items(ui.Center).Children(func() {
 					ui.Column().Gap(2).Grow(1).Children(func() {
-						ui.Text("使用 Hosts 映射").FontSize(13)
-						ui.Text("在配置中启用 dns.use-hosts 并应用下方 Hosts 条目。").FontSize(11).Muted()
+						ui.Text(m.T("使用 Hosts 映射", "Use Hosts Mapping")).FontSize(13)
+						ui.Text(m.T("在配置中启用 dns.use-hosts 并应用下方 Hosts 条目。", "Turns on dns.use-hosts in the generated config and applies the Hosts entries below.")).FontSize(11).Muted()
 					})
-					ui.Switch(&m.DNSUseHosts, "").Label("使用 Hosts").Disabled(!m.DNSControl)
+					ui.Switch(&m.DNSUseHosts, "").Label(m.T("使用 Hosts", "Use Hosts")).Disabled(!m.DNSControl)
 				})
 			})
 
@@ -93,43 +93,43 @@ func (m *Model) pageDNS() {
 		ui.Column().FillWidth().Pad(14).Gap(12).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
-				ui.Text("DNS 服务器与 Fake-IP 过滤").FontSize(14).Bold()
+				ui.Text(m.T("DNS 服务器与 Fake-IP 过滤", "DNS Servers & Fake-IP Filter")).FontSize(14).Bold()
 
 				ui.Row().FillWidth().Gap(12).Children(func() {
 					ui.Column().Grow(1).Basis(0).Gap(4).Children(func() {
-						ui.Text("基础服务器（每行一个）").FontSize(12).Muted()
-						ui.TextArea(&m.DNSDefaultNameserver, "基础服务器", "223.5.5.5\n119.29.29.29").
+						ui.Text(m.T("基础服务器（每行一个）", "Bootstrap Servers (one per line)")).FontSize(12).Muted()
+						ui.TextArea(&m.DNSDefaultNameserver, m.T("基础服务器", "Bootstrap servers"), "223.5.5.5\n119.29.29.29").
 							FillWidth().Height(96).Disabled(!m.DNSControl)
 					})
 					ui.Column().Grow(1).Basis(0).Gap(4).Children(func() {
-						ui.Text("默认解析服务器（每行一个）").FontSize(12).Muted()
-						ui.TextArea(&m.DNSNameserver, "默认解析服务器", "https://doh.pub/dns-query\nhttps://dns.alidns.com/dns-query").
+						ui.Text(m.T("默认解析服务器（每行一个）", "Default Resolvers (one per line)")).FontSize(12).Muted()
+						ui.TextArea(&m.DNSNameserver, m.T("默认解析服务器", "Default resolvers"), "https://doh.pub/dns-query\nhttps://dns.alidns.com/dns-query").
 							FillWidth().Height(96).Disabled(!m.DNSControl)
 					})
 				})
 
 				ui.Row().FillWidth().Gap(12).Children(func() {
 					ui.Column().Grow(1).Basis(0).Gap(4).Children(func() {
-						ui.Text("备用服务器（每行一个）").FontSize(12).Muted()
-						ui.TextArea(&m.DNSFallback, "备用服务器", "https://1.1.1.1/dns-query").
+						ui.Text(m.T("备用服务器（每行一个）", "Fallback Servers (one per line)")).FontSize(12).Muted()
+						ui.TextArea(&m.DNSFallback, m.T("备用服务器", "Fallback servers"), "https://1.1.1.1/dns-query").
 							FillWidth().Height(96).Disabled(!m.DNSControl)
 					})
 					ui.Column().Grow(1).Basis(0).Gap(4).Children(func() {
-						ui.Text("虚假 IP 过滤器（每行一条）").FontSize(12).Muted()
-						ui.TextArea(&m.DNSFakeIPFilter, "虚假 IP 过滤器", "*.lan\n*.local").
+						ui.Text(m.T("虚假 IP 过滤器（每行一条）", "Fake-IP Filters (one per line)")).FontSize(12).Muted()
+						ui.TextArea(&m.DNSFakeIPFilter, m.T("虚假 IP 过滤器", "Fake-IP filters"), "*.lan\n*.local").
 							FillWidth().Height(96).Disabled(!m.DNSControl)
 					})
 				})
 
 				ui.Column().FillWidth().Gap(4).Children(func() {
-					ui.Text("自定义 Hosts（每行格式：域名=IP）").FontSize(12).Muted()
-					ui.TextArea(&m.DNSHosts, "自定义 Hosts", "app.local=127.0.0.1").
+					ui.Text(m.T("自定义 Hosts（每行格式：域名=IP）", "Custom Hosts (one per line, domain=IP)")).FontSize(12).Muted()
+					ui.TextArea(&m.DNSHosts, m.T("自定义 Hosts", "Custom hosts"), "app.local=127.0.0.1").
 						FillWidth().Height(96).Disabled(!m.DNSControl)
 				})
 
 				ui.Row().FillWidth().Items(ui.Center).Gap(8).Children(func() {
 					ui.Text(m.profileApplyStatus()).FontSize(11).Muted().Ellipsis().Grow(1)
-					if ui.Button("保存并应用").Primary().Clicked() {
+					if ui.Button(m.T("保存并应用", "Save & Apply")).Primary().Clicked() {
 						m.saveDNSDraft()
 					}
 				})
@@ -150,9 +150,9 @@ func (m *Model) saveDNSDraft() {
 		Hosts:             parseHostsMap(m.DNSHosts),
 	}
 	if err := m.App.SaveDNSSettings(settings); err != nil {
-		m.Toaster.Show("保存 DNS 失败", err.Error(), ui.ToastError)
+		m.Toaster.Show(m.T("保存 DNS 失败", "Failed to save DNS"), err.Error(), ui.ToastError)
 		return
 	}
 	m.syncDNSDraft(m.App.Cfg.DNS)
-	m.Toaster.Show("DNS 已保存", m.dnsSummary(), ui.ToastSuccess)
+	m.Toaster.Show(m.T("DNS 已保存", "DNS Saved"), m.dnsSummary(), ui.ToastSuccess)
 }

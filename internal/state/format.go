@@ -3,6 +3,9 @@ package state
 import (
 	"fmt"
 	"time"
+
+	"shine/internal/config"
+	"shine/internal/i18n"
 )
 
 // FormatBytes formats a byte count into a concise human-readable string (e.g. "12.4 MB").
@@ -37,49 +40,46 @@ func FormatSpeed(bps int64) string {
 }
 
 // FormatRelativeTime formats a past timestamp concisely.
-func FormatRelativeTime(t time.Time) string {
+func FormatRelativeTime(t time.Time, lang config.LanguageMode) string {
 	if t.IsZero() {
-		return "从未"
+		return i18n.T(lang, "从未", "Never")
 	}
 	d := time.Since(t)
 	switch {
 	case d < time.Minute:
-		return "刚刚"
+		return i18n.T(lang, "刚刚", "just now")
 	case d < time.Hour:
-		return fmt.Sprintf("%d 分钟前", int(d.Minutes()))
+		return fmt.Sprintf(i18n.T(lang, "%d 分钟前", "%d min ago"), int(d.Minutes()))
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%d 小时前", int(d.Hours()))
+		return fmt.Sprintf(i18n.T(lang, "%d 小时前", "%d h ago"), int(d.Hours()))
 	default:
 		return t.Format("2006-01-02")
 	}
 }
 
 // FormatExpire formats a subscription unix expiry timestamp.
-func FormatExpire(unixSec int64) string {
+func FormatExpire(unixSec int64, lang config.LanguageMode) string {
 	if unixSec <= 0 {
-		return "长期有效"
+		return i18n.T(lang, "长期有效", "No expiry")
 	}
 	t := time.Unix(unixSec, 0)
 	if time.Now().After(t) {
-		return "已过期"
+		return i18n.T(lang, "已过期", "Expired")
 	}
-	return "到期 " + t.Format("2006-01-02")
+	return i18n.T(lang, "到期 ", "Expires ") + t.Format("2006-01-02")
 }
 
 // FormatDurationShort formats connection age concisely.
-func FormatDurationShort(start time.Time) string {
+func FormatDurationShort(start time.Time, lang config.LanguageMode) string {
 	if start.IsZero() {
 		return "-"
 	}
-	d := time.Since(start)
-	if d < 0 {
-		return "0秒"
-	}
+	d := max(time.Since(start), 0)
 	if d < time.Minute {
-		return fmt.Sprintf("%d秒", int(d.Seconds()))
+		return fmt.Sprintf(i18n.T(lang, "%d秒", "%ds"), int(d.Seconds()))
 	}
 	if d < time.Hour {
-		return fmt.Sprintf("%d分%d秒", int(d.Minutes()), int(d.Seconds())%60)
+		return fmt.Sprintf(i18n.T(lang, "%d分%d秒", "%dm %ds"), int(d.Minutes()), int(d.Seconds())%60)
 	}
-	return fmt.Sprintf("%d时%d分", int(d.Hours()), int(d.Minutes())%60)
+	return fmt.Sprintf(i18n.T(lang, "%d时%d分", "%dh %dm"), int(d.Hours()), int(d.Minutes())%60)
 }

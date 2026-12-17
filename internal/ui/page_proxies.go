@@ -81,14 +81,14 @@ func (m *Model) proxiesEmptyState() {
 		ui.Row().Size(52, 52).Radius(14).Background(theme.Muted).Center().Children(func() {
 			ui.Icon(IconProxy).Size(26, 26).Color(theme.Primary)
 		})
-		ui.Text("暂无可用代理组").FontSize(16).Bold()
-		ui.Paragraph("请先启动或连接 Mihomo 内核并启用订阅，即可浏览代理组并测试节点延迟。", 3).
+		ui.Text(m.T("暂无可用代理组", "No proxy groups available")).FontSize(16).Bold()
+		ui.Paragraph(m.T("请先启动或连接 Mihomo 内核并启用订阅，即可浏览代理组并测试节点延迟。", "Start or connect the Mihomo core and enable a subscription to browse proxy groups and test node latency."), 3).
 			Muted().TextCenter().MaxWidth(420)
 		ui.Row().Gap(8).Children(func() {
-			if ui.Button("配置内核").Primary().Clicked() {
+			if ui.Button(m.T("配置内核", "Configure Core")).Primary().Clicked() {
 				m.Page = config.PageMihomo
 			}
-			if ui.Button("管理订阅").Outline().Clicked() {
+			if ui.Button(m.T("管理订阅", "Manage Profiles")).Outline().Clicked() {
 				m.Page = config.PageProfiles
 			}
 		})
@@ -113,7 +113,7 @@ func (m *Model) proxyGroupCard(grp state.ProxyGroupView, areaWidth float32) {
 				if collapsed {
 					chev = IconChevronRight
 				}
-				if ui.Button("展开/折叠 " + grp.Name).Ghost().XSmall().Icon(chev).IconOnly().Clicked() {
+				if ui.Button(fmt.Sprintf(m.T("展开/折叠 %s", "Expand or collapse %s"), grp.Name)).Ghost().XSmall().Icon(chev).IconOnly().Clicked() {
 					m.CollapsedGroups[grp.Name] = !collapsed
 				}
 				ui.Text(grp.Name).FontSize(14).Bold()
@@ -126,14 +126,14 @@ func (m *Model) proxyGroupCard(grp state.ProxyGroupView, areaWidth float32) {
 				ui.Spacer()
 				ui.Text(fmt.Sprintf("%d", len(members))).FontSize(11).Muted()
 				if grp.Now != "" {
-					if ui.Button("定位 " + grp.Name).Icon(IconLocate).Ghost().XSmall().IconOnly().Clicked() {
+					if ui.Button(fmt.Sprintf(m.T("定位 %s", "Locate %s"), grp.Name)).Icon(IconLocate).Ghost().XSmall().IconOnly().Clicked() {
 						m.locateSelectedProxy(grp, areaWidth)
 					}
 				}
 				if m.App.TestingGroup == grp.Name {
 					ui.Spinner()
 				}
-				if ui.Button("测速 " + grp.Name).Icon(IconZap).Outline().XSmall().
+				if ui.Button(fmt.Sprintf(m.T("测速 %s", "Speed test %s"), grp.Name)).Icon(IconZap).Outline().XSmall().
 					Disabled(m.App.TestingGroup != "").
 					Clicked() {
 					m.App.TestGroupDelayAsync(grp.Name)
@@ -275,7 +275,7 @@ func (m *Model) proxyNodeCard(grp state.ProxyGroupView, node mihomo.Proxy) {
 						}
 					})
 				})
-			if ui.Button("测试节点 " + grp.Name + " " + node.Name).Ghost().XSmall().Icon(IconZap).IconOnly().
+			if ui.Button(fmt.Sprintf(m.T("测试节点 %s %s", "Test node %s %s"), grp.Name, node.Name)).Ghost().XSmall().Icon(IconZap).IconOnly().
 				Disabled(m.App.TestingProxy != "").
 				Clicked() {
 				m.App.TestProxyDelayAsync(node.Name)

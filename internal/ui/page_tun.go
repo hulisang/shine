@@ -71,11 +71,11 @@ func (m *Model) pageTUN() {
 			Children(func() {
 				ui.Row().FillWidth().Items(ui.Center).Gap(12).Children(func() {
 					ui.Column().Gap(2).Grow(1).Basis(0).Children(func() {
-						ui.Text("开启虚拟网卡 (TUN)").FontSize(14).Bold()
-						ui.Wrap("默认关闭，订阅和覆写不会自动开启虚拟网卡。开启时仅通过 UAC 提权启动 Mihomo 内核。").FontSize(11).Muted().FillWidth()
+						ui.Text(m.T("开启虚拟网卡 (TUN)", "Enable TUN")).FontSize(14).Bold()
+						ui.Wrap(m.T("默认关闭，订阅和覆写不会自动开启虚拟网卡。开启时仅通过 UAC 提权启动 Mihomo 内核。", "Off by default; profiles and overrides never turn it on. Turning it on only starts the Mihomo core elevated through UAC.")).FontSize(11).Muted().FillWidth()
 					})
 					desired := m.App.Cfg.TUN.Enable
-					if ui.Switch(&desired, "").Label("开启虚拟网卡").Changed() {
+					if ui.Switch(&desired, "").Label(m.T("开启虚拟网卡", "Enable TUN")).Changed() {
 						m.TUNEnable = desired
 						m.App.SetTUNEnabled(desired)
 					}
@@ -83,34 +83,34 @@ func (m *Model) pageTUN() {
 
 				ui.Divider()
 
-				desiredLabel := "已关闭"
+				desiredLabel := m.T("已关闭", "Off")
 				if status.Desired {
-					desiredLabel = "已开启"
+					desiredLabel = m.T("已开启", "On")
 				}
-				actualLabel := "未激活"
+				actualLabel := m.T("未激活", "Inactive")
 				actualColor := theme.MutedForeground
 				if status.Active {
-					actualLabel = "运行中"
+					actualLabel = m.T("运行中", "Active")
 					actualColor = theme.Success
 				} else if status.Desired && status.LastError != "" {
-					actualLabel = "失败"
+					actualLabel = m.T("失败", "Failed")
 					actualColor = theme.Danger
 				} else if status.CoreRunning && !status.ActualKnown {
-					actualLabel = "未验证"
+					actualLabel = m.T("未验证", "Unverified")
 				}
-				privLabel := "普通"
+				privLabel := m.T("普通", "Standard")
 				if status.Elevated {
-					privLabel = "管理员"
+					privLabel = m.T("管理员", "Administrator")
 				}
 
 				ui.Row().FillWidth().Gap(16).Items(ui.Center).Children(func() {
-					ui.Text("期望状态：" + desiredLabel).FontSize(12).Muted()
-					ui.Text("内核实际：" + actualLabel).FontSize(12).Bold().Color(actualColor)
-					ui.Text("内核权限：" + privLabel).FontSize(12).Muted()
+					ui.Text(m.T("期望状态：", "Desired: ") + desiredLabel).FontSize(12).Muted()
+					ui.Text(m.T("内核实际：", "Core actual: ") + actualLabel).FontSize(12).Bold().Color(actualColor)
+					ui.Text(m.T("内核权限：", "Core privilege: ") + privLabel).FontSize(12).Muted()
 				})
 
 				if status.LastError != "" {
-					ui.Wrap("最近错误：" + status.LastError).FontSize(12).Color(theme.Danger)
+					ui.Wrap(m.T("最近错误：", "Last error: ") + status.LastError).FontSize(12).Color(theme.Danger)
 				}
 			})
 
@@ -118,36 +118,36 @@ func (m *Model) pageTUN() {
 		ui.Column().FillWidth().Pad(14).Gap(12).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
-				ui.Text("虚拟网卡参数").FontSize(14).Bold()
+				ui.Text(m.T("虚拟网卡参数", "TUN Parameters")).FontSize(14).Bold()
 
 				ui.Row().FillWidth().Gap(10).Items(ui.Center).Children(func() {
-					ui.Text("TUN 模式堆栈").FontSize(13).Width(120)
+					ui.Text(m.T("TUN 模式堆栈", "TUN Stack")).FontSize(13).Width(120)
 					ui.Choice(&m.TUNStack, tunStackChoices, tunStackLabel)
 				})
 
 				ui.Row().FillWidth().Gap(10).Items(ui.Center).Children(func() {
-					ui.Text("TUN 网卡名称").FontSize(13).Width(120)
-					ui.TextField(&m.TUNDevice, "虚拟网卡名称", "Mihomo").Width(200)
+					ui.Text(m.T("TUN 网卡名称", "TUN Device")).FontSize(13).Width(120)
+					ui.TextField(&m.TUNDevice, m.T("虚拟网卡名称", "TUN device name"), "Mihomo").Width(200)
 					ui.Text("MTU").FontSize(13).Width(42)
-					ui.TextField(&m.TUNMTU, "虚拟网卡 MTU", "9000").Width(100)
+					ui.TextField(&m.TUNMTU, m.T("虚拟网卡 MTU", "TUN MTU"), "9000").Width(100)
 				})
 
 				ui.Row().FillWidth().Gap(24).Items(ui.Center).Children(func() {
-					ui.Switch(&m.TUNAutoRoute, "自动设置路由规则")
-					ui.Switch(&m.TUNStrictRoute, "严格路由")
+					ui.Switch(&m.TUNAutoRoute, m.T("自动设置路由规则", "Auto Route"))
+					ui.Switch(&m.TUNStrictRoute, m.T("严格路由", "Strict Route"))
 				})
 
 				ui.Column().FillWidth().Gap(4).Children(func() {
-					ui.Text("DNS 劫持（每行一个地址）").FontSize(12).Muted()
-					ui.TextArea(&m.TUNDNSHijack, "DNS 劫持", "any:53").FillWidth().Height(90)
+					ui.Text(m.T("DNS 劫持（每行一个地址）", "DNS Hijack (one address per line)")).FontSize(12).Muted()
+					ui.TextArea(&m.TUNDNSHijack, m.T("DNS 劫持", "DNS hijack addresses"), "any:53").FillWidth().Height(90)
 				})
 
 				ui.Row().FillWidth().Items(ui.Center).Gap(8).Children(func() {
 					ui.Text(m.profileApplyStatus()).FontSize(11).Muted().Ellipsis().Grow(1)
-					if ui.Button("保存并应用").Primary().Clicked() {
+					if ui.Button(m.T("保存并应用", "Save & Apply")).Primary().Clicked() {
 						mtu, err := strconv.Atoi(strings.TrimSpace(m.TUNMTU))
 						if err != nil || mtu < 576 || mtu > 65535 {
-							m.Toaster.Show("无效的 MTU", "MTU 必须在 576 到 65535 之间", ui.ToastError)
+							m.Toaster.Show(m.T("无效的 MTU", "Invalid MTU"), m.T("MTU 必须在 576 到 65535 之间", "MTU must be between 576 and 65535"), ui.ToastError)
 							return
 						}
 						settings := config.TUNSettings{
@@ -160,11 +160,11 @@ func (m *Model) pageTUN() {
 							DNSHijack:   parseLines(m.TUNDNSHijack),
 						}
 						if err := m.App.SaveTUNSettings(settings); err != nil {
-							m.Toaster.Show("保存虚拟网卡失败", err.Error(), ui.ToastError)
+							m.Toaster.Show(m.T("保存虚拟网卡失败", "Failed to save TUN settings"), err.Error(), ui.ToastError)
 							return
 						}
 						m.syncTUNDraft(m.App.Cfg.TUN)
-						m.Toaster.Show("虚拟网卡已保存", fmt.Sprintf("堆栈 %s · MTU %d", tunStackLabel(m.App.Cfg.TUN.Stack), m.App.Cfg.TUN.MTU), ui.ToastSuccess)
+						m.Toaster.Show(m.T("虚拟网卡已保存", "TUN Settings Saved"), fmt.Sprintf(m.T("堆栈 %s · MTU %d", "Stack %s · MTU %d"), tunStackLabel(m.App.Cfg.TUN.Stack), m.App.Cfg.TUN.MTU), ui.ToastSuccess)
 					}
 				})
 			})

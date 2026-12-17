@@ -61,14 +61,10 @@ func (m *Model) initProfileEditor() {
 
 	m.EditFind.Snapshot = components.FindBarSnapshot{
 		Find: components.InputSnapshot{
-			ID:          codeeditor.Shown,
-			Label:       "在 YAML 中查找",
-			Placeholder: "查找...",
+			ID: codeeditor.Shown,
 		},
 		Replacement: components.InputSnapshot{
-			ID:          codeeditor.Shown,
-			Label:       "在 YAML 中替换",
-			Placeholder: "替换为...",
+			ID: codeeditor.Shown,
 		},
 		PreviousID:      codeeditor.Shown,
 		NextID:          codeeditor.Shown,
@@ -79,23 +75,34 @@ func (m *Model) initProfileEditor() {
 		ToggleReplaceID: codeeditor.Shown,
 		ReplaceOneID:    codeeditor.Shown,
 		ReplaceAllID:    codeeditor.Shown,
-		Labels: components.FindBarLabels{
-			Previous:      "上一个匹配",
-			Next:          "下一个匹配",
-			Close:         "关闭查找栏",
-			MatchCase:     "区分大小写",
-			WholeWord:     "全词匹配",
-			Regexp:        "正则表达式",
-			ToggleReplace: "切换替换",
-			ReplaceOne:    "替换",
-			ReplaceAll:    "全部替换",
-		},
-		ReplaceOneText: "替换",
-		ReplaceAllText: "全部",
 	}
+	m.applyFindBarLanguage()
 	m.EditFind.Key = m.handleEditFindKey
 	m.EditFind.Pointer = m.handleEditFindPointer
 	m.EditFind.Text = m.handleEditFindText
+}
+
+// applyFindBarLanguage writes the find bar's hints and accessible names in the current
+// display language, so a language switch shows without reopening the editor.
+func (m *Model) applyFindBarLanguage() {
+	snap := &m.EditFind.Snapshot
+	snap.Find.Label = m.T("在 YAML 中查找", "Find in YAML")
+	snap.Find.Placeholder = m.T("查找...", "Find...")
+	snap.Replacement.Label = m.T("在 YAML 中替换", "Replace in YAML")
+	snap.Replacement.Placeholder = m.T("替换为...", "Replace with...")
+	snap.Labels = components.FindBarLabels{
+		Previous:      m.T("上一个匹配", "Previous Match"),
+		Next:          m.T("下一个匹配", "Next Match"),
+		Close:         m.T("关闭查找栏", "Close Find Bar"),
+		MatchCase:     m.T("区分大小写", "Match Case"),
+		WholeWord:     m.T("全词匹配", "Whole Word"),
+		Regexp:        m.T("正则表达式", "Regular Expression"),
+		ToggleReplace: m.T("切换替换", "Toggle Replace"),
+		ReplaceOne:    m.T("替换", "Replace"),
+		ReplaceAll:    m.T("全部替换", "Replace All"),
+	}
+	snap.ReplaceOneText = m.T("替换", "Replace")
+	snap.ReplaceAllText = m.T("全部", "All")
 }
 
 func (m *Model) openProfileEditor(id, name, content string) {
@@ -135,6 +142,7 @@ func (m *Model) syncProfileEditorSnapshots() {
 	m.EditCode.Snapshot.ScrollbarID = codeeditor.Shown
 	m.EditCode.Snapshot.HorizontalScrollbarID = codeeditor.Shown
 
+	m.applyFindBarLanguage()
 	if m.EditFindOpen {
 		m.EditFindSession.Update(value)
 		matches := m.EditFindSession.Matches()
@@ -165,11 +173,11 @@ func (m *Model) syncProfileEditorSnapshots() {
 			snap.NoResults = false
 			snap.Disabled = true
 		case m.EditFindSession.Err() != nil:
-			snap.Status = "无效正则"
+			snap.Status = m.T("无效正则", "Invalid expression")
 			snap.NoResults = true
 			snap.Disabled = true
 		case total == 0:
-			snap.Status = "无匹配项"
+			snap.Status = m.T("无匹配项", "No results")
 			snap.NoResults = true
 			snap.Disabled = true
 		default:
@@ -177,7 +185,7 @@ func (m *Model) syncProfileEditorSnapshots() {
 			if m.EditFindSession.Truncated() {
 				suffix = "+"
 			}
-			snap.Status = fmt.Sprintf("第 %d / %d 项%s", cur, total, suffix)
+			snap.Status = fmt.Sprintf(m.T("第 %d / %d 项%s", "%d of %d%s"), cur, total, suffix)
 			snap.NoResults = false
 			snap.Disabled = false
 		}
@@ -215,7 +223,7 @@ func (m *Model) revealEditorCaret() {
 }
 
 func (m *Model) paintEditCodeControl() ui.Box {
-	return ui.Control("配置 YAML", &m.editCodeHandlers).Draw(m.drawEditCode)
+	return ui.Control(m.T("配置 YAML", "Profile YAML"), &m.editCodeHandlers).Draw(m.drawEditCode)
 }
 
 func (m *Model) drawEditCode(d *ui.DrawContext) {
@@ -455,7 +463,7 @@ func (m *Model) handleEditFindPointer(event gfx.PointerEvent) gfx.EventResult {
 	case parts.At(codeeditor.PartReplaceAll):
 		m.EditFindSession.Update(m.EditDoc.String())
 		if count := m.EditFindSession.ReplaceAll(m.EditDoc); count > 0 {
-			m.Toaster.Show("已替换", fmt.Sprintf("共替换 %d 处", count), ui.ToastInfo)
+			m.Toaster.Show(m.T("已替换", "Replaced"), fmt.Sprintf(m.T("共替换 %d 处", "%d occurrences replaced"), count), ui.ToastInfo)
 		}
 		m.revealEditorCaret()
 		return gfx.EventResult{Handled: true, Repaint: true}
@@ -613,25 +621,25 @@ func (m *Model) OnFileDrop(event gfx.FileDropEvent) gfx.EventResult {
 				}
 				_ = file.Read(0, size, func(data []byte, err error) {
 					if err != nil {
-						m.App.PushToast("导入失败", err.Error(), ui.ToastError)
+						m.App.PushToast(m.T("导入失败", "Import failed"), err.Error(), ui.ToastError)
 						return
 					}
 					name := strings.TrimSuffix(filepath.Base(file.Name()), filepath.Ext(file.Name()))
 					m.postImport(func() {
 						if dropAsOverride {
 							if meta, err := m.App.ImportLocalOverride(name, data, false); err != nil {
-								m.Toaster.Show("导入覆写失败", err.Error(), ui.ToastError)
+								m.Toaster.Show(m.T("导入覆写失败", "Override import failed"), err.Error(), ui.ToastError)
 							} else {
 								m.Page = config.PageOverrides
-								m.Toaster.Show("已导入覆写", meta.Name, ui.ToastSuccess)
+								m.Toaster.Show(m.T("已导入覆写", "Override Imported"), meta.Name, ui.ToastSuccess)
 							}
 							return
 						}
 						if meta, err := m.App.ImportLocalProfile(name, data); err != nil {
-							m.Toaster.Show("导入失败", err.Error(), ui.ToastError)
+							m.Toaster.Show(m.T("导入失败", "Import failed"), err.Error(), ui.ToastError)
 						} else {
 							m.Page = config.PageProfiles
-							m.Toaster.Show("已导入订阅", meta.Name, ui.ToastSuccess)
+							m.Toaster.Show(m.T("已导入订阅", "Profile Imported"), meta.Name, ui.ToastSuccess)
 						}
 					})
 				})
@@ -646,25 +654,25 @@ func (m *Model) OnFileDrop(event gfx.FileDropEvent) gfx.EventResult {
 			if dropAsOverride {
 				m.Page = config.PageOverrides
 				if imported == 1 {
-					m.Toaster.Show("已导入覆写", "已添加本地 YAML 覆写", ui.ToastSuccess)
+					m.Toaster.Show(m.T("已导入覆写", "Override Imported"), m.T("已添加本地 YAML 覆写", "Added a local YAML override"), ui.ToastSuccess)
 				} else {
-					m.Toaster.Show("已导入覆写", fmt.Sprintf("已添加 %d 个本地 YAML 覆写", imported), ui.ToastSuccess)
+					m.Toaster.Show(m.T("已导入覆写", "Overrides Imported"), fmt.Sprintf(m.T("已添加 %d 个本地 YAML 覆写", "Added %d local YAML overrides"), imported), ui.ToastSuccess)
 				}
 				return gfx.EventResult{Handled: true, Repaint: true}
 			}
 			m.Page = config.PageProfiles
 			if imported == 1 {
-				m.Toaster.Show("已导入订阅", "已添加本地 YAML 配置", ui.ToastSuccess)
+				m.Toaster.Show(m.T("已导入订阅", "Profile Imported"), m.T("已添加本地 YAML 配置", "Added a local YAML profile"), ui.ToastSuccess)
 			} else {
-				m.Toaster.Show("已导入订阅", fmt.Sprintf("已添加 %d 个本地 YAML 配置", imported), ui.ToastSuccess)
+				m.Toaster.Show(m.T("已导入订阅", "Profiles Imported"), fmt.Sprintf(m.T("已添加 %d 个本地 YAML 配置", "Added %d local YAML profiles"), imported), ui.ToastSuccess)
 			}
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
 		if firstErr != nil {
-			m.Toaster.Show("导入失败", firstErr.Error(), ui.ToastError)
+			m.Toaster.Show(m.T("导入失败", "Import failed"), firstErr.Error(), ui.ToastError)
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
-		m.Toaster.Show("不支持的文件类型", "请拖入 .yaml 或 .yml 配置文件进行导入。", ui.ToastWarning)
+		m.Toaster.Show(m.T("不支持的文件类型", "Unsupported file type"), m.T("请拖入 .yaml 或 .yml 配置文件进行导入。", "Drop a .yaml or .yml configuration file to import it."), ui.ToastWarning)
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	return gfx.EventResult{}

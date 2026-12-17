@@ -29,7 +29,7 @@ func (m *Model) logFilterLabel(opt string) string {
 
 func (m *Model) pageLogs() {
 	theme := ui.PageTheme()
-	subtitle := fmt.Sprintf(m.T("已缓存 %d 条 · 日志等级：%s", "%d buffered · Level: %s"), len(m.App.Logs), logLevelLabel(m.App.EffectiveLogLevel()))
+	subtitle := fmt.Sprintf(m.T("已缓存 %d 条 · 日志等级：%s", "%d buffered · Level: %s"), len(m.App.Logs), m.logLevelLabelText(m.App.EffectiveLogLevel()))
 
 	pageHeader(m.T("实时日志", "Logs"), subtitle, func() {
 		pauseLabel := m.T("暂停", "Pause")

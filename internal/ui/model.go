@@ -524,6 +524,7 @@ func (m *Model) ToggleDarkLight() {
 // --- Table sources ---
 
 type connTableSource struct {
+	lang config.LanguageMode
 	rows []mihomo.Connection
 }
 
@@ -554,7 +555,7 @@ func (s *connTableSource) Cell(row, col int) string {
 	case 5:
 		return state.FormatBytes(c.Upload)
 	case 6:
-		return state.FormatDurationShort(c.Start)
+		return state.FormatDurationShort(c.Start, s.lang)
 	default:
 		return ""
 	}
@@ -599,77 +600,9 @@ func (s *ruleTableSource) Cell(row, col int) string {
 	}
 }
 
-// helper to format core state label cleanly.
-func coreStateLabel(st mihomo.CoreState) string {
-	switch st {
-	case mihomo.StateRunning:
-		return "运行中"
-	case mihomo.StateExternal:
-		return "外部内核"
-	case mihomo.StateStarting:
-		return "启动中"
-	case mihomo.StateStopping:
-		return "停止中"
-	case mihomo.StateError:
-		return "异常"
-	default:
-		return "已停止"
-	}
-}
-
-func modeDisplayName(mode string) string {
-	switch mode {
-	case "global":
-		return "全局"
-	case "direct":
-		return "直连"
-	default:
-		return "规则"
-	}
-}
-
-func modeFromDisplay(label string) string {
-	switch label {
-	case "全局":
-		return "global"
-	case "直连":
-		return "direct"
-	default:
-		return "rule"
-	}
-}
-
-func themeDisplayName(mode config.ThemeMode) string {
-	switch mode {
-	case config.ThemeLight:
-		return "浅色"
-	case config.ThemeSystem:
-		return "跟随系统"
-	default:
-		return "深色"
-	}
-}
-
-func logLevelLabel(level string) string {
-	switch strings.ToLower(strings.TrimSpace(level)) {
-	case "debug":
-		return "调试"
-	case "info":
-		return "信息"
-	case "warning":
-		return "警告"
-	case "error":
-		return "错误"
-	case "silent":
-		return "静默"
-	default:
-		return level
-	}
-}
-
-func formatUsageFraction(p config.ProfileMeta) (float32, string) {
+func (m *Model) formatUsageFraction(p config.ProfileMeta) (float32, string) {
 	if p.Total <= 0 {
-		return 0, "本地 / 不限流量"
+		return 0, m.T("本地 / 不限流量", "Local / Unlimited")
 	}
 	used := p.Upload + p.Download
 	frac := float32(used) / float32(p.Total)

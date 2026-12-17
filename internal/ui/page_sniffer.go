@@ -56,10 +56,10 @@ func (m *Model) pageSniffer() {
 			Children(func() {
 				ui.Row().FillWidth().Gap(12).Items(ui.Center).Children(func() {
 					ui.Column().Gap(2).Grow(1).Basis(0).Children(func() {
-						ui.Text("接管订阅域名嗅探").FontSize(14).Bold()
-						ui.Wrap("关闭时将继承当前订阅和覆写中的域名嗅探配置。").FontSize(11).Muted().FillWidth()
+						ui.Text(m.T("接管订阅域名嗅探", "Manage Profile Sniffer")).FontSize(14).Bold()
+						ui.Wrap(m.T("关闭时将继承当前订阅和覆写中的域名嗅探配置。", "When off, the sniffer settings of the active profile and overrides are used as they are.")).FontSize(11).Muted().FillWidth()
 					})
-					if ui.Switch(&m.SnifferControl, "").Label("接管订阅域名嗅探").Changed() {
+					if ui.Switch(&m.SnifferControl, "").Label(m.T("接管订阅域名嗅探", "Manage Profile Sniffer")).Changed() {
 						m.saveSnifferDraft()
 					}
 				})
@@ -68,10 +68,10 @@ func (m *Model) pageSniffer() {
 
 				ui.Row().FillWidth().Items(ui.Center).Children(func() {
 					ui.Column().Gap(2).Grow(1).Children(func() {
-						ui.Text("开启域名嗅探").FontSize(13)
-						ui.Text("解析 HTTP Host、TLS SNI 和 QUIC ClientHello 以还原目标域名。").FontSize(11).Muted()
+						ui.Text(m.T("开启域名嗅探", "Enable Sniffer")).FontSize(13)
+						ui.Text(m.T("解析 HTTP Host、TLS SNI 和 QUIC ClientHello 以还原目标域名。", "Recovers the target domain from the HTTP Host header, the TLS SNI and the QUIC ClientHello.")).FontSize(11).Muted()
 					})
-					ui.Switch(&m.SnifferEnable, "").Label("开启域名嗅探").Disabled(!m.SnifferControl)
+					ui.Switch(&m.SnifferEnable, "").Label(m.T("开启域名嗅探", "Enable Sniffer")).Disabled(!m.SnifferControl)
 				})
 
 				ui.Row().FillWidth().Gap(24).Items(ui.Center).Children(func() {
@@ -85,24 +85,24 @@ func (m *Model) pageSniffer() {
 		ui.Column().FillWidth().Pad(14).Gap(12).Radius(12).
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
-				ui.Text("域名例外列表").FontSize(14).Bold()
+				ui.Text(m.T("域名例外列表", "Domain Exceptions")).FontSize(14).Bold()
 
 				ui.Row().FillWidth().Gap(12).Children(func() {
 					ui.Column().Grow(1).Basis(0).Gap(4).Children(func() {
-						ui.Text("强制域名嗅探（每行一条）").FontSize(12).Muted()
-						ui.TextArea(&m.SnifferForceDomain, "强制域名嗅探", "+.v2ex.com").
+						ui.Text(m.T("强制域名嗅探（每行一条）", "Force Sniff (one per line)")).FontSize(12).Muted()
+						ui.TextArea(&m.SnifferForceDomain, m.T("强制域名嗅探", "Force sniff domains"), "+.v2ex.com").
 							FillWidth().Height(140).Disabled(!m.SnifferControl)
 					})
 					ui.Column().Grow(1).Basis(0).Gap(4).Children(func() {
-						ui.Text("跳过域名嗅探（每行一条）").FontSize(12).Muted()
-						ui.TextArea(&m.SnifferSkipDomain, "跳过域名嗅探", "Mijia Cloud\n+.push.apple.com").
+						ui.Text(m.T("跳过域名嗅探（每行一条）", "Skip Sniff (one per line)")).FontSize(12).Muted()
+						ui.TextArea(&m.SnifferSkipDomain, m.T("跳过域名嗅探", "Skip sniff domains"), "Mijia Cloud\n+.push.apple.com").
 							FillWidth().Height(140).Disabled(!m.SnifferControl)
 					})
 				})
 
 				ui.Row().FillWidth().Items(ui.Center).Gap(8).Children(func() {
 					ui.Text(m.profileApplyStatus()).FontSize(11).Muted().Ellipsis().Grow(1)
-					if ui.Button("保存并应用").Primary().Clicked() {
+					if ui.Button(m.T("保存并应用", "Save & Apply")).Primary().Clicked() {
 						m.saveSnifferDraft()
 					}
 				})
@@ -121,9 +121,9 @@ func (m *Model) saveSnifferDraft() {
 		SkipDomain:  parseLines(m.SnifferSkipDomain),
 	}
 	if err := m.App.SaveSnifferSettings(settings); err != nil {
-		m.Toaster.Show("保存域名嗅探失败", err.Error(), ui.ToastError)
+		m.Toaster.Show(m.T("保存域名嗅探失败", "Failed to save sniffer"), err.Error(), ui.ToastError)
 		return
 	}
 	m.syncSnifferDraft(m.App.Cfg.Sniffer)
-	m.Toaster.Show("域名嗅探已保存", m.snifferSummary(), ui.ToastSuccess)
+	m.Toaster.Show(m.T("域名嗅探已保存", "Sniffer Settings Saved"), m.snifferSummary(), ui.ToastSuccess)
 }

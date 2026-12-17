@@ -44,13 +44,13 @@ func (m *Model) pageProfiles() {
 		ui.Row().FillWidth().Pad(12).Gap(8).Radius(12).Items(ui.Center).
 			Background(theme.Card).Border(1, theme.Border).
 			Children(func() {
-				urlField := ui.TextField(&m.SubURL, "订阅链接", "https://example.com/subscribe?token=...").Grow(2)
-				ui.TextField(&m.SubName, "订阅名称", "可选名称").Grow(1)
+				urlField := ui.TextField(&m.SubURL, m.T("订阅链接", "Subscription URL"), "https://example.com/subscribe?token=...").Grow(2)
+				ui.TextField(&m.SubName, m.T("订阅名称", "Subscription name"), m.T("可选名称", "Optional name")).Grow(1)
 				busy := m.App.IsProfileBusy("__import__")
 				if busy {
 					ui.Spinner()
 				}
-				importClicked := ui.Button("导入").Primary().Icon(IconPlus).Disabled(busy || strings.TrimSpace(m.SubURL) == "").Clicked()
+				importClicked := ui.Button(m.T("导入", "Import")).Primary().Icon(IconPlus).Disabled(busy || strings.TrimSpace(m.SubURL) == "").Clicked()
 				if importClicked || (urlField.Submitted() && strings.TrimSpace(m.SubURL) != "") {
 					u := strings.TrimSpace(m.SubURL)
 					n := strings.TrimSpace(m.SubName)
@@ -67,8 +67,8 @@ func (m *Model) pageProfiles() {
 				ui.Row().Size(52, 52).Radius(14).Background(theme.Muted).Center().Children(func() {
 					ui.Icon(IconProfiles).Size(26, 26).Color(theme.Primary)
 				})
-				ui.Text("暂无订阅配置").FontSize(16).Bold()
-				ui.Paragraph("可在上方粘贴 Mihomo/Clash 订阅链接、拖入本地 .yaml 配置文件，或点击「新建空白」。", 3).
+				ui.Text(m.T("暂无订阅配置", "No profiles yet")).FontSize(16).Bold()
+				ui.Paragraph(m.T("可在上方粘贴 Mihomo/Clash 订阅链接、拖入本地 .yaml 配置文件，或点击「新建空白」。", "Paste a Mihomo/Clash subscription URL above, drop a local .yaml file here, or click New Blank."), 3).
 					Muted().TextCenter().MaxWidth(440)
 			})
 			return
@@ -90,10 +90,10 @@ func (m *Model) openImportYAMLDialog() {
 	}
 	m.fileDialogOpen = true
 	err := app.OpenFilesAsync(app.OpenFileOptions{
-		Title:         "导入本地 Mihomo YAML 配置",
+		Title:         m.T("导入本地 Mihomo YAML 配置", "Import Local Mihomo YAML Configuration"),
 		AllowMultiple: true,
 		Filters: []app.FileFilter{
-			{Name: "YAML 配置文件", Pattern: "*.yaml;*.yml"},
+			{Name: m.T("YAML 配置文件", "YAML files"), Pattern: "*.yaml;*.yml"},
 		},
 	}, func(files []app.FileRef, err error) {
 		m.fileDialogOpen = false
@@ -101,7 +101,7 @@ func (m *Model) openImportYAMLDialog() {
 			return
 		}
 		if err != nil {
-			m.App.PushToast("导入失败", err.Error(), ui.ToastError)
+			m.App.PushToast(m.T("导入失败", "Import failed"), err.Error(), ui.ToastError)
 			return
 		}
 		for _, f := range files {
@@ -111,24 +111,24 @@ func (m *Model) openImportYAMLDialog() {
 			file := f
 			_ = file.ReadAll(func(data []byte, readErr error) {
 				if readErr != nil {
-					m.App.PushToast("导入失败", readErr.Error(), ui.ToastError)
+					m.App.PushToast(m.T("导入失败", "Import failed"), readErr.Error(), ui.ToastError)
 					return
 				}
 				name := strings.TrimSuffix(filepath.Base(file.Name()), filepath.Ext(file.Name()))
 				m.postImport(func() {
 					meta, importErr := m.App.ImportLocalProfile(name, data)
 					if importErr != nil {
-						m.Toaster.Show("导入失败", importErr.Error(), ui.ToastError)
+						m.Toaster.Show(m.T("导入失败", "Import failed"), importErr.Error(), ui.ToastError)
 						return
 					}
-					m.Toaster.Show("已导入订阅", meta.Name, ui.ToastSuccess)
+					m.Toaster.Show(m.T("已导入订阅", "Profile Imported"), meta.Name, ui.ToastSuccess)
 				})
 			})
 		}
 	})
 	if err != nil {
 		m.fileDialogOpen = false
-		m.Toaster.Show("导入不可用", err.Error(), ui.ToastWarning)
+		m.Toaster.Show(m.T("导入不可用", "Import unavailable"), err.Error(), ui.ToastWarning)
 	}
 }
 
@@ -138,17 +138,17 @@ func (m *Model) exportProfileYAML(p config.ProfileMeta) {
 	}
 	raw, err := m.App.Store.ReadProfileYAML(p.ID)
 	if err != nil {
-		m.Toaster.Show("导出失败", err.Error(), ui.ToastError)
+		m.Toaster.Show(m.T("导出失败", "Export failed"), err.Error(), ui.ToastError)
 		return
 	}
 	suggested := sanitizeFilename(p.Name) + ".yaml"
 	m.fileDialogOpen = true
 	err = app.SaveFileAsync(app.SaveFileOptions{
-		Title:            "导出配置 YAML",
+		Title:            m.T("导出配置 YAML", "Export Profile YAML"),
 		SuggestedName:    suggested,
 		DefaultExtension: "yaml",
 		Filters: []app.FileFilter{
-			{Name: "YAML 配置文件", Pattern: "*.yaml;*.yml"},
+			{Name: m.T("YAML 配置文件", "YAML files"), Pattern: "*.yaml;*.yml"},
 		},
 	}, func(sink *app.FileSink, err error) {
 		m.fileDialogOpen = false
@@ -156,7 +156,7 @@ func (m *Model) exportProfileYAML(p config.ProfileMeta) {
 			return
 		}
 		if err != nil {
-			m.App.PushToast("导出失败", err.Error(), ui.ToastError)
+			m.App.PushToast(m.T("导出失败", "Export failed"), err.Error(), ui.ToastError)
 			return
 		}
 		if sink == nil {
@@ -164,22 +164,22 @@ func (m *Model) exportProfileYAML(p config.ProfileMeta) {
 		}
 		_ = sink.Write([]byte(raw), func(writeErr error) {
 			if writeErr != nil {
-				m.App.PushToast("导出失败", writeErr.Error(), ui.ToastError)
+				m.App.PushToast(m.T("导出失败", "Export failed"), writeErr.Error(), ui.ToastError)
 				_ = sink.Close(nil)
 				return
 			}
 			_ = sink.Close(func(closeErr error) {
 				if closeErr != nil {
-					m.App.PushToast("导出失败", closeErr.Error(), ui.ToastError)
+					m.App.PushToast(m.T("导出失败", "Export failed"), closeErr.Error(), ui.ToastError)
 					return
 				}
-				m.App.PushToast("已导出订阅", sink.Name(), ui.ToastSuccess)
+				m.App.PushToast(m.T("已导出订阅", "Profile exported"), sink.Name(), ui.ToastSuccess)
 			})
 		})
 	})
 	if err != nil {
 		m.fileDialogOpen = false
-		m.Toaster.Show("导出不可用", err.Error(), ui.ToastWarning)
+		m.Toaster.Show(m.T("导出不可用", "Export unavailable"), err.Error(), ui.ToastWarning)
 	}
 }
 
@@ -192,12 +192,12 @@ func sanitizeFilename(name string) string {
 	return replacer.Replace(name)
 }
 
-func profileTypeLabel(kind string) string {
+func (m *Model) profileTypeLabel(kind string) string {
 	switch kind {
 	case "remote":
-		return "远程"
+		return m.T("远程", "Remote")
 	case "local":
-		return "本地"
+		return m.T("本地", "Local")
 	default:
 		return kind
 	}
@@ -205,27 +205,27 @@ func profileTypeLabel(kind string) string {
 
 func (m *Model) profileApplyStatus() string {
 	applied := m.App.ProfileApply
-	status := "未应用托管配置"
+	status := m.T("未应用托管配置", "No managed configuration applied")
 	if applied.Applied {
-		status = "已应用：" + applied.Name
+		status = m.T("已应用：", "Applied: ") + applied.Name
 		if applied.ID != "" && applied.ID == m.App.Cfg.ActiveProfile {
 			for _, p := range m.App.Cfg.Profiles {
 				if p.ID == applied.ID && !p.UpdatedAt.Equal(applied.UpdatedAt) {
-					status += "（旧版本）"
+					status += m.T("（旧版本）", " (outdated)")
 					break
 				}
 			}
 		}
 	} else if m.App.CoreStatus.State == mihomo.StateExternal {
-		status += " · 外部内核"
+		status += m.T(" · 外部内核", " · external core")
 	} else if m.App.CoreStatus.State != mihomo.StateRunning {
-		status += " · 内核未运行"
+		status += m.T(" · 内核未运行", " · core not running")
 	}
 	if applied.Pending {
-		status += " · 正在应用选中配置"
+		status += m.T(" · 正在应用选中配置", " · applying the selected configuration")
 	}
 	if applied.LastError != "" {
-		status += " · 应用失败"
+		status += m.T(" · 应用失败", " · apply failed")
 	}
 	return status
 }
@@ -240,22 +240,22 @@ func (m *Model) profileCard(p config.ProfileMeta) {
 		bg = theme.Primary.Mix(theme.Card, 0.88)
 		borderCol = theme.Primary
 	}
-	frac, usageText := formatUsageFraction(p)
+	frac, usageText := m.formatUsageFraction(p)
 
 	ui.Key("prof-hit-" + p.ID)
 	hitID := ui.ID()
 	ui.Key("prof-" + p.ID)
 	card := ui.Column().Pad(14).Gap(10).Radius(12).
 		Background(bg).Border(1, borderCol).
-		Hit(hitID, "订阅 "+p.Name).
+		Hit(hitID, m.T("订阅 ", "Profile ")+p.Name).
 		Children(func() {
 			ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
 				ui.Text(p.Name).FontSize(14).Bold().Ellipsis().Grow(1).Basis(0)
 				if active {
-					ui.Text("当前使用").FontSize(10).Bold().Color(theme.PrimaryForeground).
+					ui.Text(m.T("当前使用", "In use")).FontSize(10).Bold().Color(theme.PrimaryForeground).
 						PadSides(2, 7, 2, 7).Radius(6).Background(theme.Primary)
 				} else {
-					ui.Text(profileTypeLabel(p.Type)).FontSize(10).Muted().
+					ui.Text(m.profileTypeLabel(p.Type)).FontSize(10).Muted().
 						PadSides(2, 7, 2, 7).Radius(6).Background(theme.Muted)
 				}
 			})
@@ -264,17 +264,17 @@ func (m *Model) profileCard(p config.ProfileMeta) {
 				ui.Row().FillWidth().Items(ui.Center).Children(func() {
 					ui.Text(usageText).FontSize(11).Muted()
 					ui.Spacer()
-					ui.Text(state.FormatExpire(p.Expire)).FontSize(11).Muted()
+					ui.Text(state.FormatExpire(p.Expire, m.Lang())).FontSize(11).Muted()
 				})
 				if p.Total > 0 {
 					ui.Progress(frac).FillWidth().Height(6)
 				}
-				metaLine := "更新于 " + state.FormatRelativeTime(p.UpdatedAt)
+				metaLine := m.T("更新于 ", "Updated ") + state.FormatRelativeTime(p.UpdatedAt, m.Lang())
 				if p.Type == "remote" && p.UpdateMinutes > 0 {
-					metaLine += " · 自动更新 " + formatUpdateInterval(p.UpdateMinutes)
+					metaLine += m.T(" · 自动更新 ", " · auto-update ") + m.formatUpdateInterval(p.UpdateMinutes)
 				}
 				if len(p.Overrides) > 0 {
-					metaLine += fmt.Sprintf(" · %d 个覆写", len(p.Overrides))
+					metaLine += fmt.Sprintf(m.T(" · %d 个覆写", " · %d overrides"), len(p.Overrides))
 				}
 				ui.Text(metaLine).FontSize(11).Muted().Ellipsis()
 			})
@@ -287,39 +287,39 @@ func (m *Model) profileCard(p config.ProfileMeta) {
 					})
 				}
 				if !active {
-					if compact(ui.Button("启用 "+p.Name).Primary(), "启用").Clicked() {
+					if compact(ui.Button(m.T("启用 ", "Enable ")+p.Name).Primary(), m.T("启用", "Enable")).Clicked() {
 						id := p.ID
 						ui.After(func() { m.App.ActivateProfile(id) })
 					}
 				}
 				if p.Type == "remote" && p.URL != "" {
-					if compact(ui.Button("更新 "+p.Name).Outline(), "更新").
+					if compact(ui.Button(m.T("更新 ", "Update ")+p.Name).Outline(), m.T("更新", "Update")).
 						Disabled(busy).
 						Clicked() {
 						urlStr, name, id := p.URL, p.Name, p.ID
 						ui.After(func() { m.App.DownloadProfileAsync(urlStr, name, id) })
 					}
 				}
-				if compact(ui.Button("编辑 "+p.Name).Outline(), "编辑").Clicked() {
+				if compact(ui.Button(m.T("编辑 ", "Edit ")+p.Name).Outline(), m.T("编辑", "Edit")).Clicked() {
 					id, name := p.ID, p.Name
 					ui.After(func() {
 						raw, err := m.App.Store.ReadProfileYAML(id)
 						if err != nil {
-							m.Toaster.Show("读取失败", err.Error(), ui.ToastError)
+							m.Toaster.Show(m.T("读取失败", "Read failed"), err.Error(), ui.ToastError)
 							return
 						}
 						m.openProfileEditor(id, name, raw)
 					})
 				}
 				ui.Spacer()
-				if ui.Button("删除 " + p.Name).DangerOutline().XSmall().Icon(IconTrash).IconOnly().Clicked() {
+				if ui.Button(m.T("删除 ", "Delete ") + p.Name).DangerOutline().XSmall().Icon(IconTrash).IconOnly().Clicked() {
 					id, name := p.ID, p.Name
 					ui.After(func() {
 						if err := m.App.DeleteProfile(id); err != nil {
-							m.Toaster.Show("删除失败", err.Error(), ui.ToastError)
+							m.Toaster.Show(m.T("删除失败", "Delete failed"), err.Error(), ui.ToastError)
 							return
 						}
-						m.Toaster.Show("已删除订阅", name, ui.ToastInfo)
+						m.Toaster.Show(m.T("已删除订阅", "Profile Deleted"), name, ui.ToastInfo)
 					})
 				}
 			})
@@ -328,33 +328,33 @@ func (m *Model) profileCard(p config.ProfileMeta) {
 	prof := p
 	ui.ContextMenu(card, func(items *ui.MenuItems) {
 		if !active {
-			if items.Item("启用").Clicked() {
+			if items.Item(m.T("启用", "Enable")).Clicked() {
 				ui.After(func() { m.App.ActivateProfile(prof.ID) })
 			}
 		}
 		if prof.Type == "remote" && prof.URL != "" {
-			if items.Item("立即更新").Clicked() {
+			if items.Item(m.T("立即更新", "Update Now")).Clicked() {
 				ui.After(func() { m.App.DownloadProfileAsync(prof.URL, prof.Name, prof.ID) })
 			}
-			if items.Item("复制订阅链接").Clicked() {
+			if items.Item(m.T("复制订阅链接", "Copy Subscription URL")).Clicked() {
 				ui.After(func() {
 					if err := app.SetClipboardText(prof.URL); err != nil {
-						m.Toaster.Show("复制失败", err.Error(), ui.ToastError)
+						m.Toaster.Show(m.T("复制失败", "Copy failed"), err.Error(), ui.ToastError)
 					} else {
-						m.Toaster.Show("已复制", "订阅链接已复制到剪贴板", ui.ToastSuccess)
+						m.Toaster.Show(m.T("已复制", "Copied"), m.T("订阅链接已复制到剪贴板", "Subscription URL copied to the clipboard"), ui.ToastSuccess)
 					}
 				})
 			}
 			if prof.HomeURL != "" {
-				if items.Item("打开主页").Clicked() {
+				if items.Item(m.T("打开主页", "Open Home Page")).Clicked() {
 					ui.After(func() {
 						if err := app.OpenURL(prof.HomeURL); err != nil {
-							m.Toaster.Show("打开链接失败", err.Error(), ui.ToastError)
+							m.Toaster.Show(m.T("打开链接失败", "Failed to open link"), err.Error(), ui.ToastError)
 						}
 					})
 				}
 			}
-			if items.Item("自动更新设置...").Clicked() {
+			if items.Item(m.T("自动更新设置...", "Auto-Update Settings...")).Clicked() {
 				ui.After(func() {
 					m.ScheduleProfileID = prof.ID
 					m.ScheduleName = prof.Name
@@ -364,50 +364,50 @@ func (m *Model) profileCard(p config.ProfileMeta) {
 			}
 			items.Separator()
 		}
-		if items.Item("覆写绑定...").Clicked() {
+		if items.Item(m.T("覆写绑定...", "Override Bindings...")).Clicked() {
 			ui.After(func() {
 				m.ProfileOverridesID = prof.ID
 				m.ProfileOverridesName = prof.Name
 				m.ProfileOverridesModalOpen = true
 			})
 		}
-		if items.Item("编辑文件").Clicked() {
+		if items.Item(m.T("编辑文件", "Edit File")).Clicked() {
 			ui.After(func() {
 				raw, err := m.App.Store.ReadProfileYAML(prof.ID)
 				if err != nil {
-					m.Toaster.Show("读取失败", err.Error(), ui.ToastError)
+					m.Toaster.Show(m.T("读取失败", "Read failed"), err.Error(), ui.ToastError)
 					return
 				}
 				m.openProfileEditor(prof.ID, prof.Name, raw)
 			})
 		}
-		if items.Item("导出 / 另存为...").Clicked() {
+		if items.Item(m.T("导出 / 另存为...", "Export / Save As...")).Clicked() {
 			ui.After(func() { m.exportProfileYAML(prof) })
 		}
 		items.Separator()
-		if items.Item("删除").Clicked() {
+		if items.Item(m.T("删除", "Delete")).Clicked() {
 			ui.After(func() {
 				if err := m.App.DeleteProfile(prof.ID); err != nil {
-					m.Toaster.Show("删除失败", err.Error(), ui.ToastError)
+					m.Toaster.Show(m.T("删除失败", "Delete failed"), err.Error(), ui.ToastError)
 					return
 				}
-				m.Toaster.Show("已删除订阅", prof.Name, ui.ToastInfo)
+				m.Toaster.Show(m.T("已删除订阅", "Profile Deleted"), prof.Name, ui.ToastInfo)
 			})
 		}
 	})
 }
 
-func formatUpdateInterval(minutes int) string {
+func (m *Model) formatUpdateInterval(minutes int) string {
 	if minutes <= 0 {
-		return "关闭"
+		return m.T("关闭", "Off")
 	}
 	if minutes%1440 == 0 {
-		return fmt.Sprintf("%d 天", minutes/1440)
+		return fmt.Sprintf(m.T("%d 天", "%d days"), minutes/1440)
 	}
 	if minutes%60 == 0 {
-		return fmt.Sprintf("%d 小时", minutes/60)
+		return fmt.Sprintf(m.T("%d 小时", "%d hours"), minutes/60)
 	}
-	return fmt.Sprintf("%d 分钟", minutes)
+	return fmt.Sprintf(m.T("%d 分钟", "%d minutes"), minutes)
 }
 
 func (m *Model) profileEditModal() {
@@ -415,11 +415,11 @@ func (m *Model) profileEditModal() {
 		return
 	}
 	m.syncProfileEditorSnapshots()
-	title := "编辑配置 YAML"
-	desc := "支持行号、YAML 语法高亮以及查找替换（Ctrl+F / Ctrl+H），保存前会自动校验格式。"
+	title := m.T("编辑配置 YAML", "Edit Profile YAML")
+	desc := m.T("支持行号、YAML 语法高亮以及查找替换（Ctrl+F / Ctrl+H），保存前会自动校验格式。", "Line numbers, YAML syntax highlighting and find/replace (Ctrl+F / Ctrl+H); the format is validated before saving.")
 	if m.EditTargetKind == "override" {
-		title = "编辑覆写 YAML"
-		desc = "支持行号、语法高亮与查找替换，兼容 ! / + / <> / null 覆写规则，保存前自动校验。"
+		title = m.T("编辑覆写 YAML", "Edit Override YAML")
+		desc = m.T("支持行号、语法高亮与查找替换，兼容 ! / + / <> / null 覆写规则，保存前自动校验。", "Line numbers, syntax highlighting and find/replace, with the ! / + / <> / null override rules; validated before saving.")
 	}
 	ui.Modal(&m.EditModalOpen, title, ui.ModalSpec{
 		Description: desc,
@@ -433,26 +433,26 @@ func (m *Model) profileEditModal() {
 					ui.Spacer()
 				}
 				lines := strings.Count(m.EditYAML, "\n") + 1
-				ui.Text(fmt.Sprintf("%d 行", lines)).FontSize(11).Muted().Mono()
-				if ui.Button("查找").Icon(IconSearch).Outline().XSmall().Clicked() {
+				ui.Text(fmt.Sprintf(m.T("%d 行", "%d lines"), lines)).FontSize(11).Muted().Mono()
+				if ui.Button(m.T("查找", "Find")).Icon(IconSearch).Outline().XSmall().Clicked() {
 					m.openFindBar(false)
 				}
-				if ui.Button("替换").Outline().XSmall().Clicked() {
+				if ui.Button(m.T("替换", "Replace")).Outline().XSmall().Clicked() {
 					m.openFindBar(true)
 				}
 			})
 			if m.EditFindOpen {
-				codeeditor.FindBarView("查找与替换", &m.EditFind).FillWidth()
+				codeeditor.FindBarView(m.T("查找与替换", "Find and Replace"), &m.EditFind).FillWidth()
 			}
 			m.paintEditCodeControl().FillWidth().Height(400)
 		})
 	}, func() {
 		ui.Row().FillWidth().Gap(8).Items(ui.Center).Justify(ui.End).Children(func() {
 			m.paintToasts(1)
-			if ui.Button("取消").Outline().Clicked() {
+			if ui.Button(m.T("取消", "Cancel")).Outline().Clicked() {
 				m.EditModalOpen = false
 			}
-			if ui.Button("保存 YAML").Primary().Clicked() {
+			if ui.Button(m.T("保存 YAML", "Save YAML")).Primary().Clicked() {
 				content := m.EditDoc.String()
 				m.EditYAML = content
 				var err error
@@ -462,11 +462,11 @@ func (m *Model) profileEditModal() {
 					err = m.App.SaveProfileYAML(m.EditProfileID, content)
 				}
 				if err != nil {
-					ui.After(func() { m.Toaster.Show("保存失败", err.Error(), ui.ToastError) })
+					ui.After(func() { m.Toaster.Show(m.T("保存失败", "Save failed"), err.Error(), ui.ToastError) })
 					return
 				}
 				m.EditModalOpen = false
-				m.Toaster.Show("已保存", m.EditProfileName, ui.ToastSuccess)
+				m.Toaster.Show(m.T("已保存", "Saved"), m.EditProfileName, ui.ToastSuccess)
 			}
 		})
 	})
@@ -476,18 +476,18 @@ func (m *Model) profileScheduleModal() {
 	if !m.ScheduleModalOpen {
 		return
 	}
-	ui.Modal(&m.ScheduleModalOpen, "订阅自动更新设置", ui.ModalSpec{
-		Description: "设置更新间隔（分钟），填 0 表示关闭后台自动更新。",
+	ui.Modal(&m.ScheduleModalOpen, m.T("订阅自动更新设置", "Profile Auto-Update"), ui.ModalSpec{
+		Description: m.T("设置更新间隔（分钟），填 0 表示关闭后台自动更新。", "Set the update interval in minutes; 0 turns background auto-update off."),
 		Width:       460,
 	}, func() {
 		ui.Column().FillWidth().Gap(10).Children(func() {
 			ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				ui.Text("订阅名称").FontSize(13).Width(125)
-				ui.TextField(&m.ScheduleName, "订阅名称", "我的订阅").Grow(1)
+				ui.Text(m.T("订阅名称", "Profile name")).FontSize(13).Width(125)
+				ui.TextField(&m.ScheduleName, m.T("订阅名称", "Profile name"), m.T("我的订阅", "My profile")).Grow(1)
 			})
 			ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				ui.Text("更新间隔（分钟）").FontSize(13).Width(125)
-				ui.TextField(&m.ScheduleMinutesStr, "更新间隔（分钟）", "0").Width(120)
+				ui.Text(m.T("更新间隔（分钟）", "Update interval (minutes)")).FontSize(13).Width(125)
+				ui.TextField(&m.ScheduleMinutesStr, m.T("更新间隔（分钟）", "Update interval (minutes)"), "0").Width(120)
 				ui.Spacer()
 			})
 			ui.Row().FillWidth().Gap(6).Items(ui.Center).Children(func() {
@@ -495,11 +495,11 @@ func (m *Model) profileScheduleModal() {
 					label string
 					mins  string
 				}{
-					{"关闭", "0"},
-					{"1 小时", "60"},
-					{"6 小时", "360"},
-					{"12 小时", "720"},
-					{"24 小时", "1440"},
+					{m.T("关闭", "Off"), "0"},
+					{m.T("1 小时", "1 hour"), "60"},
+					{m.T("6 小时", "6 hours"), "360"},
+					{m.T("12 小时", "12 hours"), "720"},
+					{m.T("24 小时", "24 hours"), "1440"},
 				} {
 					if ui.Button(preset.label).Outline().XSmall().Clicked() {
 						m.ScheduleMinutesStr = preset.mins
@@ -510,21 +510,25 @@ func (m *Model) profileScheduleModal() {
 	}, func() {
 		ui.Row().FillWidth().Gap(8).Items(ui.Center).Justify(ui.End).Children(func() {
 			m.paintToasts(1)
-			if ui.Button("取消").Outline().Clicked() {
+			if ui.Button(m.T("取消", "Cancel")).Outline().Clicked() {
 				m.ScheduleModalOpen = false
 			}
-			if ui.Button("保存设置").Primary().Clicked() {
+			if ui.Button(m.T("保存设置", "Save")).Primary().Clicked() {
 				mins, err := strconv.Atoi(strings.TrimSpace(m.ScheduleMinutesStr))
 				if err != nil || mins < 0 {
-					ui.After(func() { m.Toaster.Show("无效的更新间隔", "请输入非负整数（分钟）。", ui.ToastError) })
+					ui.After(func() {
+						m.Toaster.Show(m.T("无效的更新间隔", "Invalid update interval"), m.T("请输入非负整数（分钟）。", "Enter a non-negative whole number of minutes."), ui.ToastError)
+					})
 					return
 				}
 				if err := m.App.UpdateProfileSchedule(m.ScheduleProfileID, m.ScheduleName, mins); err != nil {
-					ui.After(func() { m.Toaster.Show("保存定时更新失败", err.Error(), ui.ToastError) })
+					ui.After(func() {
+						m.Toaster.Show(m.T("保存定时更新失败", "Failed to save the auto-update schedule"), err.Error(), ui.ToastError)
+					})
 					return
 				}
 				m.ScheduleModalOpen = false
-				m.Toaster.Show("定时更新已保存", formatUpdateInterval(mins), ui.ToastSuccess)
+				m.Toaster.Show(m.T("定时更新已保存", "Auto-update saved"), m.formatUpdateInterval(mins), ui.ToastSuccess)
 			}
 		})
 	})

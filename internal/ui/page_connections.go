@@ -119,6 +119,7 @@ func (m *Model) prepareConnRows() int {
 		}
 	}
 	m.ConnRows.rows = out
+	m.ConnRows.lang = m.Lang()
 	m.sortConnRows()
 	return len(m.ConnRows.rows)
 }
@@ -214,7 +215,7 @@ func (m *Model) connectionDetailDrawer() {
 			detailRow(m.T("实时上传速率", "Upload Speed"), state.FormatSpeed(conn.UpSpeed))
 			detailRow(m.T("下载量", "Downloaded"), state.FormatBytes(conn.Download))
 			detailRow(m.T("上传量", "Uploaded"), state.FormatBytes(conn.Upload))
-			detailRow(m.T("持续时长", "Duration"), state.FormatDurationShort(conn.Start))
+			detailRow(m.T("持续时长", "Duration"), state.FormatDurationShort(conn.Start, m.Lang()))
 		})
 	}, func() {
 		ui.Row().Gap(8).Justify(ui.End).Children(func() {

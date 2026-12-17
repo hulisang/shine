@@ -80,27 +80,27 @@ func (m *Model) geoResourcesCard(external, coreRunning bool) {
 		Background(theme.Card).Border(1, theme.Border).
 		Children(func() {
 			ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				ui.Text("GEO 数据库（GeoIP / GeoSite / GeoLite / ASN）").FontSize(14).Bold().Ellipsis().Grow(1).Basis(0)
+				ui.Text(m.T("GEO 数据库（GeoIP / GeoSite / GeoLite / ASN）", "GEO Databases (GeoIP / GeoSite / GeoLite / ASN)")).FontSize(14).Bold().Ellipsis().Grow(1).Basis(0)
 				if coreRunning {
-					modeText := "MMDB 模式"
+					modeText := m.T("MMDB 模式", "MMDB mode")
 					if m.App.CoreConfig.GeodataMode {
-						modeText = "DAT 模式"
+						modeText = m.T("DAT 模式", "DAT mode")
 					}
 					ui.Text(modeText).FontSize(10).Muted().
 						PadSides(2, 7, 2, 7).Radius(6).Background(theme.Muted)
 				}
 				if !external {
-					if ui.Button("打开工作目录").Outline().XSmall().Clicked() {
+					if ui.Button(m.T("打开工作目录", "Open Working Directory")).Outline().XSmall().Clicked() {
 						_ = m.App.Platform.OpenFolder(m.App.Store.WorkDir())
 					}
 				}
 			})
 
 			if external {
-				ui.Wrap("外部控制器模式下无法直接读取远端内核的工作目录，以下文件状态显示为未知；「更新 GEO」仅触发 POST /configs/geo 更新。").
+				ui.Wrap(m.T("外部控制器模式下无法直接读取远端内核的工作目录，以下文件状态显示为未知；「更新 GEO」仅触发 POST /configs/geo 更新。", "In external controller mode the remote core's working directory cannot be read, so the file status below shows as unknown. Update GEO only sends POST /configs/geo.")).
 					FontSize(11).Muted().FillWidth()
 			} else {
-				ui.Wrap("直接检查托管工作目录（" + m.App.Store.WorkDir() + "）中的本地数据库文件状态；「更新 GEO」仅向运行中内核触发 POST /configs/geo，不作为状态查询。").
+				ui.Wrap(m.T("直接检查托管工作目录（", "Checks the local database files in the managed working directory (") + m.App.Store.WorkDir() + m.T("）中的本地数据库文件状态；「更新 GEO」仅向运行中内核触发 POST /configs/geo，不作为状态查询。", "). Update GEO only sends POST /configs/geo to the running core; it is not a status query.")).
 					FontSize(11).Muted().FillWidth()
 			}
 
@@ -115,23 +115,26 @@ func (m *Model) geoResourcesCard(external, coreRunning bool) {
 func (m *Model) geoResourceTile(item geodata.ResourceStatus, external bool) {
 	theme := ui.PageTheme()
 
-	badgeText := "缺失"
+	badgeText := m.T("缺失", "Missing")
 	badgeBg := theme.Muted
 	badgeFg := theme.MutedForeground
-	detail := "未找到文件"
+	detail := m.T("未找到文件", "File not found")
 	if external {
-		badgeText = "未知"
-		detail = "由外部内核目录管理"
+		badgeText = m.T("未知", "Unknown")
+		detail = m.T("由外部内核目录管理", "Managed by the external core directory")
 	} else if item.Err != "" {
-		badgeText = "异常"
+		badgeText = m.T("异常", "Error")
 		badgeBg = theme.Danger.WithAlpha(0.16)
 		badgeFg = theme.Danger
 		detail = item.Err
+		if item.Err == "目标路径不是普通文件" {
+			detail = m.T(item.Err, "Target path is not a regular file")
+		}
 	} else if item.Exists {
-		badgeText = "已就绪"
+		badgeText = m.T("已就绪", "Ready")
 		badgeBg = theme.Success.WithAlpha(0.16)
 		badgeFg = theme.Success
-		detail = fmt.Sprintf("%s · %s", state.FormatBytes(item.Size), state.FormatRelativeTime(item.ModTime))
+		detail = fmt.Sprintf("%s · %s", state.FormatBytes(item.Size), state.FormatRelativeTime(item.ModTime, m.Lang()))
 	}
 
 	ui.Key("geo-" + item.Key)
@@ -155,19 +158,19 @@ func (m *Model) proxyProvidersCard(coreRunning bool) {
 		Background(theme.Card).Border(1, theme.Border).
 		Children(func() {
 			ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				ui.Text("代理集合（Proxy Providers）").FontSize(14).Bold().Ellipsis().Grow(1).Basis(0)
-				ui.Text(fmt.Sprintf("%d 个", len(m.App.ProxyProviders))).FontSize(11).Muted().
+				ui.Text(m.T("代理集合（Proxy Providers）", "Proxy Providers")).FontSize(14).Bold().Ellipsis().Grow(1).Basis(0)
+				ui.Text(fmt.Sprintf(m.T("%d 个", "%d"), len(m.App.ProxyProviders))).FontSize(11).Muted().
 					PadSides(2, 7, 2, 7).Radius(6).Background(theme.Muted)
-				if ui.Button("更新全部代理集合").Outline().XSmall().
+				if ui.Button(m.T("更新全部代理集合", "Update All Proxy Providers")).Outline().XSmall().
 					Disabled(!coreRunning || len(m.App.ProxyProviders) == 0).Clicked() {
 					m.App.UpdateAllProxyProvidersAsync()
 				}
 			})
 
 			if len(m.App.ProxyProviders) == 0 {
-				msg := "当前配置未包含外部代理集合（Proxy Providers）。"
+				msg := m.T("当前配置未包含外部代理集合（Proxy Providers）。", "The current configuration has no proxy providers.")
 				if !coreRunning {
-					msg = "请先启动或连接 Mihomo 内核以查看代理集合。"
+					msg = m.T("请先启动或连接 Mihomo 内核以查看代理集合。", "Start or connect to the Mihomo core to see proxy providers.")
 				}
 				ui.Text(msg).FontSize(12).Muted()
 				return
@@ -185,9 +188,9 @@ func (m *Model) proxyProviderTile(prov mihomo.ProxyProvider, coreRunning bool) {
 	theme := ui.PageTheme()
 	updating := m.App.IsProxyProviderUpdating(prov.Name)
 	inline := strings.EqualFold(prov.VehicleType, "Inline")
-	updatedText := "未知更新时间"
+	updatedText := m.T("未知更新时间", "Update time unknown")
 	if !prov.UpdatedAt.IsZero() {
-		updatedText = "更新于 " + state.FormatRelativeTime(prov.UpdatedAt)
+		updatedText = m.T("更新于 ", "Updated ") + state.FormatRelativeTime(prov.UpdatedAt, m.Lang())
 	}
 
 	ui.Key("pprov-" + prov.Name)
@@ -203,7 +206,7 @@ func (m *Model) proxyProviderTile(prov mihomo.ProxyProvider, coreRunning bool) {
 			})
 
 			ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				ui.Text(fmt.Sprintf("%d 个节点", len(prov.Proxies))).FontSize(11).Bold().Color(theme.Primary)
+				ui.Text(fmt.Sprintf(m.T("%d 个节点", "%d nodes"), len(prov.Proxies))).FontSize(11).Bold().Color(theme.Primary)
 				ui.Spacer()
 				ui.Text(updatedText).FontSize(11).Muted()
 			})
@@ -221,7 +224,7 @@ func (m *Model) proxyProviderTile(prov mihomo.ProxyProvider, coreRunning bool) {
 					ui.Row().FillWidth().Items(ui.Center).Children(func() {
 						ui.Text(fmt.Sprintf("%s / %s", state.FormatBytes(used), state.FormatBytes(prov.SubscriptionInfo.Total))).FontSize(10).Muted()
 						ui.Spacer()
-						ui.Text(state.FormatExpire(prov.SubscriptionInfo.Expire)).FontSize(10).Muted()
+						ui.Text(state.FormatExpire(prov.SubscriptionInfo.Expire, m.Lang())).FontSize(10).Muted()
 					})
 					ui.Progress(frac).FillWidth().Height(5)
 				})
@@ -232,10 +235,10 @@ func (m *Model) proxyProviderTile(prov mihomo.ProxyProvider, coreRunning bool) {
 				if updating {
 					ui.Spinner()
 				}
-				btn := ui.Button("更新代理集合 " + prov.Name).Outline().XSmall().
+				btn := ui.Button(m.T("更新代理集合 ", "Update proxy provider ") + prov.Name).Outline().XSmall().
 					Disabled(!coreRunning || updating || inline).
 					Children(func() {
-						ui.Text("更新").FontSize(theme.Metrics.FontSizeS).Weight(gfx.WeightMedium)
+						ui.Text(m.T("更新", "Update")).FontSize(theme.Metrics.FontSizeS).Weight(gfx.WeightMedium)
 					})
 				if btn.Clicked() {
 					name := prov.Name
@@ -252,19 +255,19 @@ func (m *Model) ruleProvidersCard(coreRunning bool) {
 		Background(theme.Card).Border(1, theme.Border).
 		Children(func() {
 			ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
-				ui.Text("规则集合（Rule Providers）").FontSize(14).Bold().Ellipsis().Grow(1).Basis(0)
-				ui.Text(fmt.Sprintf("%d 个", len(m.App.RuleProviders))).FontSize(11).Muted().
+				ui.Text(m.T("规则集合（Rule Providers）", "Rule Providers")).FontSize(14).Bold().Ellipsis().Grow(1).Basis(0)
+				ui.Text(fmt.Sprintf(m.T("%d 个", "%d"), len(m.App.RuleProviders))).FontSize(11).Muted().
 					PadSides(2, 7, 2, 7).Radius(6).Background(theme.Muted)
-				if ui.Button("更新全部规则集合").Outline().XSmall().
+				if ui.Button(m.T("更新全部规则集合", "Update All Rule Providers")).Outline().XSmall().
 					Disabled(!coreRunning || len(m.App.RuleProviders) == 0).Clicked() {
 					m.App.UpdateAllRuleProvidersAsync()
 				}
 			})
 
 			if len(m.App.RuleProviders) == 0 {
-				msg := "当前配置未包含外部规则集合（Rule Providers）。"
+				msg := m.T("当前配置未包含外部规则集合（Rule Providers）。", "The current configuration has no rule providers.")
 				if !coreRunning {
-					msg = "请先启动或连接 Mihomo 内核以查看规则集合。"
+					msg = m.T("请先启动或连接 Mihomo 内核以查看规则集合。", "Start or connect to the Mihomo core to see rule providers.")
 				}
 				ui.Text(msg).FontSize(12).Muted()
 				return
@@ -282,12 +285,12 @@ func (m *Model) ruleProviderTile(prov mihomo.RuleProvider, coreRunning bool) {
 	theme := ui.PageTheme()
 	updating := m.App.IsRuleProviderUpdating(prov.Name)
 	inline := strings.EqualFold(prov.VehicleType, "Inline")
-	updatedText := "未知更新时间"
+	updatedText := m.T("未知更新时间", "Update time unknown")
 	if !prov.UpdatedAt.IsZero() {
-		updatedText = "更新于 " + state.FormatRelativeTime(prov.UpdatedAt)
+		updatedText = m.T("更新于 ", "Updated ") + state.FormatRelativeTime(prov.UpdatedAt, m.Lang())
 	}
 
-	metaParts := []string{fmt.Sprintf("%d 条规则", prov.RuleCount)}
+	metaParts := []string{fmt.Sprintf(m.T("%d 条规则", "%d rules"), prov.RuleCount)}
 	if prov.Behavior != "" {
 		metaParts = append(metaParts, prov.Behavior)
 	}
@@ -314,10 +317,10 @@ func (m *Model) ruleProviderTile(prov mihomo.RuleProvider, coreRunning bool) {
 				if updating {
 					ui.Spinner()
 				}
-				btn := ui.Button("更新规则集合 " + prov.Name).Outline().XSmall().
+				btn := ui.Button(m.T("更新规则集合 ", "Update rule provider ") + prov.Name).Outline().XSmall().
 					Disabled(!coreRunning || updating || inline).
 					Children(func() {
-						ui.Text("更新").FontSize(theme.Metrics.FontSizeS).Weight(gfx.WeightMedium)
+						ui.Text(m.T("更新", "Update")).FontSize(theme.Metrics.FontSizeS).Weight(gfx.WeightMedium)
 					})
 				if btn.Clicked() {
 					name := prov.Name
