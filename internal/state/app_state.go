@@ -166,6 +166,7 @@ type AppState struct {
 	streamCancel           context.CancelFunc
 	streamCtx              context.Context
 	streamClient           *mihomo.Client
+	logStreamCancel        context.CancelFunc
 	refreshCancel          context.CancelFunc
 	gcSessionStartedAt     time.Time
 	gcLastAttemptAt        time.Time
@@ -678,7 +679,7 @@ func (s *AppState) StopStreams() {
 	defer s.mu.Unlock()
 	if s.streamCancel != nil {
 		s.streamCancel()
-		s.streamCancel, s.streamCtx, s.streamClient, s.refreshCancel = nil, nil, nil, nil
+		s.streamCancel, s.streamCtx, s.streamClient, s.logStreamCancel, s.refreshCancel = nil, nil, nil, nil, nil
 	}
 	s.streamSession++
 	s.gcSessionStartedAt = time.Time{}
@@ -733,7 +734,32 @@ func (s *AppState) StartStreams(cli *mihomo.Client) {
 	go runLoop(func(c context.Context) error { return cli.StreamTraffic(c, callbacks.traffic) })
 	go runLoop(func(c context.Context) error { return cli.StreamMemory(c, callbacks.memory) })
 	go runLoop(func(c context.Context) error { return cli.StreamConnections(c, callbacks.connections) })
-	go runLoop(func(c context.Context) error { return cli.StreamLogs(c, s.Store.Config().Core.LogLevel, callbacks.log) })
+	go runLoop(func(c context.Context) error {
+		attempt, cancelAttempt := context.WithCancel(c)
+		s.mu.Lock()
+		if s.streamCtx != c {
+			s.mu.Unlock()
+			cancelAttempt()
+			return context.Canceled
+		}
+		s.logStreamCancel = cancelAttempt
+		s.mu.Unlock()
+
+		err := cli.StreamLogs(attempt, s.Store.Config().Core.LogLevel, callbacks.log)
+		cancelAttempt()
+		s.mu.Lock()
+		if s.streamCtx == c {
+			s.logStreamCancel = nil
+		}
+		s.mu.Unlock()
+		if c.Err() != nil {
+			return context.Canceled
+		}
+		if errors.Is(err, context.Canceled) {
+			return nil
+		}
+		return err
+	})
 }
 
 type streamCallbacks struct {
@@ -876,6 +902,10 @@ func (s *AppState) finishControllerOperation(session uint64, toast ToastMsg, ref
 }
 
 func (s *AppState) updateCoreSetting(toastTitle string, update func(*config.CoreSettings), buildPatch func(config.CoreSettings) map[string]any) {
+	s.updateCoreSettingAfter(toastTitle, update, buildPatch, nil)
+}
+
+func (s *AppState) updateCoreSettingAfter(toastTitle string, update func(*config.CoreSettings), buildPatch func(config.CoreSettings) map[string]any, afterSuccess func()) {
 	if err := s.Store.Update(func(c *config.AppConfig) {
 		update(&c.Core)
 	}); err != nil {
@@ -903,8 +933,20 @@ func (s *AppState) updateCoreSetting(toastTitle string, update func(*config.Core
 			s.finishControllerOperation(session, ToastMsg{Title: toastTitle, Body: err.Error(), Kind: ui.ToastError}, false, nil)
 			return
 		}
+		if afterSuccess != nil {
+			afterSuccess()
+		}
 		s.finishControllerOperation(session, ToastMsg{}, true, nil)
 	}()
+}
+
+func (s *AppState) restartLogStream() {
+	s.mu.Lock()
+	cancel := s.logStreamCancel
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // syncStartupCoreSettings reconciles live-patchable core settings saved while the sidecar was starting.
@@ -996,10 +1038,11 @@ func (s *AppState) SetIPv6(enabled bool) {
 
 // SetLogLevel persists log-level and patches the active Mihomo core.
 func (s *AppState) SetLogLevel(level string) {
-	s.updateCoreSetting(
+	s.updateCoreSettingAfter(
 		"更新日志等级失败",
 		func(c *config.CoreSettings) { c.SetLogLevel(level) },
 		func(c config.CoreSettings) map[string]any { return map[string]any{"log-level": c.LogLevel} },
+		s.restartLogStream,
 	)
 }
 
