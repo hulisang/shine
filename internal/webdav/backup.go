@@ -19,6 +19,7 @@ import (
 
 	"shine/internal/appupdate"
 	"shine/internal/config"
+	"shine/internal/i18n"
 )
 
 const (
@@ -201,24 +202,24 @@ func writeZipEntry(zw *zip.Writer, name string, data []byte, mod time.Time) erro
 // ValidateBackup completely parses and verifies a backup ZIP in memory without modifying disk state.
 func ValidateBackup(zipBytes []byte) (*ValidatedBackup, error) {
 	if len(zipBytes) == 0 {
-		return nil, errors.New("备份文件为空")
+		return nil, i18n.Errorf("备份文件为空", "the backup file is empty")
 	}
 	if int64(len(zipBytes)) > MaxBackupBytes {
-		return nil, fmt.Errorf("备份文件超过 %d MiB 上限", MaxBackupBytes>>20)
+		return nil, i18n.Errorf("备份文件超过 %d MiB 上限", "the backup exceeds the %d MiB limit", MaxBackupBytes>>20)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {
-		return nil, fmt.Errorf("无效的 ZIP 备份包: %w", err)
+		return nil, i18n.Errorf("无效的 ZIP 备份包: %w", "invalid ZIP backup archive: %w", err)
 	}
 	if len(zr.File) == 0 || len(zr.File) > maxBackupEntries {
-		return nil, fmt.Errorf("备份包文件数量异常（%d）", len(zr.File))
+		return nil, i18n.Errorf("备份包文件数量异常（%d）", "unexpected number of files in the backup archive (%d)", len(zr.File))
 	}
 
 	entries := make(map[string][]byte, len(zr.File))
 	var totalExtracted int64
 	for _, f := range zr.File {
 		if f.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("备份包包含非法符号链接：%s", f.Name)
+			return nil, i18n.Errorf("备份包包含非法符号链接：%s", "the backup archive contains an illegal symbolic link: %s", f.Name)
 		}
 		cleanPath, err := sanitizeArchivePath(f.Name)
 		if err != nil {
@@ -228,44 +229,44 @@ func ValidateBackup(zipBytes []byte) (*ValidatedBackup, error) {
 			continue
 		}
 		if !isAllowedArchivePath(cleanPath) {
-			return nil, fmt.Errorf("备份包包含未允许的文件路径：%s", cleanPath)
+			return nil, i18n.Errorf("备份包包含未允许的文件路径：%s", "the backup archive contains a disallowed file path: %s", cleanPath)
 		}
 		if _, dup := entries[cleanPath]; dup {
-			return nil, fmt.Errorf("备份包包含重复文件：%s", cleanPath)
+			return nil, i18n.Errorf("备份包包含重复文件：%s", "the backup archive contains a duplicate file: %s", cleanPath)
 		}
 		rc, err := f.Open()
 		if err != nil {
-			return nil, fmt.Errorf("读取备份条目 %s 失败: %w", cleanPath, err)
+			return nil, i18n.Errorf("读取备份条目 %s 失败: %w", "failed to read backup entry %s: %w", cleanPath, err)
 		}
 		remaining := MaxBackupBytes - totalExtracted
 		data, readErr := io.ReadAll(io.LimitReader(rc, remaining+1))
 		_ = rc.Close()
 		if readErr != nil {
-			return nil, fmt.Errorf("读取备份条目 %s 失败: %w", cleanPath, readErr)
+			return nil, i18n.Errorf("读取备份条目 %s 失败: %w", "failed to read backup entry %s: %w", cleanPath, readErr)
 		}
 		totalExtracted += int64(len(data))
 		if totalExtracted > MaxBackupBytes {
-			return nil, errors.New("备份解压体积超过上限")
+			return nil, i18n.Errorf("备份解压体积超过上限", "the backup unpacks beyond the size limit")
 		}
 		entries[cleanPath] = data
 	}
 
 	manifestRaw, ok := entries[manifestFileName]
 	if !ok {
-		return nil, errors.New("备份缺少 manifest.json（非有效 Shine 备份）")
+		return nil, i18n.Errorf("备份缺少 manifest.json（非有效 Shine 备份）", "the backup has no manifest.json (not a valid Shine backup)")
 	}
 	var manifest BackupManifest
 	if err := json.Unmarshal(manifestRaw, &manifest); err != nil {
-		return nil, fmt.Errorf("解析 manifest.json 失败: %w", err)
+		return nil, i18n.Errorf("解析 manifest.json 失败: %w", "failed to parse manifest.json: %w", err)
 	}
 	if manifest.Schema != BackupSchemaVersion {
-		return nil, fmt.Errorf("不支持的备份格式版本：%d", manifest.Schema)
+		return nil, i18n.Errorf("不支持的备份格式版本：%d", "unsupported backup format version: %d", manifest.Schema)
 	}
 	if manifest.App != BackupAppID {
-		return nil, fmt.Errorf("备份不属于 Shine（app=%q）", manifest.App)
+		return nil, i18n.Errorf("备份不属于 Shine（app=%q）", "the backup does not belong to Shine (app=%q)", manifest.App)
 	}
 	if len(manifest.Files) == 0 {
-		return nil, errors.New("备份清单未声明任何文件")
+		return nil, i18n.Errorf("备份清单未声明任何文件", "the backup manifest declares no files")
 	}
 
 	// Verify exact 1:1 file match, size, and SHA-256 against manifest.json.
@@ -273,49 +274,49 @@ func ValidateBackup(zipBytes []byte) (*ValidatedBackup, error) {
 	expected[manifestFileName] = true
 	for _, mf := range manifest.Files {
 		if !isAllowedArchivePath(mf.Path) || mf.Path == manifestFileName {
-			return nil, fmt.Errorf("备份清单包含非法路径：%q", mf.Path)
+			return nil, i18n.Errorf("备份清单包含非法路径：%q", "the backup manifest contains an illegal path: %q", mf.Path)
 		}
 		data, exists := entries[mf.Path]
 		if !exists {
-			return nil, fmt.Errorf("备份缺少清单声明的文件：%s", mf.Path)
+			return nil, i18n.Errorf("备份缺少清单声明的文件：%s", "the backup is missing a file declared in the manifest: %s", mf.Path)
 		}
 		if int64(len(data)) != mf.Size {
-			return nil, fmt.Errorf("文件 %s 大小不匹配（声明 %d，实际 %d）", mf.Path, mf.Size, len(data))
+			return nil, i18n.Errorf("文件 %s 大小不匹配（声明 %d，实际 %d）", "file %s size mismatch (declared %d, actual %d)", mf.Path, mf.Size, len(data))
 		}
 		sum := sha256.Sum256(data)
 		gotHex := hex.EncodeToString(sum[:])
 		if !strings.EqualFold(gotHex, mf.SHA256) {
-			return nil, fmt.Errorf("文件 %s SHA-256 校验失败（备份已损坏）", mf.Path)
+			return nil, i18n.Errorf("文件 %s SHA-256 校验失败（备份已损坏）", "SHA-256 check failed for file %s (the backup is corrupted)", mf.Path)
 		}
 		expected[mf.Path] = true
 	}
 	for p := range entries {
 		if !expected[p] {
-			return nil, fmt.Errorf("备份包含未在清单中声明的额外文件：%s", p)
+			return nil, i18n.Errorf("备份包含未在清单中声明的额外文件：%s", "the backup contains a file the manifest does not declare: %s", p)
 		}
 	}
 
 	cfgRaw, ok := entries[configFileName]
 	if !ok {
-		return nil, errors.New("备份缺少 config.json")
+		return nil, i18n.Errorf("备份缺少 config.json", "the backup has no config.json")
 	}
 	cfg := config.DefaultConfig()
 	if err := json.Unmarshal(cfgRaw, &cfg); err != nil {
-		return nil, fmt.Errorf("备份中的 config.json 解析失败: %w", err)
+		return nil, i18n.Errorf("备份中的 config.json 解析失败: %w", "failed to parse config.json from the backup: %w", err)
 	}
 
 	// Validate every referenced profile and override YAML exists and parses as valid YAML.
 	profiles := make(map[string][]byte, len(cfg.Profiles))
 	for _, p := range cfg.Profiles {
 		if !config.IsSafeResourceID(p.ID) {
-			return nil, fmt.Errorf("备份包含无效订阅 ID：%q", p.ID)
+			return nil, i18n.Errorf("备份包含无效订阅 ID：%q", "the backup contains an invalid profile ID: %q", p.ID)
 		}
 		data, ok := entries["profiles/"+p.ID+".yaml"]
 		if !ok {
-			return nil, fmt.Errorf("备份缺少订阅文件 profiles/%s.yaml", p.ID)
+			return nil, i18n.Errorf("备份缺少订阅文件 profiles/%s.yaml", "the backup is missing the profile file profiles/%s.yaml", p.ID)
 		}
 		if err := validateYAMLMapping(data); err != nil {
-			return nil, fmt.Errorf("订阅 %s (%s) YAML 格式无效: %w", p.Name, p.ID, err)
+			return nil, i18n.Errorf("订阅 %s (%s) YAML 格式无效: %w", "invalid YAML for profile %s (%s): %w", p.Name, p.ID, err)
 		}
 		profiles[p.ID] = data
 	}
@@ -323,14 +324,14 @@ func ValidateBackup(zipBytes []byte) (*ValidatedBackup, error) {
 	overrides := make(map[string][]byte, len(cfg.Overrides))
 	for _, ov := range cfg.Overrides {
 		if !config.IsSafeResourceID(ov.ID) {
-			return nil, fmt.Errorf("备份包含无效覆写 ID：%q", ov.ID)
+			return nil, i18n.Errorf("备份包含无效覆写 ID：%q", "the backup contains an invalid override ID: %q", ov.ID)
 		}
 		data, ok := entries["overrides/"+ov.ID+".yaml"]
 		if !ok {
-			return nil, fmt.Errorf("备份缺少覆写文件 overrides/%s.yaml", ov.ID)
+			return nil, i18n.Errorf("备份缺少覆写文件 overrides/%s.yaml", "the backup is missing the override file overrides/%s.yaml", ov.ID)
 		}
 		if err := validateYAMLMapping(data); err != nil {
-			return nil, fmt.Errorf("覆写 %s (%s) YAML 格式无效: %w", ov.Name, ov.ID, err)
+			return nil, i18n.Errorf("覆写 %s (%s) YAML 格式无效: %w", "invalid YAML for override %s (%s): %w", ov.Name, ov.ID, err)
 		}
 		overrides[ov.ID] = data
 	}
@@ -340,12 +341,12 @@ func ValidateBackup(zipBytes []byte) (*ValidatedBackup, error) {
 		if strings.HasPrefix(p, "profiles/") {
 			id := strings.TrimSuffix(strings.TrimPrefix(p, "profiles/"), ".yaml")
 			if _, ok := profiles[id]; !ok {
-				return nil, fmt.Errorf("备份包含未被 config.json 引用的订阅文件：%s", p)
+				return nil, i18n.Errorf("备份包含未被 config.json 引用的订阅文件：%s", "the backup contains a profile file config.json does not reference: %s", p)
 			}
 		} else if strings.HasPrefix(p, "overrides/") {
 			id := strings.TrimSuffix(strings.TrimPrefix(p, "overrides/"), ".yaml")
 			if _, ok := overrides[id]; !ok {
-				return nil, fmt.Errorf("备份包含未被 config.json 引用的覆写文件：%s", p)
+				return nil, i18n.Errorf("备份包含未被 config.json 引用的覆写文件：%s", "the backup contains an override file config.json does not reference: %s", p)
 			}
 		}
 	}
@@ -399,14 +400,14 @@ func RestoreBackup(store *config.Store, zipBytes []byte) (*RestoreSummary, error
 
 func sanitizeArchivePath(name string) (string, error) {
 	if strings.ContainsRune(name, 0) {
-		return "", fmt.Errorf("备份路径包含非法字符：%q", name)
+		return "", i18n.Errorf("备份路径包含非法字符：%q", "the backup path contains an illegal character: %q", name)
 	}
 	norm := strings.ReplaceAll(name, `\`, "/")
 	if strings.HasPrefix(norm, "/") {
-		return "", fmt.Errorf("备份包含绝对路径：%q", name)
+		return "", i18n.Errorf("备份包含绝对路径：%q", "the backup contains an absolute path: %q", name)
 	}
 	if len(norm) >= 2 && norm[1] == ':' {
-		return "", fmt.Errorf("备份包含盘符路径：%q", name)
+		return "", i18n.Errorf("备份包含盘符路径：%q", "the backup contains a drive-letter path: %q", name)
 	}
 	parts := strings.Split(norm, "/")
 	var clean []string
@@ -415,7 +416,7 @@ func sanitizeArchivePath(name string) (string, error) {
 		case "", ".":
 			continue
 		case "..":
-			return "", fmt.Errorf("备份包含路径穿越：%q", name)
+			return "", i18n.Errorf("备份包含路径穿越：%q", "the backup contains a path traversal: %q", name)
 		default:
 			clean = append(clean, p)
 		}
@@ -452,7 +453,7 @@ func validateYAMLMapping(data []byte) error {
 	}
 	root := doc.Content[0]
 	if root.Kind != yaml.MappingNode && root.Kind != yaml.ScalarNode {
-		return errors.New("YAML 根节点必须是映射对象")
+		return i18n.Errorf("YAML 根节点必须是映射对象", "the YAML root must be a mapping")
 	}
 	return nil
 }

@@ -3,7 +3,6 @@ package state
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"shine/internal/config"
+	"shine/internal/i18n"
 	"shine/internal/mihomo"
 )
 
@@ -38,6 +38,18 @@ type ShortcutBindingStatus struct {
 	Registered bool
 	Conflict   bool
 	Error      string
+
+	// cause carries both languages of Error so the window can re-render it after a language switch.
+	cause error
+}
+
+// ErrorText returns the binding failure in lang, keeping the Simplified Chinese text whenever the
+// failure has no translation (for example a raw OS or portal error).
+func (st ShortcutBindingStatus) ErrorText(lang config.LanguageMode) string {
+	if st.cause != nil {
+		return i18n.ErrorText(st.cause, lang)
+	}
+	return st.Error
 }
 
 // ShortcutHandlers binds the callbacks executed when global shortcuts fire.
@@ -81,7 +93,7 @@ func ParseGlobalShortcut(raw string) (app.GlobalShortcut, string, error) {
 	for _, p := range parts {
 		tok := strings.TrimSpace(p)
 		if tok == "" {
-			return app.GlobalShortcut{}, "", fmt.Errorf("快捷键格式无效：%q", raw)
+			return app.GlobalShortcut{}, "", i18n.Errorf("快捷键格式无效：%q", "Invalid shortcut format: %q", raw)
 		}
 		lower := strings.ToLower(tok)
 		switch lower {
@@ -95,20 +107,20 @@ func ParseGlobalShortcut(raw string) (app.GlobalShortcut, string, error) {
 			mods |= gfx.ModifierMeta
 		default:
 			if key != "" {
-				return app.GlobalShortcut{}, "", fmt.Errorf("快捷键包含多个主键：%q", raw)
+				return app.GlobalShortcut{}, "", i18n.Errorf("快捷键包含多个主键：%q", "Shortcut contains more than one main key: %q", raw)
 			}
 			normKey, ok := normalizeShortcutKey(tok)
 			if !ok {
-				return app.GlobalShortcut{}, "", fmt.Errorf("不支持的按键：%q", tok)
+				return app.GlobalShortcut{}, "", i18n.Errorf("不支持的按键：%q", "Unsupported key: %q", tok)
 			}
 			key = normKey
 		}
 	}
 	if key == "" {
-		return app.GlobalShortcut{}, "", fmt.Errorf("缺少主键：%q", raw)
+		return app.GlobalShortcut{}, "", i18n.Errorf("缺少主键：%q", "Missing main key: %q", raw)
 	}
 	if mods == 0 {
-		return app.GlobalShortcut{}, "", fmt.Errorf("全局快捷键必须包含修饰键（如 Ctrl / Alt / Shift）：%q", raw)
+		return app.GlobalShortcut{}, "", i18n.Errorf("全局快捷键必须包含修饰键（如 Ctrl / Alt / Shift）：%q", "A global shortcut needs a modifier such as Ctrl / Alt / Shift: %q", raw)
 	}
 	return app.GlobalShortcut{Modifiers: mods, Key: key}, formatGlobalShortcut(mods, key), nil
 }
@@ -214,20 +226,23 @@ func (m *ShortcutManager) Apply(cfg config.ShortcutSettings, handlers ShortcutHa
 				Action: e.action,
 				Spec:   raw,
 				Error:  err.Error(),
+				cause:  err,
 			}
 			continue
 		}
 		if prevAction, dup := seenChord[canonical]; dup {
-			msg := fmt.Sprintf("快捷键 %s 与另一项操作重复", canonical)
+			conflict := i18n.Errorf("快捷键 %s 与另一项操作重复", "Shortcut %s is already used by another action", canonical)
 			statuses[e.action] = ShortcutBindingStatus{
 				Action:   e.action,
 				Spec:     canonical,
 				Conflict: true,
-				Error:    msg,
+				Error:    conflict.Error(),
+				cause:    conflict,
 			}
 			if prev, ok := statuses[prevAction]; ok && !prev.Conflict {
 				prev.Conflict = true
-				prev.Error = msg
+				prev.Error = conflict.Error()
+				prev.cause = conflict
 				statuses[prevAction] = prev
 			}
 			continue
@@ -241,17 +256,18 @@ func (m *ShortcutManager) Apply(cfg config.ShortcutSettings, handlers ShortcutHa
 		stop, regErr := m.register(parsed, cb)
 		if regErr != nil {
 			isConflict := !errors.Is(regErr, app.ErrUnsupported)
-			errMsg := regErr.Error()
-			if errors.Is(regErr, app.ErrUnsupported) {
-				errMsg = "当前平台不支持系统级全局快捷键"
+			var cause error
+			if isConflict {
+				cause = i18n.Errorf("注册冲突（%s 可能已被其他程序占用）：%v", "Registration conflict (%s may be taken by another program): %v", canonical, regErr)
 			} else {
-				errMsg = fmt.Sprintf("注册冲突（%s 可能已被其他程序占用）：%v", canonical, regErr)
+				cause = i18n.Errorf("当前平台不支持系统级全局快捷键", "System-wide global shortcuts are not supported on this platform")
 			}
 			statuses[e.action] = ShortcutBindingStatus{
 				Action:   e.action,
 				Spec:     canonical,
 				Conflict: isConflict,
-				Error:    errMsg,
+				Error:    cause.Error(),
+				cause:    cause,
 			}
 			continue
 		}
@@ -303,29 +319,29 @@ func (s *AppState) effectiveCoreModeSnapshot() string {
 func (s *AppState) CycleOutboundMode() string {
 	current := s.effectiveCoreModeSnapshot()
 	var next string
-	var label string
+	var labelZh, labelEn string
 	if err := s.Store.Update(func(c *config.AppConfig) {
 		switch current {
 		case "global":
 			next = "direct"
-			label = "直连"
+			labelZh, labelEn = "直连", "Direct"
 		case "direct":
 			next = "rule"
-			label = "规则"
+			labelZh, labelEn = "规则", "Rule"
 		default:
 			next = "global"
-			label = "全局"
+			labelZh, labelEn = "全局", "Global"
 		}
 		c.Core.SetMode(next)
 	}); err != nil {
-		s.PushToast("切换出站模式失败", err.Error(), ui.ToastError)
+		s.PushToast(s.T("切换出站模式失败", "Failed to switch outbound mode"), err.Error(), ui.ToastError)
 		return s.Store.Config().Core.Mode
 	}
 	s.mu.Lock()
 	s.dirtyCfg = true
 	s.liveCoreMode = next
 	s.mu.Unlock()
-	s.PushToast("出站模式已切换", label, ui.ToastInfo)
+	s.PushToast(s.T("出站模式已切换", "Outbound mode switched"), s.T(labelZh, labelEn), ui.ToastInfo)
 	s.wake()
 
 	if session, cli := s.controllerSession(); cli != nil {
@@ -338,7 +354,7 @@ func (s *AppState) CycleOutboundMode() string {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
 			if err := cli.PatchConfig(ctx, map[string]any{"mode": next}); err != nil {
-				s.finishControllerOperation(session, ToastMsg{Title: "切换出站模式失败", Body: err.Error(), Kind: ui.ToastError}, false, nil)
+				s.finishControllerOperation(session, ToastMsg{Title: s.T("切换出站模式失败", "Failed to switch outbound mode"), Body: err.Error(), Kind: ui.ToastError}, false, nil)
 				return
 			}
 			s.finishControllerOperation(session, ToastMsg{}, true, nil)
@@ -397,7 +413,7 @@ func (s *AppState) SaveGlobalShortcuts(next config.ShortcutSettings) bool {
 		}
 		_, fmtChord, err := ParseGlobalShortcut(trimmed)
 		if err != nil {
-			s.PushToast("快捷键格式错误", err.Error(), ui.ToastError)
+			s.PushToast(s.T("快捷键格式错误", "Invalid shortcut format"), i18n.ErrorText(err, s.Language()), ui.ToastError)
 			return false
 		}
 		*pair.dst = fmtChord
@@ -406,23 +422,25 @@ func (s *AppState) SaveGlobalShortcuts(next config.ShortcutSettings) bool {
 	if err := s.Store.Update(func(c *config.AppConfig) {
 		c.Shortcuts = canonical
 	}); err != nil {
-		s.PushToast("保存快捷键失败", err.Error(), ui.ToastError)
+		s.PushToast(s.T("保存快捷键失败", "Failed to save shortcuts"), err.Error(), ui.ToastError)
 		return false
 	}
 	s.Cfg = s.Store.Config()
 	s.ConfigRev++
 
 	statuses := s.ApplyGlobalShortcuts(canonical)
+	lang := s.Language()
 	var conflicts []string
 	for _, st := range statuses {
-		if st.Error != "" {
-			conflicts = append(conflicts, st.Error)
+		if text := st.ErrorText(lang); text != "" {
+			conflicts = append(conflicts, text)
 		}
 	}
 	if len(conflicts) > 0 {
-		s.PushToast("部分快捷键注册冲突", strings.Join(conflicts, "；"), ui.ToastWarning)
+		s.PushToast(s.T("部分快捷键注册冲突", "Some shortcuts failed to register"),
+			strings.Join(conflicts, s.T("；", "; ")), ui.ToastWarning)
 	} else {
-		s.PushToast("全局快捷键已更新", "", ui.ToastSuccess)
+		s.PushToast(s.T("全局快捷键已更新", "Global shortcuts updated"), "", ui.ToastSuccess)
 	}
 	return true
 }

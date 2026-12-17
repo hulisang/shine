@@ -236,7 +236,7 @@ func main() {
 		if statuses := appState.ApplyGlobalShortcuts(appState.Cfg.Shortcuts); len(statuses) > 0 {
 			for _, st := range statuses {
 				if st.Conflict && st.Error != "" {
-					appState.PushToast("全局快捷键注册冲突", st.Error, ui.ToastWarning)
+					appState.PushToast(appState.T("全局快捷键注册冲突", "Global shortcut conflict"), st.Error, ui.ToastWarning)
 					break
 				}
 			}

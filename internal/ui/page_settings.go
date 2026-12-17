@@ -9,6 +9,7 @@ import (
 
 	"shine/internal/appupdate"
 	"shine/internal/config"
+	"shine/internal/i18n"
 	"shine/internal/state"
 )
 
@@ -149,7 +150,7 @@ func (m *Model) pageSettings() {
 					autoStart := m.App.Cfg.AutoStart
 					if ui.Switch(&autoStart, "").Label(m.T("开机自启", "Launch on login")).Shrink(0).Changed() {
 						if err := m.App.Platform.SetAutoStart(autoStart); err != nil {
-							m.Toaster.Show(m.T("开机自启失败", "Auto-start failed"), err.Error(), ui.ToastError)
+							m.Toaster.Show(m.T("开机自启失败", "Auto-start failed"), i18n.ErrorText(err, m.Lang()), ui.ToastError)
 						} else if m.updateConfig(m.T("保存开机自启失败", "Failed to save auto-start"), func(cfg *config.AppConfig) { cfg.AutoStart = autoStart }) {
 							m.Toaster.Show(m.T("开机自启已更新", "Auto-start updated"), "", ui.ToastSuccess)
 						}
@@ -270,7 +271,7 @@ func (m *Model) pageSettingsAppUpdateCard() {
 			})
 
 			if !upd.Configured {
-				reason := upd.UnconfiguredReason
+				reason := m.App.AppUpdateUnconfiguredReason()
 				if reason == "" {
 					reason = m.T("未配置发布更新源与签名公钥（开发构建）", "Update feed or Ed25519 public key not configured (dev build)")
 				}
@@ -303,7 +304,7 @@ func (m *Model) pageSettingsAppUpdateCard() {
 							switch {
 							case upd.Installing:
 								ui.Spinner()
-								ui.Text(upd.InstallStep).FontSize(11).Muted()
+								ui.Text(m.App.AppUpdateInstallStepText()).FontSize(11).Muted()
 							case upd.Downloading:
 								if ui.Button(m.T("取消下载", "Cancel")).Outline().Small().Shrink(0).Clicked() {
 									m.App.CancelAppUpdateDownload()
@@ -327,8 +328,8 @@ func (m *Model) pageSettingsAppUpdateCard() {
 					})
 			}
 
-			if upd.LastError != "" {
-				ui.Wrap(upd.LastError).FontSize(11).Color(theme.Danger).FillWidth()
+			if m.App.AppUpdateLastError() != "" {
+				ui.Wrap(m.App.AppUpdateLastError()).FontSize(11).Color(theme.Danger).FillWidth()
 			}
 		})
 }
@@ -410,10 +411,10 @@ func (m *Model) pageSettingsWebDAVCard() {
 			})
 
 			if dav.LastStatus != "" && dav.LastError == "" {
-				ui.Text(dav.LastStatus).FontSize(11).Color(theme.Success)
+				ui.Text(m.T(dav.LastStatus, dav.LastStatusEN)).FontSize(11).Color(theme.Success)
 			}
 			if dav.LastError != "" {
-				ui.Wrap(dav.LastError).FontSize(11).Color(theme.Danger).FillWidth()
+				ui.Wrap(m.T(dav.LastError, dav.LastErrorEN)).FontSize(11).Color(theme.Danger).FillWidth()
 			}
 
 			if len(dav.Backups) > 0 {
@@ -550,7 +551,7 @@ func (m *Model) shortcutSettingRow(action, label string, field *string, placehol
 			ui.Spacer()
 		})
 		if st.Error != "" {
-			ui.Wrap(st.Error).FontSize(11).Color(theme.Danger).FillWidth()
+			ui.Wrap(st.ErrorText(m.Lang())).FontSize(11).Color(theme.Danger).FillWidth()
 		}
 	})
 }

@@ -17,6 +17,9 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/update"
+
+	"shine/internal/config"
+	"shine/internal/i18n"
 )
 
 //go:embed public_keys.txt
@@ -50,6 +53,10 @@ const (
 	maxPortableExtract   = 512 << 20 // 512 MiB cap against zip bombs
 	maxPortableFileCount = 2048
 )
+
+// StepUnpackingPortable is the progress step reported before a portable ZIP payload is extracted;
+// it is a stable token so the UI can translate it.
+const StepUnpackingPortable = "unpacking portable archive"
 
 var (
 	runtimeMu      sync.RWMutex
@@ -150,18 +157,26 @@ func firstNonCommentLine(text string) string {
 
 // Configured reports whether both an HTTPS feed URL and at least one valid Ed25519 public key are embedded.
 func Configured() (bool, string) {
-	url := FeedURL()
-	if url == "" {
-		return false, "未配置更新源地址"
+	if err := ConfigureError(); err != nil {
+		return false, err.Error()
+	}
+	return true, ""
+}
+
+// ConfigureError reports whether the embedded feed URL and Ed25519 public keys allow self-update.
+// The returned reason carries both languages so callers can re-render it after a language switch.
+func ConfigureError() error {
+	if FeedURL() == "" {
+		return i18n.Errorf("未配置更新源地址", "Update feed URL is not configured")
 	}
 	keys, err := PublicKeys()
 	if err != nil {
-		return false, err.Error()
+		return i18n.Errorf("更新签名公钥无效：%w", "Invalid update signature public key: %w", err)
 	}
 	if len(keys) == 0 {
-		return false, "未配置更新签名公钥（开发构建）"
+		return i18n.Errorf("未配置更新签名公钥（开发构建）", "Update signing public key is not configured (development build)")
 	}
-	return true, ""
+	return nil
 }
 
 // DetectInstallKind reports whether the running Shine executable is an NSIS installation or a portable ZIP copy.
@@ -326,7 +341,7 @@ func (s *Service) Install(artifactPath string, asset update.Asset, version strin
 			return fmt.Errorf("%w: portable Windows copy requires a zip asset, got %q", update.ErrManifest, asset.Format)
 		}
 		if progress != nil {
-			progress("unpacking portable archive")
+			progress(StepUnpackingPortable)
 		}
 		payloadDir, err := os.MkdirTemp("", "shine-portable-payload-")
 		if err != nil {
@@ -490,68 +505,41 @@ func sanitizeZipEntryPath(name string) (string, error) {
 	return filepath.Join(clean...), nil
 }
 
-// DescribeError maps viva/update sentinel errors into concise localized messages.
-func DescribeError(err error, langEN bool) string {
+// DescribeError maps viva/update sentinel errors into a concise message in the requested language.
+func DescribeError(err error, lang config.LanguageMode) string {
+	return i18n.ErrorText(LocalizeError(err), lang)
+}
+
+// LocalizeError maps viva/update sentinel errors into a message carrying both languages, keeping the
+// original error chain so callers can re-render the same failure after a language switch.
+func LocalizeError(err error) error {
 	if err == nil {
-		return ""
+		return nil
 	}
 	switch {
 	case errors.Is(err, update.ErrSignature):
-		if langEN {
-			return "Signature verification failed (untrusted or tampered update feed)"
-		}
-		return "更新清单 Ed25519 签名验证失败（已拒绝不受信任或被篡改的清单）"
+		return i18n.Errorf("更新清单 Ed25519 签名验证失败（已拒绝不受信任或被篡改的清单）", "Signature verification failed (untrusted or tampered update feed)")
 	case errors.Is(err, update.ErrExpired):
-		if langEN {
-			return "Update feed has expired"
-		}
-		return "更新清单已过期（拒绝重放旧清单）"
+		return i18n.Errorf("更新清单已过期（拒绝重放旧清单）", "Update feed has expired")
 	case errors.Is(err, update.ErrChecksum):
-		if langEN {
-			return "SHA-256 checksum mismatch (corrupted download discarded)"
-		}
-		return "安装包 SHA-256 校验失败（坏包已自动拒绝）"
+		return i18n.Errorf("安装包 SHA-256 校验失败（坏包已自动拒绝）", "SHA-256 checksum mismatch (corrupted download discarded)")
 	case errors.Is(err, update.ErrSize):
-		if langEN {
-			return "Downloaded file size mismatch (corrupted download discarded)"
-		}
-		return "安装包文件大小与签名清单不符（已拒绝）"
+		return i18n.Errorf("安装包文件大小与签名清单不符（已拒绝）", "Downloaded file size mismatch (corrupted download discarded)")
 	case errors.Is(err, update.ErrUntrusted):
-		if langEN {
-			return "Installer Authenticode signature check failed"
-		}
-		return "安装程序签名校验未通过（已拒绝执行）"
+		return i18n.Errorf("安装程序签名校验未通过（已拒绝执行）", "Installer Authenticode signature check failed")
 	case errors.Is(err, update.ErrManagedExternally):
-		if langEN {
-			return "Managed by system package manager (dpkg/rpm); please upgrade via package"
-		}
-		return "当前版本由系统包管理器（dpkg/rpm）安装，请使用新版安装包升级"
+		return i18n.Errorf("当前版本由系统包管理器（dpkg/rpm）安装，请使用新版安装包升级", "Managed by system package manager (dpkg/rpm); please upgrade via package")
 	case errors.Is(err, update.ErrNotWritable):
-		if langEN {
-			return "Install directory is not writable for self-update"
-		}
-		return "安装目录不可写，无法原地自动替换更新"
+		return i18n.Errorf("安装目录不可写，无法原地自动替换更新", "Install directory is not writable for self-update")
 	case errors.Is(err, update.ErrUnsupported):
-		if langEN {
-			return "In-place self-update is not supported for this package format"
-		}
-		return "当前运行形态不支持原地自动更新"
+		return i18n.Errorf("当前运行形态不支持原地自动更新", "In-place self-update is not supported for this package format")
 	case errors.Is(err, update.ErrNoAsset):
-		if langEN {
-			return "No matching update package found for this install type"
-		}
-		return "更新清单中缺少匹配当前安装形态（安装版/便携版）的产物"
+		return i18n.Errorf("更新清单中缺少匹配当前安装形态（安装版/便携版）的产物", "No matching update package found for this install type")
 	case errors.Is(err, update.ErrInterrupted):
-		if langEN {
-			return "Download interrupted (retry will resume)"
-		}
-		return "下载中断，重新点击可断点续传"
+		return i18n.Errorf("下载中断，重新点击可断点续传", "Download interrupted (retry will resume)")
 	case errors.Is(err, update.ErrManifest):
-		if langEN {
-			return "Invalid update manifest: " + err.Error()
-		}
-		return "更新清单或安装包格式无效：" + err.Error()
+		return i18n.Errorf("更新清单或安装包格式无效：%w", "Invalid update manifest: %w", err)
 	default:
-		return err.Error()
+		return err
 	}
 }

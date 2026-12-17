@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
-	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"shine/internal/i18n"
 )
 
 const (
@@ -50,20 +50,23 @@ type Client struct {
 func NewClient(cfg ClientConfig) (*Client, error) {
 	rawURL := strings.TrimSpace(cfg.BaseURL)
 	if rawURL == "" {
-		return nil, errors.New("WebDAV 服务器地址不能为空")
+		return nil, i18n.Errorf("WebDAV 服务器地址不能为空", "the WebDAV server URL cannot be empty")
 	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Host == "" {
-		return nil, fmt.Errorf("无效的 WebDAV 地址：%q", rawURL)
+		return nil, i18n.Errorf("无效的 WebDAV 地址：%q", "invalid WebDAV URL: %q", rawURL)
 	}
 	switch strings.ToLower(parsed.Scheme) {
 	case "https":
 	case "http":
 		if !isLoopbackHost(parsed.Hostname()) {
-			return nil, errors.New("为保护订阅与凭据，远程 WebDAV 必须使用 HTTPS 地址（仅本机回环允许 HTTP）")
+			return nil, i18n.Errorf(
+				"为保护订阅与凭据，远程 WebDAV 必须使用 HTTPS 地址（仅本机回环允许 HTTP）",
+				"to protect profiles and credentials, a remote WebDAV server must use HTTPS (plain HTTP is allowed only for loopback)",
+			)
 		}
 	default:
-		return nil, fmt.Errorf("不支持的协议 %q（需为 https://）", parsed.Scheme)
+		return nil, i18n.Errorf("不支持的协议 %q（需为 https://）", "unsupported scheme %q (expected https://)", parsed.Scheme)
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/")
 	if parsed.Path == "" {
@@ -79,7 +82,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 				continue
 			}
 			if seg == ".." {
-				return nil, fmt.Errorf("无效的远程目录：%q", cfg.Dir)
+				return nil, i18n.Errorf("无效的远程目录：%q", "invalid remote folder: %q", cfg.Dir)
 			}
 			dirParts = append(dirParts, seg)
 		}
@@ -156,7 +159,7 @@ func (c *Client) EnsureDir(ctx context.Context) error {
 	for i := 1; i <= len(c.dirParts); i++ {
 		resp, err := c.do(ctx, "MKCOL", c.dirURL(i), nil, nil)
 		if err != nil {
-			return fmt.Errorf("创建 WebDAV 目录失败: %w", err)
+			return i18n.Errorf("创建 WebDAV 目录失败: %w", "failed to create the WebDAV folder: %w", err)
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
@@ -166,9 +169,9 @@ func (c *Client) EnsureDir(ctx context.Context) error {
 			// 405 Method Not Allowed (standard RFC 4918) means collection already exists.
 			continue
 		case http.StatusUnauthorized, http.StatusForbidden:
-			return fmt.Errorf("WebDAV 认证失败（HTTP %d）", resp.StatusCode)
+			return i18n.Errorf("WebDAV 认证失败（HTTP %d）", "WebDAV authentication failed (HTTP %d)", resp.StatusCode)
 		default:
-			return fmt.Errorf("创建 WebDAV 目录返回 HTTP %d", resp.StatusCode)
+			return i18n.Errorf("创建 WebDAV 目录返回 HTTP %d", "creating the WebDAV folder returned HTTP %d", resp.StatusCode)
 		}
 	}
 	return nil
@@ -182,7 +185,7 @@ func (c *Client) TestConnection(ctx context.Context) error {
 		"Content-Type": "application/xml; charset=utf-8",
 	}, strings.NewReader(propBody))
 	if err != nil {
-		return fmt.Errorf("连接 WebDAV 失败: %w", err)
+		return i18n.Errorf("连接 WebDAV 失败: %w", "failed to reach the WebDAV server: %w", err)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8192))
 	_ = resp.Body.Close()
@@ -196,9 +199,9 @@ func (c *Client) TestConnection(ctx context.Context) error {
 		}
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Errorf("WebDAV 认证失败（HTTP %d）", resp.StatusCode)
+		return i18n.Errorf("WebDAV 认证失败（HTTP %d）", "WebDAV authentication failed (HTTP %d)", resp.StatusCode)
 	default:
-		return fmt.Errorf("WebDAV 服务器返回 HTTP %d", resp.StatusCode)
+		return i18n.Errorf("WebDAV 服务器返回 HTTP %d", "the WebDAV server returned HTTP %d", resp.StatusCode)
 	}
 }
 
@@ -214,7 +217,7 @@ func (c *Client) UploadBackup(ctx context.Context, name string, data []byte) err
 		"Content-Type": "application/zip",
 	}, bytes.NewReader(data))
 	if err != nil {
-		return fmt.Errorf("上传 WebDAV 备份失败: %w", err)
+		return i18n.Errorf("上传 WebDAV 备份失败: %w", "failed to upload the WebDAV backup: %w", err)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
@@ -223,9 +226,9 @@ func (c *Client) UploadBackup(ctx context.Context, name string, data []byte) err
 	case http.StatusOK, http.StatusCreated, http.StatusNoContent:
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Errorf("WebDAV 认证失败（HTTP %d）", resp.StatusCode)
+		return i18n.Errorf("WebDAV 认证失败（HTTP %d）", "WebDAV authentication failed (HTTP %d)", resp.StatusCode)
 	default:
-		return fmt.Errorf("上传备份失败（HTTP %d）", resp.StatusCode)
+		return i18n.Errorf("上传备份失败（HTTP %d）", "backup upload failed (HTTP %d)", resp.StatusCode)
 	}
 }
 
@@ -236,22 +239,22 @@ func (c *Client) DownloadBackup(ctx context.Context, name string) ([]byte, error
 	}
 	resp, err := c.do(ctx, http.MethodGet, c.targetURL(name), nil, nil)
 	if err != nil {
-		return nil, fmt.Errorf("下载 WebDAV 备份失败: %w", err)
+		return nil, i18n.Errorf("下载 WebDAV 备份失败: %w", "failed to download the WebDAV backup: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("WebDAV 认证失败（HTTP %d）", resp.StatusCode)
+		return nil, i18n.Errorf("WebDAV 认证失败（HTTP %d）", "WebDAV authentication failed (HTTP %d)", resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("下载备份失败（HTTP %d）", resp.StatusCode)
+		return nil, i18n.Errorf("下载备份失败（HTTP %d）", "backup download failed (HTTP %d)", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxBackupBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("读取备份内容失败: %w", err)
+		return nil, i18n.Errorf("读取备份内容失败: %w", "failed to read the backup contents: %w", err)
 	}
 	if int64(len(data)) > MaxBackupBytes {
-		return nil, fmt.Errorf("备份文件超过大小上限（%d MiB）", MaxBackupBytes>>20)
+		return nil, i18n.Errorf("备份文件超过大小上限（%d MiB）", "the backup exceeds the size limit (%d MiB)", MaxBackupBytes>>20)
 	}
 	return data, nil
 }
@@ -263,7 +266,7 @@ func (c *Client) DeleteBackup(ctx context.Context, name string) error {
 	}
 	resp, err := c.do(ctx, http.MethodDelete, c.targetURL(name), nil, nil)
 	if err != nil {
-		return fmt.Errorf("删除 WebDAV 备份失败: %w", err)
+		return i18n.Errorf("删除 WebDAV 备份失败: %w", "failed to delete the WebDAV backup: %w", err)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
@@ -272,9 +275,9 @@ func (c *Client) DeleteBackup(ctx context.Context, name string) error {
 	case http.StatusOK, http.StatusNoContent, http.StatusAccepted, http.StatusNotFound:
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Errorf("WebDAV 认证失败（HTTP %d）", resp.StatusCode)
+		return i18n.Errorf("WebDAV 认证失败（HTTP %d）", "WebDAV authentication failed (HTTP %d)", resp.StatusCode)
 	default:
-		return fmt.Errorf("删除备份失败（HTTP %d）", resp.StatusCode)
+		return i18n.Errorf("删除备份失败（HTTP %d）", "backup deletion failed (HTTP %d)", resp.StatusCode)
 	}
 }
 
@@ -286,7 +289,7 @@ func (c *Client) ListBackups(ctx context.Context) ([]RemoteBackup, error) {
 		"Content-Type": "application/xml; charset=utf-8",
 	}, strings.NewReader(propBody))
 	if err != nil {
-		return nil, fmt.Errorf("拉取 WebDAV 备份列表失败: %w", err)
+		return nil, i18n.Errorf("拉取 WebDAV 备份列表失败: %w", "failed to fetch the WebDAV backup list: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -294,15 +297,15 @@ func (c *Client) ListBackups(ctx context.Context) ([]RemoteBackup, error) {
 		return nil, nil
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("WebDAV 认证失败（HTTP %d）", resp.StatusCode)
+		return nil, i18n.Errorf("WebDAV 认证失败（HTTP %d）", "WebDAV authentication failed (HTTP %d)", resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusMultiStatus && resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("拉取备份列表失败（HTTP %d）", resp.StatusCode)
+		return nil, i18n.Errorf("拉取备份列表失败（HTTP %d）", "fetching the backup list failed (HTTP %d)", resp.StatusCode)
 	}
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return nil, fmt.Errorf("读取 WebDAV 列表失败: %w", err)
+		return nil, i18n.Errorf("读取 WebDAV 列表失败: %w", "failed to read the WebDAV listing: %w", err)
 	}
 	return parsePropfindBackups(raw, c.dirURL(len(c.dirParts)))
 }
@@ -334,7 +337,7 @@ type davResourceType struct {
 func parsePropfindBackups(xmlBytes []byte, dirRawURL string) ([]RemoteBackup, error) {
 	var ms davMultistatus
 	if err := xml.Unmarshal(xmlBytes, &ms); err != nil {
-		return nil, fmt.Errorf("解析 WebDAV XML 响应失败: %w", err)
+		return nil, i18n.Errorf("解析 WebDAV XML 响应失败: %w", "failed to parse the WebDAV XML response: %w", err)
 	}
 	dirParsed, _ := url.Parse(dirRawURL)
 	dirPath := ""
@@ -418,10 +421,10 @@ func parseDAVTime(raw string) (time.Time, bool) {
 
 func validateBackupFilename(name string) error {
 	if name == "" || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
-		return fmt.Errorf("无效的备份文件名：%q", name)
+		return i18n.Errorf("无效的备份文件名：%q", "invalid backup file name: %q", name)
 	}
 	if !strings.HasSuffix(strings.ToLower(name), ".zip") {
-		return fmt.Errorf("备份文件必须为 .zip 格式：%q", name)
+		return i18n.Errorf("备份文件必须为 .zip 格式：%q", "a backup file must be a .zip: %q", name)
 	}
 	return nil
 }
