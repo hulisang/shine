@@ -174,6 +174,7 @@ type AppState struct {
 	gcInFlightSession      uint64
 	inResetCore            bool
 	dirtyCfg               bool
+	inReapplyShortcuts     bool
 	inCoreStatus           *mihomo.StatusSnapshot
 	inCoreConfig           *mihomo.CoreConfig
 	inProfileApply         *ProfileApplySnapshot
@@ -344,6 +345,8 @@ func (s *AppState) appendLog(e mihomo.LogEntry) {
 func (s *AppState) Drain(toaster *ui.Toaster) {
 	s.mu.Lock()
 	dirtyCfg := s.dirtyCfg
+	reapplyShortcuts := s.inReapplyShortcuts
+	s.inReapplyShortcuts = false
 	s.dirtyCfg = false
 	coreStatus := s.inCoreStatus
 	s.inCoreStatus = nil
@@ -513,6 +516,9 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	if dirtyCfg {
 		s.Cfg = s.Store.Config()
 		s.ConfigRev++
+	}
+	if reapplyShortcuts {
+		s.ApplyGlobalShortcuts(s.Cfg.Shortcuts)
 	}
 	if clearBusy {
 		s.BusyProfileID = ""

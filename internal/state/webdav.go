@@ -225,7 +225,16 @@ func (s *AppState) RestoreWebDAVBackupAsync(cfg config.WebDAVConfig, name string
 			s.finishWebDAVError("下载备份失败", err.Error())
 			return
 		}
+		s.runtimeMu.Lock()
+		s.lifecycleMu.Lock()
+		shuttingDown := s.shutdownDone != nil
+		s.lifecycleMu.Unlock()
+		if shuttingDown {
+			s.runtimeMu.Unlock()
+			return
+		}
 		summary, err := webdav.RestoreBackup(s.Store, zipBytes)
+		s.runtimeMu.Unlock()
 		if err != nil {
 			s.finishWebDAVError("恢复备份被拒绝", err.Error())
 			return
@@ -234,11 +243,11 @@ func (s *AppState) RestoreWebDAVBackupAsync(cfg config.WebDAVConfig, name string
 		// Mark config dirty so UI thread reloads AppConfig, drafts, and theme cleanly.
 		s.mu.Lock()
 		s.dirtyCfg = true
+		s.inReapplyShortcuts = true
 		s.mu.Unlock()
 
 		// Re-apply restored shortcuts and reload core if currently running.
 		restoredCfg := s.Store.Config()
-		s.ApplyGlobalShortcuts(restoredCfg.Shortcuts)
 		if _, activeCli := s.controllerSession(); activeCli != nil {
 			s.ReloadActiveProfileAsync()
 		}
@@ -253,6 +262,11 @@ func (s *AppState) RestoreWebDAVBackupAsync(cfg config.WebDAVConfig, name string
 		s.webdavCur.LastStatus = fmt.Sprintf("已恢复 %s（%d 个订阅，%d 个覆写）", name, summary.ProfileCount, summary.OverrideCount)
 		snap := s.webdavCur.clone()
 		s.webdavMu.Unlock()
+		s.lifecycleMu.Lock()
+		if s.shutdownDone == nil && !restoredCfg.SysProxy.Enabled {
+			_ = s.releaseSysProxyLocked()
+		}
+		s.lifecycleMu.Unlock()
 		s.publishWebDAV(snap)
 		s.PushToast("WebDAV 恢复成功", fmt.Sprintf("已恢复 %d 个订阅与 %d 个覆写", summary.ProfileCount, summary.OverrideCount), ui.ToastSuccess)
 	}()
