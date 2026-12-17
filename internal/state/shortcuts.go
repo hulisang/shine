@@ -13,6 +13,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"shine/internal/config"
+	"shine/internal/mihomo"
 )
 
 const (
@@ -279,13 +280,32 @@ func (s *AppState) SetWindowToggleHandler(fn func()) {
 	s.mu.Unlock()
 }
 
+func (s *AppState) effectiveCoreModeSnapshot() string {
+	cfg := s.Store.Config()
+	if cfg.Core.Explicit.Mode != nil && *cfg.Core.Explicit.Mode != "" {
+		return *cfg.Core.Explicit.Mode
+	}
+	status := s.manager.Status()
+	if status.State == mihomo.StateRunning || status.State == mihomo.StateExternal {
+		s.mu.Lock()
+		mode := s.liveCoreMode
+		s.mu.Unlock()
+		switch mode = strings.ToLower(strings.TrimSpace(mode)); mode {
+		case "rule", "global", "direct":
+			return mode
+		}
+	}
+	return cfg.Core.Mode
+}
+
 // CycleOutboundMode rotates the outbound mode: rule -> global -> direct -> rule.
 // Safe to call from off-thread global shortcut callbacks as well as the window thread.
 func (s *AppState) CycleOutboundMode() string {
+	current := s.effectiveCoreModeSnapshot()
 	var next string
 	var label string
 	if err := s.Store.Update(func(c *config.AppConfig) {
-		switch strings.ToLower(strings.TrimSpace(c.Core.Mode)) {
+		switch current {
 		case "global":
 			next = "direct"
 			label = "直连"
@@ -303,6 +323,7 @@ func (s *AppState) CycleOutboundMode() string {
 	}
 	s.mu.Lock()
 	s.dirtyCfg = true
+	s.liveCoreMode = next
 	s.mu.Unlock()
 	s.PushToast("出站模式已切换", label, ui.ToastInfo)
 	s.wake()

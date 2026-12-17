@@ -160,6 +160,7 @@ type AppState struct {
 	inFlightProxyProviders map[string]struct{}
 	inFlightRuleProviders  map[string]struct{}
 	inFlightCoreReleases   map[mihomo.CoreChannel]struct{}
+	liveCoreMode           string
 	schedulerStop          chan struct{}
 	schedulerDone          chan struct{}
 	streamSession          uint64
@@ -350,6 +351,12 @@ func (s *AppState) Drain(toaster *ui.Toaster) {
 	s.inResetCore = false
 	coreConfig := s.inCoreConfig
 	s.inCoreConfig = nil
+	if resetCore {
+		s.liveCoreMode = ""
+	}
+	if coreConfig != nil {
+		s.liveCoreMode = coreConfig.Mode
+	}
 	profileApply := s.inProfileApply
 	s.inProfileApply = nil
 	traffic := s.inTraffic
