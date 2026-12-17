@@ -386,11 +386,17 @@ func (m *Model) saveMihomoCoreSettings() {
 	}
 
 	authLines := parseLines(m.CoreAuth)
-	for _, entry := range authLines {
-		if err := config.ValidateAuthEntry(entry); err != nil {
-			m.Toaster.Show("无效认证凭据", err.Error(), ui.ToastError)
-			return
+	// Report the line only: ValidateAuthEntry quotes the entry it rejects, and an entry
+	// carries the password.
+	for i, raw := range strings.Split(m.CoreAuth, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || config.ValidateAuthEntry(line) == nil {
+			continue
 		}
+		m.Toaster.Show(m.T("无效认证凭据", "Invalid Credentials"),
+			fmt.Sprintf(m.T("第 %d 行的格式有误：每行需为 user:pass 格式，用户名与密码都不能为空。", "Line %d is malformed: each line must be user:pass, with a non-empty username and password."), i+1),
+			ui.ToastError)
+		return
 	}
 
 	prevMixedPort := m.App.Cfg.Core.MixedPort

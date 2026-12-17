@@ -370,7 +370,7 @@ func (m *Model) pageSettingsWebDAVCard() {
 
 			ui.Row().FillWidth().Gap(10).Items(ui.Center).Children(func() {
 				ui.TextField(&m.WebDAVUsername, m.T("用户名", "Username"), m.T("WebDAV 账号", "Account")).Grow(1).Basis(0)
-				ui.TextField(&m.WebDAVPassword, m.T("密码 / 应用专用密码", "Password / App Password"), m.T("仅保存于本机，不写入备份包", "Stored locally only, never exported")).Grow(1).Basis(0)
+				ui.TextField(&m.WebDAVPassword, m.T("密码 / 应用专用密码", "Password / App Password"), m.T("仅保存于本机，不写入备份包", "Stored locally only, never exported")).Secure().Grow(1).Basis(0)
 			})
 
 			ui.Row().FillWidth().Items(ui.Center).Gap(10).Children(func() {
