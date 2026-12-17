@@ -144,7 +144,7 @@ func (m *Model) pageTUN() {
 
 				ui.Row().FillWidth().Items(ui.Center).Gap(8).Children(func() {
 					ui.Text(m.profileApplyStatus()).FontSize(11).Muted().Ellipsis().Grow(1)
-					if ui.Button("保存并应用").Clicked() {
+					if ui.Button("保存并应用").Primary().Clicked() {
 						mtu, err := strconv.Atoi(strings.TrimSpace(m.TUNMTU))
 						if err != nil || mtu < 576 || mtu > 65535 {
 							m.Toaster.Show("无效的 MTU", "MTU 必须在 576 到 65535 之间", ui.ToastError)

@@ -39,7 +39,7 @@ func (m *Model) pageLogs() {
 		if ui.Button(pauseLabel).Outline().Small().Clicked() {
 			m.App.LogsPaused = !m.App.LogsPaused
 		}
-		if ui.Button(m.T("清空", "Clear")).DestructiveOutline().Small().Clicked() {
+		if ui.Button(m.T("清空", "Clear")).DangerOutline().Small().Clicked() {
 			m.App.Logs = nil
 		}
 	})

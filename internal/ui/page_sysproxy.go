@@ -118,7 +118,7 @@ func (m *Model) pageSysProxy() {
 				}
 
 				ui.Row().FillWidth().Justify(ui.End).Gap(8).Children(func() {
-					if ui.Button(m.T("保存并应用", "Save & Apply")).Clicked() {
+					if ui.Button(m.T("保存并应用", "Save & Apply")).Primary().Clicked() {
 						m.saveSysProxyDraft()
 					}
 				})

@@ -146,7 +146,7 @@ func (m *Model) pageOverrides() {
 				m.Toaster.Show(m.T("已创建覆写", "Override created"), meta.Name, ui.ToastSuccess)
 			}
 		}
-		if ui.Button(m.T("重载内核", "Reload Core")).Icon(IconRefresh).Small().Clicked() {
+		if ui.Button(m.T("重载内核", "Reload Core")).Primary().Icon(IconRefresh).Small().Clicked() {
 			m.App.ReloadActiveProfileAsync()
 		}
 	})
@@ -183,7 +183,7 @@ func (m *Model) overrideListView() {
 			if busy {
 				ui.Spinner()
 			}
-			importClicked := ui.Button("导入").Icon(IconPlus).Disabled(busy || strings.TrimSpace(m.OverrideURL) == "").Clicked()
+			importClicked := ui.Button("导入").Primary().Icon(IconPlus).Disabled(busy || strings.TrimSpace(m.OverrideURL) == "").Clicked()
 			if importClicked || (urlField.Submitted() && strings.TrimSpace(m.OverrideURL) != "") {
 				u := strings.TrimSpace(m.OverrideURL)
 				n := strings.TrimSpace(m.OverrideName)
@@ -407,7 +407,7 @@ func (m *Model) overrideCard(ov config.OverrideMeta) {
 				globalBtn := ui.Button("全局 " + ov.Name).Outline()
 				if isGlobal {
 					globalCaption = "取消全局"
-					globalBtn = ui.Button("取消全局 " + ov.Name)
+					globalBtn = ui.Button("取消全局 " + ov.Name).Primary()
 				}
 				if compact(globalBtn, globalCaption).Clicked() {
 					id, next := ov.ID, !isGlobal
@@ -452,7 +452,7 @@ func (m *Model) overrideCard(ov config.OverrideMeta) {
 					ui.After(func() { m.openOverrideEditorByID(id, name) })
 				}
 				ui.Spacer()
-				if ui.Button("删除 " + ov.Name).DestructiveOutline().XSmall().Icon(IconTrash).IconOnly().Clicked() {
+				if ui.Button("删除 " + ov.Name).DangerOutline().XSmall().Icon(IconTrash).IconOnly().Clicked() {
 					id, name := ov.ID, ov.Name
 					ui.After(func() {
 						if err := m.App.DeleteOverride(id); err != nil {
@@ -775,7 +775,7 @@ func (m *Model) overrideRenameModal() {
 			if ui.Button("取消").Outline().Clicked() {
 				m.OverrideRenameModalOpen = false
 			}
-			if ui.Button("保存名称").Clicked() {
+			if ui.Button("保存名称").Primary().Clicked() {
 				name := strings.TrimSpace(m.OverrideRenameName)
 				if name == "" {
 					ui.After(func() { m.Toaster.Show("名称无效", "覆写名称不能为空。", ui.ToastError) })
@@ -926,7 +926,7 @@ func (m *Model) profileOverridesModal() {
 				m.ProfileOverridesModalOpen = false
 				m.Page = config.PageOverrides
 			}
-			if ui.Button("完成").Clicked() {
+			if ui.Button("完成").Primary().Clicked() {
 				m.ProfileOverridesModalOpen = false
 			}
 		})

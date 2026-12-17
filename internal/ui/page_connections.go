@@ -39,7 +39,7 @@ func (m *Model) pageConnections() {
 	)
 
 	pageHeader(m.T("连接", "Connections"), subtitle, func() {
-		if ui.Button(m.T("关闭全部", "Close All")).DestructiveOutline().Small().
+		if ui.Button(m.T("关闭全部", "Close All")).DangerOutline().Small().
 			Disabled(len(m.App.ActiveConns) == 0).
 			Clicked() {
 			m.App.CloseAllConnectionsAsync()
@@ -219,7 +219,7 @@ func (m *Model) connectionDetailDrawer() {
 	}, func() {
 		ui.Row().Gap(8).Justify(ui.End).Children(func() {
 			if m.ConnTab == "活动中" {
-				if ui.Button(m.T("断开连接", "Disconnect")).Destructive().Clicked() {
+				if ui.Button(m.T("断开连接", "Disconnect")).Danger().Clicked() {
 					m.App.CloseConnectionAsync(conn.ID)
 					m.ConnDetailOpen = false
 				}

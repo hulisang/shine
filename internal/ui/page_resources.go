@@ -59,7 +59,7 @@ func (m *Model) pageResources() {
 		if ui.Button(m.T("刷新状态", "Refresh")).Icon(IconRefresh).Outline().Small().Disabled(m.App.RefreshingResources).Clicked() {
 			m.App.RefreshResourcesAsync()
 		}
-		if ui.Button(m.T("更新 GEO", "Update GEO")).Icon(IconUpload).Small().Disabled(!coreRunning || m.App.UpdatingGeo).Clicked() {
+		if ui.Button(m.T("更新 GEO", "Update GEO")).Primary().Icon(IconUpload).Small().Disabled(!coreRunning || m.App.UpdatingGeo).Clicked() {
 			m.App.UpdateGeoDatabasesAsync()
 		}
 	})

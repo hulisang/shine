@@ -85,7 +85,7 @@ func (m *Model) proxiesEmptyState() {
 		ui.Paragraph("请先启动或连接 Mihomo 内核并启用订阅，即可浏览代理组并测试节点延迟。", 3).
 			Muted().TextCenter().MaxWidth(420)
 		ui.Row().Gap(8).Children(func() {
-			if ui.Button("配置内核").Clicked() {
+			if ui.Button("配置内核").Primary().Clicked() {
 				m.Page = config.PageMihomo
 			}
 			if ui.Button("管理订阅").Outline().Clicked() {

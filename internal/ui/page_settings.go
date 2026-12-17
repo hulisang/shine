@@ -309,11 +309,11 @@ func (m *Model) pageSettingsAppUpdateCard() {
 									m.App.CancelAppUpdateDownload()
 								}
 							case av.DownloadPath != "":
-								if ui.Button(m.T("安装并重启", "Install & Restart")).Small().Shrink(0).Clicked() {
+								if ui.Button(m.T("安装并重启", "Install & Restart")).Primary().Small().Shrink(0).Clicked() {
 									m.App.InstallAppUpdateAsync()
 								}
 							default:
-								if ui.Button(m.T("下载更新", "Download Update")).Small().Shrink(0).Clicked() {
+								if ui.Button(m.T("下载更新", "Download Update")).Primary().Small().Shrink(0).Clicked() {
 									m.App.DownloadAppUpdateAsync()
 								}
 							}
@@ -402,7 +402,7 @@ func (m *Model) pageSettingsWebDAVCard() {
 					m.App.RefreshWebDAVBackupsAsync(m.webdavDraftConfig())
 				}
 				ui.Spacer()
-				if ui.Button(m.T("立即备份", "Backup Now")).Small().Disabled(dav.Busy).Shrink(0).Clicked() {
+				if ui.Button(m.T("立即备份", "Backup Now")).Primary().Small().Disabled(dav.Busy).Shrink(0).Clicked() {
 					cfg := m.webdavDraftConfig()
 					m.App.SaveWebDAVConfig(cfg)
 					m.App.UploadWebDAVBackupAsync(cfg)
@@ -437,7 +437,7 @@ func (m *Model) pageSettingsWebDAVCard() {
 									m.WebDAVRestoreTarget = backup.Name
 									m.WebDAVRestoreModal = true
 								}
-								if ui.Button(m.T("删除", "Delete")).DestructiveOutline().XSmall().Disabled(dav.Busy).Shrink(0).Clicked() {
+								if ui.Button(m.T("删除", "Delete")).DangerOutline().XSmall().Disabled(dav.Busy).Shrink(0).Clicked() {
 									m.App.DeleteWebDAVBackupAsync(m.webdavDraftConfig(), backup.Name)
 								}
 							})
@@ -467,7 +467,7 @@ func (m *Model) webdavRestoreModal() {
 			if ui.Button(m.T("取消", "Cancel")).Outline().Clicked() {
 				m.WebDAVRestoreModal = false
 			}
-			if ui.Button(m.T("确认恢复", "Confirm Restore")).Clicked() {
+			if ui.Button(m.T("确认恢复", "Confirm Restore")).Primary().Clicked() {
 				m.WebDAVRestoreModal = false
 				m.App.RestoreWebDAVBackupAsync(m.webdavDraftConfig(), target)
 			}
@@ -492,7 +492,7 @@ func (m *Model) pageSettingsShortcutsCard() {
 					m.ShortcutCycleMode = rec.CycleMode
 					m.ShortcutToggleWin = rec.ToggleWindow
 				}
-				if ui.Button(m.T("保存快捷键", "Save Shortcuts")).Small().Shrink(0).Clicked() {
+				if ui.Button(m.T("保存快捷键", "Save Shortcuts")).Primary().Small().Shrink(0).Clicked() {
 					if m.App.SaveGlobalShortcuts(config.ShortcutSettings{
 						ToggleSysProxy: m.ShortcutSysProxy,
 						CycleMode:      m.ShortcutCycleMode,

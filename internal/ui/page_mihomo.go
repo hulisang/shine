@@ -47,7 +47,7 @@ func (m *Model) pageMihomo() {
 			if ui.Button(m.T("重启内核", "Restart")).Icon(IconRefresh).Outline().Small().Disabled(m.App.BusyCore).Clicked() {
 				m.App.StartCoreAsync()
 			}
-			if ui.Button(m.T("停止内核", "Stop")).DestructiveOutline().Small().Disabled(m.App.BusyCore).Clicked() {
+			if ui.Button(m.T("停止内核", "Stop")).DangerOutline().Small().Disabled(m.App.BusyCore).Clicked() {
 				m.App.StopCoreAsync()
 			}
 		} else if st.State == mihomo.StateStarting && m.App.BusyCore {
@@ -55,7 +55,7 @@ func (m *Model) pageMihomo() {
 				m.App.StopCoreAsync()
 			}
 		} else if st.State == mihomo.StateStopping {
-			if ui.Button(m.T("重试停止", "Retry Stop")).DestructiveOutline().Small().Disabled(m.App.BusyCore).Clicked() {
+			if ui.Button(m.T("重试停止", "Retry Stop")).DangerOutline().Small().Disabled(m.App.BusyCore).Clicked() {
 				m.App.StopCoreAsync()
 			}
 		} else {
@@ -63,7 +63,7 @@ func (m *Model) pageMihomo() {
 			if m.App.Cfg.Core.ExternalMode {
 				startLabel = m.T("连接外部内核", "Connect Core")
 			}
-			if ui.Button(startLabel).Small().Disabled(m.App.BusyCore).Clicked() {
+			if ui.Button(startLabel).Primary().Small().Disabled(m.App.BusyCore).Clicked() {
 				m.App.StartCoreAsync()
 			}
 		}
@@ -205,7 +205,7 @@ func (m *Model) pageMihomo() {
 				})
 
 				ui.Row().FillWidth().Justify(ui.End).Gap(8).Children(func() {
-					if ui.Button("保存内核设置").Clicked() {
+					if ui.Button("保存内核设置").Primary().Clicked() {
 						m.saveMihomoCoreSettings()
 					}
 				})
@@ -258,7 +258,7 @@ func (m *Model) pageMihomoVersionsCard() {
 							}
 							ui.Spacer()
 							if !m.App.DownloadingCore {
-								if ui.Button("下载此版本").Icon(IconDownload).Small().Shrink(0).Clicked() {
+								if ui.Button("下载此版本").Primary().Icon(IconDownload).Small().Shrink(0).Clicked() {
 									m.App.DownloadCoreAsync(*rel)
 								}
 							}
@@ -287,7 +287,7 @@ func (m *Model) pageMihomoVersionsCard() {
 					ui.Text("下载并校验 " + coreChannelLabel(m.App.DownloadingChannel)).FontSize(12).Shrink(0)
 					ui.Progress(frac).Grow(1)
 					ui.Text(fmt.Sprintf("%s / %s", state.FormatBytes(prog.Downloaded), state.FormatBytes(prog.Total))).FontSize(11).Muted().Mono().Shrink(0)
-					if ui.Button("取消下载").DestructiveOutline().XSmall().Shrink(0).Clicked() {
+					if ui.Button("取消下载").DangerOutline().XSmall().Shrink(0).Clicked() {
 						m.App.CancelCoreDownload()
 					}
 				})
@@ -337,7 +337,7 @@ func (m *Model) pageMihomoVersionsCard() {
 								m.App.SwitchCoreAsync(core.Path)
 							}
 							deleteDisabled := core.Active || m.App.BusyCore
-							if ui.Button("删除").DestructiveOutline().XSmall().Disabled(deleteDisabled).Shrink(0).Clicked() {
+							if ui.Button("删除").DangerOutline().XSmall().Disabled(deleteDisabled).Shrink(0).Clicked() {
 								m.App.DeleteInstalledCore(core.Path)
 							}
 						})

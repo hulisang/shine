@@ -32,7 +32,7 @@ This document details Shine's macOS and Linux platform integrations, environment
 | **wlroots / Sway / Hyprland / i3 / XFCE** | Not auto-managed (returns explicit guidance error) | User must configure `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` in shell/session or use TUN mode. | X11 WMs: **Supported**; Wayland compositors: Requires the XDG GlobalShortcuts portal and user approval | Same (for DEs honoring XDG autostart) | Same |
 
 ### Linux Display Server Note
-- Shine's default Viva `v0.7.0` build still requires X11 / XWayland (`DISPLAY`) for the window. On Wayland, global shortcut registration uses the XDG Desktop Portal separately. The desktop may ask for approval asynchronously; registration returning successfully does not confirm the final binding. This path has not yet been verified on a full Wayland desktop.
+- Shine's default Viva `v0.7.1` build still requires X11 / XWayland (`DISPLAY`) for the window. On Wayland, global shortcut registration uses the XDG Desktop Portal separately. The desktop may ask for approval asynchronously; registration returning successfully does not confirm the final binding. This path has not yet been verified on a full Wayland desktop.
 
 ### Linux Packaging (`scripts/package-linux.sh`)
 - `tar.gz`: portable archive + Viva `viva/update` self-update target (`shine-<ver>-linux-<arch>.tar.gz`).

@@ -129,7 +129,7 @@ func (m *Model) pageDNS() {
 
 				ui.Row().FillWidth().Items(ui.Center).Gap(8).Children(func() {
 					ui.Text(m.profileApplyStatus()).FontSize(11).Muted().Ellipsis().Grow(1)
-					if ui.Button("保存并应用").Clicked() {
+					if ui.Button("保存并应用").Primary().Clicked() {
 						m.saveDNSDraft()
 					}
 				})

@@ -34,7 +34,7 @@ func (m *Model) pageProfiles() {
 				m.Toaster.Show(m.T("已创建订阅", "Profile Created"), meta.Name, ui.ToastSuccess)
 			}
 		}
-		if ui.Button(m.T("重载内核", "Reload Core")).Icon(IconRefresh).Small().Clicked() {
+		if ui.Button(m.T("重载内核", "Reload Core")).Primary().Icon(IconRefresh).Small().Clicked() {
 			m.App.ReloadActiveProfileAsync()
 		}
 	})
@@ -50,7 +50,7 @@ func (m *Model) pageProfiles() {
 				if busy {
 					ui.Spinner()
 				}
-				importClicked := ui.Button("导入").Icon(IconPlus).Disabled(busy || strings.TrimSpace(m.SubURL) == "").Clicked()
+				importClicked := ui.Button("导入").Primary().Icon(IconPlus).Disabled(busy || strings.TrimSpace(m.SubURL) == "").Clicked()
 				if importClicked || (urlField.Submitted() && strings.TrimSpace(m.SubURL) != "") {
 					u := strings.TrimSpace(m.SubURL)
 					n := strings.TrimSpace(m.SubName)
@@ -287,7 +287,7 @@ func (m *Model) profileCard(p config.ProfileMeta) {
 					})
 				}
 				if !active {
-					if compact(ui.Button("启用 "+p.Name), "启用").Clicked() {
+					if compact(ui.Button("启用 "+p.Name).Primary(), "启用").Clicked() {
 						id := p.ID
 						ui.After(func() { m.App.ActivateProfile(id) })
 					}
@@ -312,7 +312,7 @@ func (m *Model) profileCard(p config.ProfileMeta) {
 					})
 				}
 				ui.Spacer()
-				if ui.Button("删除 " + p.Name).DestructiveOutline().XSmall().Icon(IconTrash).IconOnly().Clicked() {
+				if ui.Button("删除 " + p.Name).DangerOutline().XSmall().Icon(IconTrash).IconOnly().Clicked() {
 					id, name := p.ID, p.Name
 					ui.After(func() {
 						if err := m.App.DeleteProfile(id); err != nil {
@@ -452,7 +452,7 @@ func (m *Model) profileEditModal() {
 			if ui.Button("取消").Outline().Clicked() {
 				m.EditModalOpen = false
 			}
-			if ui.Button("保存 YAML").Clicked() {
+			if ui.Button("保存 YAML").Primary().Clicked() {
 				content := m.EditDoc.String()
 				m.EditYAML = content
 				var err error
@@ -513,7 +513,7 @@ func (m *Model) profileScheduleModal() {
 			if ui.Button("取消").Outline().Clicked() {
 				m.ScheduleModalOpen = false
 			}
-			if ui.Button("保存设置").Clicked() {
+			if ui.Button("保存设置").Primary().Clicked() {
 				mins, err := strconv.Atoi(strings.TrimSpace(m.ScheduleMinutesStr))
 				if err != nil || mins < 0 {
 					ui.After(func() { m.Toaster.Show("无效的更新间隔", "请输入非负整数（分钟）。", ui.ToastError) })
