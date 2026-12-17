@@ -152,6 +152,7 @@ func TestFlushFakeIPStatusHandling(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := New(store, &proxyTestPlatform{calls: &proxyTestLog{}}, nil)
+			s.SetLanguage(config.LangZH)
 			t.Cleanup(s.Shutdown)
 
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

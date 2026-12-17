@@ -188,6 +188,7 @@ func newApplyTest(t *testing.T) (*AppState, *applyCore, *applyServer) {
 	}
 	platform := &proxyTestPlatform{calls: &proxyTestLog{}}
 	s := New(store, platform, nil)
+	s.SetLanguage(config.LangZH)
 	core := &applyCore{status: mihomo.StatusSnapshot{State: mihomo.StateStopped}, client: mihomo.NewClient(mihomo.Endpoint{Addr: server.URL})}
 	s.manager = core
 	t.Cleanup(func() { s.Shutdown(); server.Close() })

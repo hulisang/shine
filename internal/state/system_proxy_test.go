@@ -150,6 +150,7 @@ func newProxyTestApp(t *testing.T) (*AppState, *proxyTestPlatform, *proxyTestCor
 	calls := &proxyTestLog{}
 	platform := &proxyTestPlatform{calls: calls}
 	s := New(store, platform, nil)
+	s.SetLanguage(config.LangZH)
 	core := &proxyTestCore{calls: calls, st: mihomo.StatusSnapshot{State: mihomo.StateStopped}}
 	s.manager = core
 	t.Cleanup(s.Shutdown)
