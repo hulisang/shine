@@ -23,7 +23,7 @@ type ProfileApplySnapshot struct {
 // ActivateProfile saves the selection separately from the running configuration.
 func (s *AppState) ActivateProfile(id string) {
 	if err := s.Store.Update(func(c *config.AppConfig) { c.ActiveProfile = id }); err != nil {
-		s.PushToast("切换订阅失败", err.Error(), ui.ToastError)
+		s.PushToast(s.T("切换订阅失败", "Failed to switch profiles"), err.Error(), ui.ToastError)
 		return
 	}
 	s.Cfg = s.Store.Config()
@@ -177,21 +177,21 @@ func (s *AppState) applyProfiles() {
 		if live := s.manager.Status(); s.shutdownDone == nil && live.State == mihomo.StateRunning && live.Session == st.Session && s.managedSession == st.Session {
 			if err != nil {
 				s.profileApply.LastError = err.Error()
-				s.PushToast("重载配置失败", s.profileApply.LastError, ui.ToastError)
+				s.PushToast(s.T("重载配置失败", "Failed to reload the configuration"), s.profileApply.LastError, ui.ToastError)
 			} else {
 				s.profileApply = appliedProfile(cfg)
 				s.refreshAllAsync(checkedConfig)
 				writeErr := s.Store.WriteRuntimeConfig(data)
 				if writeErr != nil {
 					s.profileApply.LastError = writeErr.Error()
-					s.PushToast("保存运行时配置失败", writeErr.Error(), ui.ToastWarning)
+					s.PushToast(s.T("保存运行时配置失败", "Failed to save the runtime configuration"), writeErr.Error(), ui.ToastWarning)
 				}
 				tunOK := true
 				if !s.profilePending && checkedConfig != nil {
 					tunOK = s.Store.Config().TUN.Enable && s.reportTUNActivation(*checkedConfig, tunCheckErr)
 				}
 				if writeErr == nil && !s.profilePending && tunOK {
-					s.PushToast("配置已重载", s.profileApply.Name, ui.ToastSuccess)
+					s.PushToast(s.T("配置已重载", "Configuration reloaded"), s.profileApply.Name, ui.ToastSuccess)
 				}
 			}
 		}
@@ -205,11 +205,11 @@ func (s *AppState) reportUnavailableApply(manual bool, coreState mihomo.CoreStat
 	if !manual {
 		return
 	}
-	msg := "请先启动内置内核以应用当前订阅。"
+	msg := s.T("请先启动内置内核以应用当前订阅。", "Start the bundled core to apply this profile.")
 	if coreState == mihomo.StateExternal {
-		msg = "外部控制器模式下不会应用本地订阅配置。"
+		msg = s.T("外部控制器模式下不会应用本地订阅配置。", "Local profiles are not applied in external controller mode.")
 	}
-	s.PushToast("未重载订阅配置", msg, ui.ToastWarning)
+	s.PushToast(s.T("未重载订阅配置", "Profile was not applied"), msg, ui.ToastWarning)
 }
 
 func appliedProfile(cfg config.AppConfig) ProfileApplySnapshot {

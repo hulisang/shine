@@ -60,13 +60,13 @@ func (s *AppState) reportProxyErrorLocked(err error) {
 		s.proxySuppressed = true
 		if s.Store.Config().SysProxy.Enabled {
 			if saveErr := s.saveProxyPreferencesLocked(func(c *config.SysProxyConfig) { c.Enabled = false }); saveErr != nil {
-				s.PushToast("系统代理", saveErr.Error(), ui.ToastError)
+				s.PushToast(s.T("系统代理", "System Proxy"), saveErr.Error(), ui.ToastError)
 			}
 		}
-		s.PushToast("系统代理", "检测到系统代理在 Shine 外部被修改，已自动停用接管。", ui.ToastWarning)
+		s.PushToast(s.T("系统代理", "System Proxy"), s.T("检测到系统代理在 Shine 外部被修改，已自动停用接管。", "The system proxy was changed outside Shine. Proxy management has been disabled."), ui.ToastWarning)
 		return
 	}
-	s.PushToast("系统代理", err.Error(), ui.ToastError)
+	s.PushToast(s.T("系统代理", "System Proxy"), err.Error(), ui.ToastError)
 }
 
 func (s *AppState) saveProxyPreferencesLocked(update func(*config.SysProxyConfig)) error {
@@ -89,7 +89,7 @@ func (s *AppState) ToggleSysProxy() {
 	}
 	enabled := !s.Store.Config().SysProxy.Enabled || s.proxySuppressed
 	if err := s.saveProxyPreferencesLocked(func(c *config.SysProxyConfig) { c.Enabled = enabled }); err != nil {
-		s.PushToast("保存系统代理失败", err.Error(), ui.ToastError)
+		s.PushToast(s.T("保存系统代理失败", "Failed to save system proxy settings"), err.Error(), ui.ToastError)
 		// The user asked to release the proxy; do not keep it active because saving failed.
 		if !enabled {
 			s.proxySuppressed = true
@@ -136,7 +136,7 @@ func (s *AppState) SetSysProxyMode(mode config.SysProxyMode) bool {
 	if err := s.saveProxyPreferencesLocked(func(c *config.SysProxyConfig) {
 		c.Mode = mode
 	}); err != nil {
-		s.PushToast("保存系统代理失败", err.Error(), ui.ToastError)
+		s.PushToast(s.T("保存系统代理失败", "Failed to save system proxy settings"), err.Error(), ui.ToastError)
 		return false
 	}
 	if s.coreTask == nil {
@@ -151,7 +151,7 @@ func (s *AppState) SaveSysProxyConfig(mode config.SysProxyMode, host string, byp
 		mode = config.SysProxyModeManual
 	}
 	if pacPort < 0 || pacPort > 65535 {
-		s.PushToast("无效 PAC 端口", "PAC 监听端口必须在 0 到 65535 之间（0 表示自动分配）。", ui.ToastError)
+		s.PushToast(s.T("无效 PAC 端口", "Invalid PAC port"), s.T("PAC 监听端口必须在 0 到 65535 之间（0 表示自动分配）。", "PAC port must be between 0 and 65535 (0 assigns a port automatically)."), ui.ToastError)
 		return false
 	}
 
@@ -167,10 +167,10 @@ func (s *AppState) SaveSysProxyConfig(mode config.SysProxyMode, host string, byp
 		c.PACPort = pacPort
 		c.PACScript = pacScript
 	}); err != nil {
-		s.PushToast("保存系统代理失败", err.Error(), ui.ToastError)
+		s.PushToast(s.T("保存系统代理失败", "Failed to save system proxy settings"), err.Error(), ui.ToastError)
 		return false
 	}
-	s.PushToast("系统代理", "设置已保存。", ui.ToastSuccess)
+	s.PushToast(s.T("系统代理", "System Proxy"), s.T("设置已保存。", "Settings saved."), ui.ToastSuccess)
 	if s.coreTask == nil {
 		s.applyRequestedProxyLocked()
 	}
@@ -214,11 +214,11 @@ func (s *AppState) onPACServerUnexpectedStop(gen uint64, serveErr error) {
 	}
 	s.pacServer = nil
 	_ = s.releaseSysProxyLocked()
-	msg := "本地 PAC 服务意外停止，已自动恢复系统代理设置。"
+	msg := s.T("本地 PAC 服务意外停止，已自动恢复系统代理设置。", "The local PAC server stopped unexpectedly. The previous system proxy settings were restored.")
 	if serveErr != nil {
-		msg = fmt.Sprintf("本地 PAC 服务意外停止（%v），已自动恢复系统代理设置。", serveErr)
+		msg = fmt.Sprintf(s.T("本地 PAC 服务意外停止（%v），已自动恢复系统代理设置。", "The local PAC server stopped unexpectedly (%v). The previous system proxy settings were restored."), serveErr)
 	}
-	s.PushToast("系统代理", msg, ui.ToastWarning)
+	s.PushToast(s.T("系统代理", "System Proxy"), msg, ui.ToastWarning)
 }
 
 func (s *AppState) applyRequestedProxyLocked() {
@@ -252,7 +252,7 @@ func (s *AppState) applyRequestedProxyLocked() {
 		script := RenderPACScript(cfg.PACScript, cfg.Host, port, cfg.Bypass)
 		pacURL, pacErr := s.ensurePACServerLocked(cfg.PACPort, script)
 		if pacErr != nil {
-			s.PushToast("系统代理", pacErr.Error(), ui.ToastError)
+			s.PushToast(s.T("系统代理", "System Proxy"), pacErr.Error(), ui.ToastError)
 			return
 		}
 		err = s.Platform.ApplySysProxy(sys.SysProxySpec{

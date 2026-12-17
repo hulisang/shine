@@ -3,7 +3,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -13,12 +12,13 @@ import (
 	"github.com/vivaui/viva/gfx"
 
 	"shine/internal/config"
+	"shine/internal/i18n"
 	"shine/internal/state"
 	"shine/internal/sys"
 	shineui "shine/internal/ui"
 )
 
-var errPreviewPlatform = errors.New("界面预览模式不会修改系统设置，请使用 go run . 运行")
+var errPreviewPlatform = i18n.Errorf("界面预览模式不会修改系统设置，请使用 go run . 运行", "Preview mode leaves system settings unchanged. Use go run . to launch the full app.")
 
 type previewPlatform struct{ sys.Platform }
 
@@ -57,7 +57,7 @@ func runPreview() error {
 	model := shineui.NewModel(appState)
 
 	cfg := buildWindowConfig(model)
-	cfg.Title = "Shine 界面预览"
+	cfg.Title = model.T("Shine 界面预览", "Shine Preview")
 	// The reload worker does not receive the native window's titlebar insets.
 	cfg.WindowMode = app.WindowTitled
 	cfg.TitlebarHeight = 0

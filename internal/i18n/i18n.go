@@ -1,6 +1,7 @@
 package i18n
 
 import (
+	"fmt"
 	"strings"
 
 	"shine/internal/config"
@@ -34,4 +35,35 @@ func T(lang config.LanguageMode, zh, en string) string {
 		return en
 	}
 	return zh
+}
+
+// localizedError keeps the original error chain and a display translation.
+type localizedError struct {
+	zh, en error
+}
+
+func (e *localizedError) Error() string { return e.zh.Error() }
+func (e *localizedError) Unwrap() error { return e.zh }
+
+// Errorf formats both translations with the same arguments, including wrapped errors.
+func Errorf(zh, en string, args ...any) error {
+	original := fmt.Errorf(zh, args...)
+	translated := append([]any(nil), args...)
+	for i, arg := range translated {
+		if nested, ok := arg.(*localizedError); ok {
+			translated[i] = nested.en
+		}
+	}
+	return &localizedError{zh: original, en: fmt.Errorf(en, translated...)}
+}
+
+// ErrorText leaves errors from the OS and third-party services intact.
+func ErrorText(err error, lang config.LanguageMode) string {
+	if err == nil {
+		return ""
+	}
+	if e, ok := err.(*localizedError); ok && lang == config.LangEN {
+		return e.en.Error()
+	}
+	return err.Error()
 }

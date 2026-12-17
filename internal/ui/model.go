@@ -321,7 +321,7 @@ func parseHostsMap(raw string) map[string]string {
 
 func (m *Model) postImport(apply func()) {
 	if !m.Delivery.Post(apply) {
-		m.App.PushToast("导入失败", "无法将文件发送到窗口，请重试", ui.ToastError)
+		m.App.PushToast(m.App.T("导入失败", "Import failed"), m.App.T("无法将文件发送到窗口，请重试", "Could not send the file to the window. Please try again."), ui.ToastError)
 	}
 }
 
@@ -331,6 +331,7 @@ func (m *Model) OnWake() {
 	m.SyncSystemAppearance()
 	if m.App.WebDAV.RestoreSeq != m.syncedWebDAVRestore {
 		m.syncedWebDAVRestore = m.App.WebDAV.RestoreSeq
+		m.App.SetLanguage(m.Lang())
 		m.syncAllDraftsFromConfig()
 		m.rebuildTheme()
 	}
@@ -378,7 +379,7 @@ func (m *Model) syncAllDraftsFromConfig() {
 // Lang returns the resolved active display language (LangZH or LangEN).
 func (m *Model) Lang() config.LanguageMode {
 	var sysLangs []string
-	if m.SystemLanguages != nil {
+	if m.App.Cfg.Language == config.LangSystem && m.SystemLanguages != nil {
 		sysLangs = m.SystemLanguages()
 	}
 	return i18n.Resolve(m.App.Cfg.Language, sysLangs)
@@ -386,7 +387,7 @@ func (m *Model) Lang() config.LanguageMode {
 
 // T returns the localized string for the current display language.
 func (m *Model) T(zh, en string) string {
-	return i18n.T(m.Lang(), zh, en)
+	return m.App.T(zh, en)
 }
 
 // EffectiveDark reports whether the window is currently rendering in dark mode.
@@ -506,6 +507,7 @@ func (m *Model) ApplyLanguage(lang config.LanguageMode) {
 	if m.updateConfig(m.T("保存语言设置失败", "Failed to save language"), func(c *config.AppConfig) {
 		c.Language = lang
 	}) {
+		m.App.SetLanguage(m.Lang())
 		m.syncTrafficChart()
 	}
 }

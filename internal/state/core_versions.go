@@ -64,11 +64,11 @@ func (s *AppState) publishCoreDownload(active bool, channel mihomo.CoreChannel, 
 // FetchCoreReleaseAsync fetches upstream GitHub Release metadata for channel (stable or alpha).
 func (s *AppState) FetchCoreReleaseAsync(channel mihomo.CoreChannel) {
 	if s.preview {
-		s.PushToast("界面预览", "请使用 go run . 检查并下载 Mihomo 内核版本。", ui.ToastInfo)
+		s.PushToast(s.T("界面预览", "UI preview"), s.T("请使用 go run . 检查并下载 Mihomo 内核版本。", "Use go run . to check for and download Mihomo core releases."), ui.ToastInfo)
 		return
 	}
 	if channel != mihomo.ChannelStable && channel != mihomo.ChannelAlpha {
-		s.PushToast("无效发布通道", fmt.Sprintf("不支持的内核通道：%q", channel), ui.ToastError)
+		s.PushToast(s.T("无效发布通道", "Invalid release channel"), fmt.Sprintf(s.T("不支持的内核通道：%q", "Unsupported core channel: %q"), channel), ui.ToastError)
 		return
 	}
 	s.mu.Lock()
@@ -105,17 +105,17 @@ func (s *AppState) FetchCoreReleaseAsync(channel mihomo.CoreChannel) {
 		}
 		s.mu.Unlock()
 		if err != nil {
-			s.PushToast("检查内核版本失败", err.Error(), ui.ToastError)
+			s.PushToast(s.T("检查内核版本失败", "Failed to check for core releases"), err.Error(), ui.ToastError)
 			return
 		}
-		s.PushToast("已获取内核版本", fmt.Sprintf("%s（%s）", info.Version, info.AssetName), ui.ToastSuccess)
+		s.PushToast(s.T("已获取内核版本", "Core release found"), fmt.Sprintf(s.T("%s（%s）", "%s (%s)"), info.Version, info.AssetName), ui.ToastSuccess)
 	}()
 }
 
 // DownloadCoreAsync downloads and verifies the selected release into cores/ without activating it.
 func (s *AppState) DownloadCoreAsync(rel mihomo.ReleaseInfo) {
 	if s.preview {
-		s.PushToast("界面预览", "请使用 go run . 下载 Mihomo 内核。", ui.ToastInfo)
+		s.PushToast(s.T("界面预览", "UI preview"), s.T("请使用 go run . 下载 Mihomo 内核。", "Use go run . to download the Mihomo core."), ui.ToastInfo)
 		return
 	}
 	s.lifecycleMu.Lock()
@@ -160,13 +160,13 @@ func (s *AppState) DownloadCoreAsync(rel mihomo.ReleaseInfo) {
 
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
-				s.PushToast("已取消内核下载", "未保留不完整的临时文件。", ui.ToastInfo)
+				s.PushToast(s.T("已取消内核下载", "Core download cancelled"), s.T("未保留不完整的临时文件。", "No partial temporary file was kept."), ui.ToastInfo)
 				return
 			}
-			s.PushToast("下载内核失败", err.Error(), ui.ToastError)
+			s.PushToast(s.T("下载内核失败", "Failed to download the core"), err.Error(), ui.ToastError)
 			return
 		}
-		s.PushToast("内核下载完成", fmt.Sprintf("已校验并保存到 %s，点击「切换并验证」后才会生效。", filepath.Base(destPath)), ui.ToastSuccess)
+		s.PushToast(s.T("内核下载完成", "Core downloaded"), fmt.Sprintf(s.T("已校验并保存到 %s，点击「切换并验证」后才会生效。", "Verified and saved to %s; it takes effect after you switch to it and verify."), filepath.Base(destPath)), ui.ToastSuccess)
 	}()
 }
 
@@ -192,36 +192,36 @@ func (s *AppState) cancelCoreDownloadAndTakeTask() chan struct{} {
 // DeleteInstalledCore removes an unused binary inside the managed cores directory.
 func (s *AppState) DeleteInstalledCore(targetPath string) bool {
 	if s.preview {
-		s.PushToast("界面预览", "预览模式不支持删除本地内核文件。", ui.ToastInfo)
+		s.PushToast(s.T("界面预览", "UI preview"), s.T("预览模式不支持删除本地内核文件。", "Preview mode cannot delete local core files."), ui.ToastInfo)
 		return false
 	}
 	cleanTarget, err := filepath.Abs(strings.TrimSpace(targetPath))
 	if err != nil {
-		s.PushToast("删除内核失败", err.Error(), ui.ToastError)
+		s.PushToast(s.T("删除内核失败", "Failed to delete the core"), err.Error(), ui.ToastError)
 		return false
 	}
 	coresDir, err := filepath.Abs(s.Store.CoresDir())
 	if err != nil {
-		s.PushToast("删除内核失败", err.Error(), ui.ToastError)
+		s.PushToast(s.T("删除内核失败", "Failed to delete the core"), err.Error(), ui.ToastError)
 		return false
 	}
 	rel, err := filepath.Rel(coresDir, cleanTarget)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.Contains(rel, string(filepath.Separator)) {
-		s.PushToast("删除内核失败", "仅允许删除内核目录中的文件。", ui.ToastError)
+		s.PushToast(s.T("删除内核失败", "Failed to delete the core"), s.T("仅允许删除内核目录中的文件。", "Only files inside the cores directory can be deleted."), ui.ToastError)
 		return false
 	}
 	cfgPath := s.Store.Config().Core.BinaryPath
 	runningPath := s.manager.Status().BinaryPath
 	if mihomo.SameBinaryPath(cleanTarget, cfgPath) || mihomo.SameBinaryPath(cleanTarget, runningPath) {
-		s.PushToast("无法删除内核", "当前正在使用或已配置的内核不能删除，请先切换到其他版本。", ui.ToastWarning)
+		s.PushToast(s.T("无法删除内核", "Cannot delete the core"), s.T("当前正在使用或已配置的内核不能删除，请先切换到其他版本。", "The running or configured core cannot be deleted; switch to another version first."), ui.ToastWarning)
 		return false
 	}
 	if err := os.Remove(cleanTarget); err != nil {
-		s.PushToast("删除内核失败", err.Error(), ui.ToastError)
+		s.PushToast(s.T("删除内核失败", "Failed to delete the core"), err.Error(), ui.ToastError)
 		return false
 	}
 	s.RefreshInstalledCores()
-	s.PushToast("已删除内核", filepath.Base(cleanTarget), ui.ToastInfo)
+	s.PushToast(s.T("已删除内核", "Core deleted"), filepath.Base(cleanTarget), ui.ToastInfo)
 	return true
 }
 
@@ -230,20 +230,20 @@ func (s *AppState) DeleteInstalledCore(targetPath string) bool {
 // configuration and rolls back to the previous running core when one was active.
 func (s *AppState) SwitchCoreAsync(newBinaryPath string) {
 	if s.preview {
-		s.PushToast("界面预览", "请使用 go run . 切换并验证 Mihomo 内核。", ui.ToastInfo)
+		s.PushToast(s.T("界面预览", "UI preview"), s.T("请使用 go run . 切换并验证 Mihomo 内核。", "Use go run . to switch and verify the Mihomo core."), ui.ToastInfo)
 		return
 	}
 	candidate := filepath.Clean(strings.TrimSpace(newBinaryPath))
 	if candidate == "" {
-		s.PushToast("切换内核失败", "内核路径不能为空。", ui.ToastError)
+		s.PushToast(s.T("切换内核失败", "Failed to switch the core"), s.T("内核路径不能为空。", "The core path cannot be empty."), ui.ToastError)
 		return
 	}
 	if info, err := os.Stat(candidate); err != nil || info.IsDir() {
-		s.PushToast("切换内核失败", "目标内核文件不存在或不可用。", ui.ToastError)
+		s.PushToast(s.T("切换内核失败", "Failed to switch the core"), s.T("目标内核文件不存在或不可用。", "The target core file is missing or unusable."), ui.ToastError)
 		return
 	}
 	if s.Store.Config().Core.ExternalMode {
-		s.PushToast("无法切换内核", "外部控制器模式下无法切换内置内核，请先关闭外部控制器模式。", ui.ToastWarning)
+		s.PushToast(s.T("无法切换内核", "Cannot switch the core"), s.T("外部控制器模式下无法切换内置内核，请先关闭外部控制器模式。", "The bundled core cannot be switched in external controller mode; turn external controller mode off first."), ui.ToastWarning)
 		return
 	}
 
@@ -306,7 +306,7 @@ func (s *AppState) switchCore(ctx context.Context, newBinaryPath string) {
 				s.lifecycleMu.Lock()
 				st := s.manager.Status()
 				st.LastError = stopErr.Error()
-				s.PushToast("切换内核失败", "停止当前内核失败："+stopErr.Error(), ui.ToastError)
+				s.PushToast(s.T("切换内核失败", "Failed to switch the core"), s.T("停止当前内核失败：", "Failed to stop the current core: ")+stopErr.Error(), ui.ToastError)
 				s.finishCoreTaskLocked(st)
 				s.lifecycleMu.Unlock()
 				return
@@ -347,7 +347,7 @@ func (s *AppState) switchCore(ctx context.Context, newBinaryPath string) {
 				s.StartStreams(cli)
 				s.syncStartupCoreSettings(oldCfg.Core.Explicit)
 				s.refreshAllAsync(checkedConfig)
-				s.PushToast("内核切换成功", fmt.Sprintf("已切换至 %s（%s）", ver.Version, filepath.Base(newBinaryPath)), ui.ToastSuccess)
+				s.PushToast(s.T("内核切换成功", "Core switched"), fmt.Sprintf(s.T("已切换至 %s（%s）", "Switched to %s (%s)"), ver.Version, filepath.Base(newBinaryPath)), ui.ToastSuccess)
 				if checkedConfig != nil && !tunSuperseded {
 					s.reportTUNActivation(*checkedConfig, tunCheckErr)
 				}
@@ -355,9 +355,9 @@ func (s *AppState) switchCore(ctx context.Context, newBinaryPath string) {
 				s.finishCoreTaskLocked(s.manager.Status())
 				return
 			}
-			err = fmt.Errorf("保存内核配置失败: %w", commitErr)
+			err = fmt.Errorf(s.T("保存内核配置失败: %w", "Failed to save the core settings: %w"), commitErr)
 		} else {
-			err = errors.New("新内核未进入运行状态")
+			err = errors.New(s.T("新内核未进入运行状态", "The new core did not reach the running state"))
 		}
 	}
 
@@ -421,8 +421,8 @@ func (s *AppState) switchCore(ctx context.Context, newBinaryPath string) {
 				s.reportTUNActivation(*rbCheckedConfig, rbTUNErr)
 			}
 			s.applyRequestedProxyLocked()
-			body := fmt.Sprintf("新内核未能就绪（%v），已回退到旧内核 %s。", switchErr, rbVer.Version)
-			s.PushToast("内核切换失败，已回退", body, ui.ToastError)
+			body := fmt.Sprintf(s.T("新内核未能就绪（%v），已回退到旧内核 %s。", "The new core did not become ready (%v); rolled back to the previous core %s."), switchErr, rbVer.Version)
+			s.PushToast(s.T("内核切换失败，已回退", "Core switch failed, rolled back"), body, ui.ToastError)
 			s.finishCoreTaskLocked(s.manager.Status())
 			return
 		}
@@ -431,8 +431,8 @@ func (s *AppState) switchCore(ctx context.Context, newBinaryPath string) {
 		if st.State == mihomo.StateStopped {
 			st.State = mihomo.StateError
 		}
-		st.LastError = fmt.Sprintf("切换失败：%v；回退旧内核失败：%v", switchErr, rbErr)
-		s.PushToast("内核切换与回退失败", st.LastError, ui.ToastError)
+		st.LastError = fmt.Sprintf(s.T("切换失败：%v；回退旧内核失败：%v", "Switch failed: %v; rolling back to the previous core failed: %v"), switchErr, rbErr)
+		s.PushToast(s.T("内核切换与回退失败", "Core switch and rollback failed"), st.LastError, ui.ToastError)
 		s.finishCoreTaskLocked(st)
 		return
 	}
@@ -452,7 +452,7 @@ func (s *AppState) switchCore(ctx context.Context, newBinaryPath string) {
 		if st.State == mihomo.StateStopped {
 			st.State = mihomo.StateError
 		}
-		s.PushToast("内核切换失败", switchErr.Error(), ui.ToastError)
+		s.PushToast(s.T("切换内核失败", "Failed to switch the core"), switchErr.Error(), ui.ToastError)
 	}
 	s.finishCoreTaskLocked(st)
 }

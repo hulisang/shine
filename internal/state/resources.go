@@ -96,7 +96,7 @@ func (s *AppState) RefreshResourcesAsync() {
 				errMsg = ruleErr.Error()
 			}
 			s.inToasts = append(s.inToasts, ToastMsg{
-				Title:   "刷新外部资源失败",
+				Title:   s.T("刷新外部资源失败", "Failed to refresh external resources"),
 				Body:    errMsg,
 				Kind:    ui.ToastError,
 				session: session,
@@ -121,7 +121,7 @@ func (s *AppState) IsRuleProviderUpdating(name string) bool {
 func (s *AppState) UpdateProxyProviderAsync(name string) {
 	session, cli := s.controllerSession()
 	if cli == nil {
-		s.PushToast("内核未运行", "请先启动或连接 Mihomo 内核", ui.ToastWarning)
+		s.PushToast(s.T("内核未运行", "Core not running"), s.T("请先启动或连接 Mihomo 内核", "Start or connect to the Mihomo core first"), ui.ToastWarning)
 		return
 	}
 	s.mu.Lock()
@@ -161,8 +161,8 @@ func (s *AppState) UpdateProxyProviderAsync(name string) {
 		s.inDirtyProxyProvBusy = true
 		if err != nil {
 			s.inToasts = append(s.inToasts, ToastMsg{
-				Title:   "更新代理集合失败",
-				Body:    name + "：" + err.Error(),
+				Title:   s.T("更新代理集合失败", "Failed to update proxy provider"),
+				Body:    name + s.T("：", ": ") + err.Error(),
 				Kind:    ui.ToastError,
 				session: session,
 			})
@@ -173,7 +173,7 @@ func (s *AppState) UpdateProxyProviderAsync(name string) {
 			}
 			s.refreshAllLocked(nil)
 			s.inToasts = append(s.inToasts, ToastMsg{
-				Title:   "代理集合已更新",
+				Title:   s.T("代理集合已更新", "Proxy provider updated"),
 				Body:    name,
 				Kind:    ui.ToastSuccess,
 				session: session,
@@ -188,7 +188,7 @@ func (s *AppState) UpdateProxyProviderAsync(name string) {
 func (s *AppState) UpdateRuleProviderAsync(name string) {
 	session, cli := s.controllerSession()
 	if cli == nil {
-		s.PushToast("内核未运行", "请先启动或连接 Mihomo 内核", ui.ToastWarning)
+		s.PushToast(s.T("内核未运行", "Core not running"), s.T("请先启动或连接 Mihomo 内核", "Start or connect to the Mihomo core first"), ui.ToastWarning)
 		return
 	}
 	s.mu.Lock()
@@ -228,8 +228,8 @@ func (s *AppState) UpdateRuleProviderAsync(name string) {
 		s.inDirtyRuleProvBusy = true
 		if err != nil {
 			s.inToasts = append(s.inToasts, ToastMsg{
-				Title:   "更新规则集合失败",
-				Body:    name + "：" + err.Error(),
+				Title:   s.T("更新规则集合失败", "Failed to update rule provider"),
+				Body:    name + s.T("：", ": ") + err.Error(),
 				Kind:    ui.ToastError,
 				session: session,
 			})
@@ -240,7 +240,7 @@ func (s *AppState) UpdateRuleProviderAsync(name string) {
 			}
 			s.refreshAllLocked(nil)
 			s.inToasts = append(s.inToasts, ToastMsg{
-				Title:   "规则集合已更新",
+				Title:   s.T("规则集合已更新", "Rule provider updated"),
 				Body:    name,
 				Kind:    ui.ToastSuccess,
 				session: session,
@@ -276,7 +276,7 @@ func (s *AppState) UpdateAllRuleProvidersAsync() {
 func (s *AppState) UpdateGeoDatabasesAsync() {
 	session, cli := s.controllerSession()
 	if cli == nil {
-		s.PushToast("内核未运行", "请先启动或连接 Mihomo 内核", ui.ToastWarning)
+		s.PushToast(s.T("内核未运行", "Core not running"), s.T("请先启动或连接 Mihomo 内核", "Start or connect to the Mihomo core first"), ui.ToastWarning)
 		return
 	}
 	if s.UpdatingGeo && s.updatingGeoSession == session {
@@ -291,21 +291,21 @@ func (s *AppState) UpdateGeoDatabasesAsync() {
 		geoStatus := geodata.InspectStatus(s.Store.WorkDir())
 
 		toast := ToastMsg{
-			Title:   "GEO 数据库已更新",
-			Body:    "已触发 Mihomo 更新并重新检查本地文件状态。",
+			Title:   s.T("GEO 数据库已更新", "GEO databases updated"),
+			Body:    s.T("已触发 Mihomo 更新并重新检查本地文件状态。", "Mihomo was asked to update the databases, and local file status was checked again."),
 			Kind:    ui.ToastSuccess,
 			session: session,
 		}
 		if errors.Is(err, mihomo.ErrUnsupported) {
 			toast = ToastMsg{
-				Title:   "不支持更新 GEO 数据库",
-				Body:    "当前 Mihomo 内核不支持 POST /configs/geo 接口。",
+				Title:   s.T("不支持更新 GEO 数据库", "GEO database updates are unsupported"),
+				Body:    s.T("当前 Mihomo 内核不支持 POST /configs/geo 接口。", "This Mihomo core does not support the POST /configs/geo endpoint."),
 				Kind:    ui.ToastWarning,
 				session: session,
 			}
 		} else if err != nil {
 			toast = ToastMsg{
-				Title:   "更新 GEO 数据库失败",
+				Title:   s.T("更新 GEO 数据库失败", "Failed to update GEO databases"),
 				Body:    err.Error(),
 				Kind:    ui.ToastError,
 				session: session,

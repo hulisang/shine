@@ -39,7 +39,7 @@ func sessionIPCPath(base string) string {
 // StartCoreAsync starts or restarts the managed core, or attaches to an external controller.
 func (s *AppState) StartCoreAsync() {
 	if s.preview {
-		s.PushToast("界面预览", "请使用 go run . 启动或连接 Mihomo 内核。", ui.ToastInfo)
+		s.PushToast(s.T("界面预览", "UI preview"), s.T("请使用 go run . 启动或连接 Mihomo 内核。", "Use go run . to start or connect the Mihomo core."), ui.ToastInfo)
 		return
 	}
 	s.lifecycleMu.Lock()
@@ -135,7 +135,7 @@ func (s *AppState) startCore(ctx context.Context, fromAutoRestart bool) {
 		if s.shutdownDone == nil {
 			_ = s.detachCoreLocked()
 			if err := s.manager.Stop(); err != nil {
-				s.PushToast("停止内核失败", err.Error(), ui.ToastError)
+				s.PushToast(s.T("停止内核失败", "Failed to stop the core"), err.Error(), ui.ToastError)
 			}
 		}
 		s.finishCoreTaskLocked(s.manager.Status())
@@ -152,9 +152,9 @@ func (s *AppState) startCore(ctx context.Context, fromAutoRestart bool) {
 			}
 		}
 		if st.LastError != "" && !fromAutoRestart {
-			toastTitle := "Mihomo 内核"
+			toastTitle := s.T("Mihomo 内核", "Mihomo core")
 			if errors.Is(err, mihomo.ErrElevationDenied) {
-				toastTitle = "已取消虚拟网卡提权"
+				toastTitle = s.T("已取消虚拟网卡提权", "TUN elevation cancelled")
 			}
 			s.PushToast(toastTitle, st.LastError, ui.ToastError)
 		}
@@ -178,11 +178,11 @@ func (s *AppState) startCore(ctx context.Context, fromAutoRestart bool) {
 	s.StartStreams(cli)
 	s.syncStartupCoreSettings(cfg.Core.Explicit)
 	s.refreshAllAsync(checkedConfig)
-	stateText := "运行中"
+	stateText := s.T("运行中", "Running")
 	if st.State == mihomo.StateExternal {
-		stateText = "外部内核"
+		stateText = s.T("外部内核", "External core")
 	}
-	s.PushToast("内核已就绪", fmt.Sprintf("已连接到 %s（%s）", ver.Version, stateText), ui.ToastSuccess)
+	s.PushToast(s.T("内核已就绪", "Core ready"), fmt.Sprintf(s.T("已连接到 %s（%s）", "Connected to %s (%s)"), ver.Version, stateText), ui.ToastSuccess)
 	if checkedConfig != nil && !tunSuperseded {
 		s.reportTUNActivation(*checkedConfig, tunCheckErr)
 	}
@@ -223,7 +223,7 @@ func (s *AppState) StopCoreAsync() {
 		s.runtimeMu.Lock()
 		defer s.runtimeMu.Unlock()
 		if err := s.manager.Stop(); err != nil {
-			s.PushToast("停止内核失败", err.Error(), ui.ToastError)
+			s.PushToast(s.T("停止内核失败", "Failed to stop the core"), err.Error(), ui.ToastError)
 		}
 		s.lifecycleMu.Lock()
 		s.finishCoreTaskLocked(s.manager.Status())
@@ -283,7 +283,7 @@ func (s *AppState) coreExited(st mihomo.StatusSnapshot) {
 		s.scheduleAutoRestartLocked(st.LastError)
 		return
 	}
-	s.PushToast("Mihomo 内核已停止", st.LastError, ui.ToastWarning)
+	s.PushToast(s.T("Mihomo 内核已停止", "Mihomo core stopped"), st.LastError, ui.ToastWarning)
 }
 
 func (s *AppState) detachCoreLocked() error {

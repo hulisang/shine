@@ -46,6 +46,7 @@ func (m *Model) coreStateText(st mihomo.CoreState) string {
 
 // View renders the entire Shine application window (Sparkle-inspired 2-column layout).
 func (m *Model) View() {
+	m.App.SetLanguage(m.Lang())
 	theme := ui.PageTheme()
 
 	ui.Column().Fill().Background(theme.Background).Children(func() {
@@ -145,7 +146,7 @@ func (m *Model) paintToasts(limit int) {
 						ui.Text(description).FontSize(11).Muted().Ellipsis()
 					})
 				}
-				closeButton := ui.Button("关闭通知").Ghost().XSmall().Icon(IconClose).IconOnly()
+				closeButton := ui.Button(m.T("关闭通知", "Dismiss notification")).Ghost().XSmall().Icon(IconClose).IconOnly()
 				closeID := closeButton.N().ID
 				held = held || canvas.Hovered() == rowID || canvas.Hovered() == closeID || canvas.Focused() == closeID
 				if closeButton.Clicked() {
@@ -266,7 +267,7 @@ func (m *Model) handleSiderDrop(source, target gfx.ID) {
 	if !okFrom || !okTo {
 		return
 	}
-	m.updateConfig("保存侧边栏排序失败", func(cfg *config.AppConfig) {
+	m.updateConfig(m.T("保存侧边栏排序失败", "Failed to save sidebar order"), func(cfg *config.AppConfig) {
 		cfg.MoveSiderCard(fromID, toID)
 	})
 }

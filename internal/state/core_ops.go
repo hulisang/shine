@@ -94,7 +94,7 @@ func (s *AppState) SetAutoRestart(enabled bool) bool {
 	if err := s.Store.Update(func(c *config.AppConfig) {
 		c.Core.AutoRestart = enabled
 	}); err != nil {
-		s.PushToast("保存运维设置失败", err.Error(), ui.ToastError)
+		s.PushToast(s.T("保存运维设置失败", "Failed to save maintenance settings"), err.Error(), ui.ToastError)
 		return false
 	}
 	s.Cfg = s.Store.Config()
@@ -110,23 +110,23 @@ func (s *AppState) SetAutoRestart(enabled bool) bool {
 // SaveCoreOpsSettings persists periodic GC interval and max crash-restart attempts.
 func (s *AppState) SaveCoreOpsSettings(autoGCMinutes, autoRestartMax int) bool {
 	if autoGCMinutes < 0 {
-		s.PushToast("无效内存回收周期", "定时内存回收周期不能小于 0（0 表示关闭）。", ui.ToastError)
+		s.PushToast(s.T("无效内存回收周期", "Invalid GC interval"), s.T("定时内存回收周期不能小于 0（0 表示关闭）。", "The periodic GC interval cannot be less than 0 (0 disables it)."), ui.ToastError)
 		return false
 	}
 	if autoRestartMax < 1 || autoRestartMax > 10 {
-		s.PushToast("无效重启次数", "最大连续重启次数必须在 1 到 10 之间。", ui.ToastError)
+		s.PushToast(s.T("无效重启次数", "Invalid restart limit"), s.T("最大连续重启次数必须在 1 到 10 之间。", "The maximum consecutive restarts must be between 1 and 10."), ui.ToastError)
 		return false
 	}
 	if err := s.Store.Update(func(c *config.AppConfig) {
 		c.Core.AutoGCMinutes = autoGCMinutes
 		c.Core.AutoRestartMax = autoRestartMax
 	}); err != nil {
-		s.PushToast("保存运维设置失败", err.Error(), ui.ToastError)
+		s.PushToast(s.T("保存运维设置失败", "Failed to save maintenance settings"), err.Error(), ui.ToastError)
 		return false
 	}
 	s.Cfg = s.Store.Config()
 	s.ConfigRev++
-	s.PushToast("已保存", "内核运维设置已更新", ui.ToastSuccess)
+	s.PushToast(s.T("已保存", "Saved"), s.T("内核运维设置已更新", "Core maintenance settings updated."), ui.ToastSuccess)
 	return true
 }
 
@@ -139,7 +139,7 @@ func (s *AppState) scheduleAutoRestartLocked(reason string) {
 		return
 	}
 	if cfg.TUN.Enable && !s.Platform.IsElevated() {
-		s.PushToast("Mihomo 内核已停止", "虚拟网卡模式需要手动确认提权，已跳过自动重启。", ui.ToastWarning)
+		s.PushToast(s.T("Mihomo 内核已停止", "Mihomo core stopped"), s.T("虚拟网卡模式需要手动确认提权，已跳过自动重启。", "TUN mode needs elevation approved by hand, so the automatic restart was skipped."), ui.ToastWarning)
 		return
 	}
 
@@ -152,7 +152,7 @@ func (s *AppState) scheduleAutoRestartLocked(reason string) {
 		s.autoRestartHalted = true
 		s.autoRestartDeferredProxy = true
 		s.postAutoRestartStatusLocked()
-		s.PushToast("内核自动重启已停止", fmt.Sprintf("连续失败已达上限（%d 次），已停止自动重启并保持系统代理释放。", maxAttempts), ui.ToastError)
+		s.PushToast(s.T("内核自动重启已停止", "Automatic restarts stopped"), fmt.Sprintf(s.T("连续失败已达上限（%d 次），已停止自动重启并保持系统代理释放。", "Reached the limit of %d consecutive failures; automatic restarts are stopped and the system proxy stays released."), maxAttempts), ui.ToastError)
 		return
 	}
 
@@ -174,11 +174,11 @@ func (s *AppState) scheduleAutoRestartLocked(reason string) {
 	})
 	s.postAutoRestartStatusLocked()
 
-	detail := fmt.Sprintf("将在 %s 后自动重启（第 %d/%d 次）", delay, attempt, maxAttempts)
+	detail := fmt.Sprintf(s.T("将在 %s 后自动重启（第 %d/%d 次）", "Restarting in %s (attempt %d/%d)"), delay, attempt, maxAttempts)
 	if reason != "" {
-		detail = reason + "；" + detail
+		detail = reason + s.T("；", "; ") + detail
 	}
-	s.PushToast("Mihomo 内核意外退出", detail, ui.ToastWarning)
+	s.PushToast(s.T("Mihomo 内核意外退出", "Mihomo core exited unexpectedly"), detail, ui.ToastWarning)
 }
 
 func (s *AppState) runScheduledAutoRestart(gen uint64) {
@@ -235,7 +235,7 @@ func (s *AppState) armAutoRestartStabilityLocked(session uint64) {
 func (s *AppState) TriggerCoreGCAsync(manual bool) bool {
 	if s.preview {
 		if manual {
-			s.PushToast("界面预览", "请使用 go run . 后再执行内核内存回收。", ui.ToastInfo)
+			s.PushToast(s.T("界面预览", "UI preview"), s.T("请使用 go run . 后再执行内核内存回收。", "Use go run . before triggering core memory collection."), ui.ToastInfo)
 		}
 		return false
 	}
@@ -279,7 +279,7 @@ func (s *AppState) triggerCoreGC(manual bool, now time.Time) bool {
 	if cli == nil || session == 0 {
 		s.mu.Unlock()
 		if manual {
-			s.PushToast("内核未运行", "请先启动或连接 Mihomo 内核后再回收内存。", ui.ToastWarning)
+			s.PushToast(s.T("内核未运行", "Core not running"), s.T("请先启动或连接 Mihomo 内核后再回收内存。", "Start or connect to Mihomo before collecting memory."), ui.ToastWarning)
 		}
 		return false
 	}
@@ -315,7 +315,7 @@ func (s *AppState) triggerCoreGC(manual bool, now time.Time) bool {
 			})
 		} else {
 			if errors.Is(err, mihomo.ErrUnsupported) {
-				snap.lastErr = "当前内核未启用 /debug/gc 接口（需将日志等级设为「调试」并重启内核）"
+				snap.lastErr = s.T("当前内核未启用 /debug/gc 接口（需将日志等级设为「调试」并重启内核）", "This core does not expose /debug/gc (set the log level to debug and restart the core).")
 			} else {
 				snap.lastErr = err.Error()
 			}
@@ -329,8 +329,8 @@ func (s *AppState) triggerCoreGC(manual bool, now time.Time) bool {
 		if manual {
 			if err == nil {
 				s.inToasts = append(s.inToasts, ToastMsg{
-					Title:   "内存回收完成",
-					Body:    "已通知 Mihomo 内核执行内存回收。",
+					Title:   s.T("内存回收完成", "Memory collection done"),
+					Body:    s.T("已通知 Mihomo 内核执行内存回收。", "Asked the Mihomo core to collect memory."),
 					Kind:    ui.ToastSuccess,
 					session: session,
 				})
@@ -340,7 +340,7 @@ func (s *AppState) triggerCoreGC(manual bool, now time.Time) bool {
 					kind = ui.ToastWarning
 				}
 				s.inToasts = append(s.inToasts, ToastMsg{
-					Title:   "内存回收失败",
+					Title:   s.T("内存回收失败", "Memory collection failed"),
 					Body:    snap.lastErr,
 					Kind:    kind,
 					session: session,
