@@ -243,6 +243,38 @@ func TestStoreDownloadAndGenerateRuntimeConfig(t *testing.T) {
 	}
 }
 
+func TestOutboundRequestUserAgentTracksAppVersion(t *testing.T) {
+	SetAppVersion("1.2.3")
+	t.Cleanup(func() { SetAppVersion("") })
+
+	agents := make(chan string, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agents <- r.UserAgent()
+		if strings.HasSuffix(r.URL.Path, ".yaml") {
+			_, _ = w.Write([]byte("+rules:\n  - DOMAIN,v1.example,DIRECT\n"))
+			return
+		}
+		_, _ = w.Write([]byte("rules:\n  - MATCH,DIRECT\n"))
+	}))
+	defer srv.Close()
+
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DownloadProfile(context.Background(), srv.URL+"/sub", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DownloadOverride(context.Background(), srv.URL+"/custom.yaml", "", "", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"subscription", "override"} {
+		if got := <-agents; got != "clash.meta/1.19.0 shine/1.2.3" {
+			t.Fatalf("%s User-Agent = %q", name, got)
+		}
+	}
+}
+
 func TestDesktopExperienceConfigDefaultsAndNormalize(t *testing.T) {
 	store, err := OpenStore(t.TempDir())
 	if err != nil {

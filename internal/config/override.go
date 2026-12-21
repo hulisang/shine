@@ -321,7 +321,7 @@ func (s *Store) DownloadOverride(ctx context.Context, rawURL, customName, existi
 	if err != nil {
 		return OverrideMeta{}, err
 	}
-	req.Header.Set("User-Agent", "clash.meta/1.19.0 shine/0.1.0")
+	req.Header.Set("User-Agent", userAgent())
 
 	client := &http.Client{Timeout: 25 * time.Second}
 	resp, err := client.Do(req)

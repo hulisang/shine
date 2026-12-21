@@ -79,6 +79,22 @@ func ValidateOverrideYAML(content []byte) error {
 	return err
 }
 
+// appVersion is the running Shine version, set at startup from embedded viva.toml.
+var appVersion string
+
+// SetAppVersion records the version named in subscription and override request headers.
+func SetAppVersion(version string) {
+	appVersion = strings.TrimSpace(version)
+}
+
+// userAgent identifies this client to subscription and override servers.
+func userAgent() string {
+	if appVersion == "" {
+		return "clash.meta/1.19.0 shine"
+	}
+	return "clash.meta/1.19.0 shine/" + appVersion
+}
+
 // DownloadProfile fetches a remote subscription URL, validates its YAML, and saves/updates it in Store.
 func (s *Store) DownloadProfile(ctx context.Context, rawURL, customName string, existingID string) (ProfileMeta, error) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
@@ -90,7 +106,7 @@ func (s *Store) DownloadProfile(ctx context.Context, rawURL, customName string, 
 	if err != nil {
 		return ProfileMeta{}, err
 	}
-	req.Header.Set("User-Agent", "clash.meta/1.19.0 shine/0.1.0")
+	req.Header.Set("User-Agent", userAgent())
 
 	client := &http.Client{Timeout: 25 * time.Second}
 	resp, err := client.Do(req)

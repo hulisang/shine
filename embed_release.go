@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"shine/internal/appupdate"
+	"shine/internal/config"
 )
 
 //go:embed viva.toml
@@ -13,6 +14,7 @@ var embeddedVivaTOML string
 func init() {
 	version, appID := parseVivaAppMetadata(embeddedVivaTOML)
 	appupdate.InitRuntimeMetadata(version, appID, "stable")
+	config.SetAppVersion(version)
 }
 
 // parseVivaAppMetadata extracts [app] version and id from viva.toml without extra dependencies.
