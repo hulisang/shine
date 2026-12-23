@@ -46,7 +46,7 @@ func (m *Model) pageConnections() {
 		}
 	})
 
-	ui.Column().Grow(1).FillWidth().Pad(16).Gap(10).Children(func() {
+	ui.Column().Grow(1).Basis(0).FillWidth().Pad(16).Gap(10).Children(func() {
 		ui.Row().FillWidth().Gap(10).Items(ui.Center).Children(func() {
 			ui.Choice(&m.ConnTab, connTabs, m.connTabLabel).Shrink(0)
 			ui.TextField(&m.ConnSearch, m.T("筛选连接", "Filter connections"), m.T("搜索主机、代理链、规则或进程...", "Search host, chain, rule, or process...")).
@@ -55,7 +55,7 @@ func (m *Model) pageConnections() {
 		})
 
 		if m.ConnRows.Len() == 0 {
-			ui.Column().Grow(1).FillWidth().Center().Gap(8).Pad(24).Children(func() {
+			ui.Column().Grow(1).Basis(0).FillWidth().Center().Gap(8).Pad(24).Children(func() {
 				ui.Icon(IconActivity).Size(28, 28).Color(theme.MutedForeground)
 				ui.Text(m.T("暂无匹配连接", "No matching connections")).FontSize(14).Muted()
 			})
@@ -84,12 +84,17 @@ func (m *Model) pageConnections() {
 				{Title: m.T("时长", "Duration"), Width: 68, Sortable: true},
 			}
 		}
+		ui.Part("connections-scrollbar")
+		scrollbarID := ui.ID()
 		t := ui.Table(&m.ConnTable, ui.TableSpec{
-			Columns:     cols,
-			FitHeadings: true,
-			Striped:     true,
-			Source:      &m.ConnRows,
-		}).Grow(1).FillWidth()
+			Columns:        cols,
+			FitHeadings:    true,
+			Striped:        true,
+			Source:         &m.ConnRows,
+			Scrollbar:      scrollbarID,
+			ScrollbarLabel: m.T("连接列表滚动条", "Connections scrollbar"),
+			ScrollbarSize:  8,
+		}).Label(m.T("连接列表", "Connections")).Grow(1).Basis(0).FillWidth()
 
 		if col, ok := t.HeaderClicked(); ok {
 			m.ConnTable.SortBy(col)

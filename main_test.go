@@ -2092,3 +2092,344 @@ func TestPhase44WebDAVBackupRestoreAndBadBackupProtection(t *testing.T) {
 		}
 	}
 }
+
+func TestRulesAndConnectionsTablesScrollWithManyRows(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+
+	rules := make([]mihomo.Rule, 300)
+	for i := range rules {
+		rules[i] = mihomo.Rule{
+			Type:    "DOMAIN-SUFFIX",
+			Payload: fmt.Sprintf("rule-%03d.example.com", i),
+			Proxy:   "PROXY",
+		}
+	}
+	m.App.Rules = rules
+
+	clickControl(t, driver, "分流规则")
+	if !screenContains(driver, "rule-000.example.com") {
+		t.Fatal("first rule not rendered on Rules page")
+	}
+	if screenContains(driver, "rule-299.example.com") {
+		t.Fatal("last rule should not be visible before scrolling")
+	}
+	if m.RuleTable.Scroll.Viewport <= 0 || m.RuleTable.Scroll.Viewport >= 700 {
+		t.Fatalf("rules table viewport = %v, expected bounded height within window", m.RuleTable.Scroll.Viewport)
+	}
+	if m.RuleTable.Scroll.Max() <= 0 {
+		t.Fatalf("rules table Max scroll = %v, want > 0 for 300 rules", m.RuleTable.Scroll.Max())
+	}
+
+	// Hovering over the table reveals the draggable vertical scrollbar.
+	var firstRowBounds gfx.Rect
+	for _, lbl := range driver.Snapshot().Labels {
+		if lbl.Value == "rule-000.example.com" {
+			firstRowBounds = lbl.Bounds
+			break
+		}
+	}
+	if firstRowBounds.Width <= 0 {
+		t.Fatal("could not locate first rule row bounds")
+	}
+	tableX := firstRowBounds.X + firstRowBounds.Width/2
+	tableY := firstRowBounds.Y + firstRowBounds.Height/2
+	if err := driver.Move(tableX, tableY); err != nil {
+		t.Fatal(err)
+	}
+	bar := controlHit(t, driver, "分流规则滚动条")
+	if bar.Bounds.Height <= 0 || bar.Bounds.Width <= 0 {
+		t.Fatalf("invalid rules scrollbar bounds: %+v", bar.Bounds)
+	}
+
+	// Mouse wheel scrolls down all the way to the last rule.
+	if err := driver.Scroll(gfx.ScrollEvent{X: tableX, Y: tableY, DeltaY: 200, Precise: true}); err != nil {
+		t.Fatal(err)
+	}
+	if m.RuleTable.Scroll.Offset <= 0 {
+		t.Fatal("mouse wheel did not scroll rules table")
+	}
+	if err := driver.Scroll(gfx.ScrollEvent{X: tableX, Y: tableY, DeltaY: 50000, Precise: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !screenContains(driver, "rule-299.example.com") {
+		t.Fatalf("scrolling to bottom did not reveal last rule (offset=%v max=%v)", m.RuleTable.Scroll.Offset, m.RuleTable.Scroll.Max())
+	}
+
+	// Dragging the scrollbar thumb moves back up.
+	bar = controlHit(t, driver, "分流规则滚动条")
+	barX := bar.Bounds.X + bar.Bounds.Width/2
+	dragStartY := bar.Bounds.Y + bar.Bounds.Height - 4
+	if err := driver.Press(barX, dragStartY, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	beforeDrag := m.RuleTable.Scroll.Offset
+	if err := driver.Move(barX, bar.Bounds.Y+10); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Release(barX, bar.Bounds.Y+10, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if m.RuleTable.Scroll.Offset >= beforeDrag {
+		t.Fatalf("dragging scrollbar thumb upward did not decrease offset: before=%v after=%v", beforeDrag, m.RuleTable.Scroll.Offset)
+	}
+
+	// Keyboard navigation (End / Home) scrolls to the last / first rule.
+	if err := driver.Click(tableX, tableY); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Key(gfx.KeyEnd, 0); err != nil {
+		t.Fatal(err)
+	}
+	if m.RuleTable.Selected() != len(rules)-1 || !screenContains(driver, "rule-299.example.com") {
+		t.Fatalf("KeyEnd did not jump to last rule: selected=%d offset=%v", m.RuleTable.Selected(), m.RuleTable.Scroll.Offset)
+	}
+	if err := driver.Key(gfx.KeyHome, 0); err != nil {
+		t.Fatal(err)
+	}
+	if m.RuleTable.Selected() != 0 || !screenContains(driver, "rule-000.example.com") {
+		t.Fatalf("KeyHome did not jump back to first rule: selected=%d offset=%v", m.RuleTable.Selected(), m.RuleTable.Scroll.Offset)
+	}
+
+	// Filtering clamps scroll offset and shows matching rows cleanly.
+	m.RuleSearch = "rule-299"
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if m.RuleTable.Scroll.Offset != 0 || !screenContains(driver, "rule-299.example.com") {
+		t.Fatalf("filtered rule not visible at offset %v", m.RuleTable.Scroll.Offset)
+	}
+	m.RuleSearch = ""
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify clean layout at desktop and compact window sizes.
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+			t.Errorf("Rules page layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
+
+	// Connections table also scrolls properly when there are hundreds of connections.
+	conns := make([]mihomo.Connection, 200)
+	now := time.Now()
+	for i := range conns {
+		conns[i] = mihomo.Connection{
+			ID:       fmt.Sprintf("conn-%03d", i),
+			Metadata: mihomo.ConnectionMetadata{Network: "tcp", Type: "HTTP", Host: fmt.Sprintf("conn-%03d.example.com", i), DestinationPort: "443"},
+			Start:    now.Add(-time.Duration(i) * time.Second),
+			Chains:   []string{"HK-01", "PROXY"},
+			Rule:     "DOMAIN-SUFFIX",
+		}
+	}
+	m.App.ActiveConns = conns
+	if err := driver.Resize(1080, 700); err != nil {
+		t.Fatal(err)
+	}
+	clickControl(t, driver, "连接")
+	if m.ConnTable.Scroll.Max() <= 0 {
+		t.Fatalf("connections table Max scroll = %v, want > 0 for 200 connections", m.ConnTable.Scroll.Max())
+	}
+	var firstConnBounds gfx.Rect
+	for _, lbl := range driver.Snapshot().Labels {
+		if strings.Contains(lbl.Value, "conn-000.example.com") {
+			firstConnBounds = lbl.Bounds
+			break
+		}
+	}
+	if firstConnBounds.Width <= 0 {
+		t.Fatal("could not locate first connection row bounds")
+	}
+	if err := driver.Scroll(gfx.ScrollEvent{X: firstConnBounds.X + 20, Y: firstConnBounds.Y + 4, DeltaY: 50000, Precise: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !screenContains(driver, "conn-199.example.com") {
+		t.Fatalf("scrolling connections table to bottom did not reveal last connection (offset=%v max=%v)", m.ConnTable.Scroll.Offset, m.ConnTable.Scroll.Max())
+	}
+}
+
+func TestLogsAndProxiesPagesScrollWithManyEntries(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+
+	// 1. Logs page with 300 entries: follows the end, shows draggable scrollbar, scrolls up with wheel & thumb.
+	logs := make([]mihomo.LogEntry, 300)
+	baseTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for i := range logs {
+		logs[i] = mihomo.LogEntry{
+			Time:    baseTime.Add(time.Duration(i) * time.Second),
+			Type:    "info",
+			Payload: fmt.Sprintf("log-entry-%03d test payload", i),
+		}
+	}
+	m.App.Logs = logs
+
+	clickControl(t, driver, "日志")
+	for frames := 0; driver.Transitioning() && frames < 10; frames++ {
+		if err := driver.Advance(16 * time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !screenContains(driver, "log-entry-299") || !m.LogList.AtEnd() {
+		first, last := m.LogList.Visible()
+		t.Fatalf("logs list did not follow end: visible=[%d,%d] atEnd=%v", first, last, m.LogList.AtEnd())
+	}
+
+	var logRowBounds gfx.Rect
+	for _, lbl := range driver.Snapshot().Labels {
+		if strings.Contains(lbl.Value, "log-entry-299") {
+			logRowBounds = lbl.Bounds
+			break
+		}
+	}
+	if logRowBounds.Width <= 0 {
+		t.Fatal("could not locate last log row bounds")
+	}
+	logX := logRowBounds.X + logRowBounds.Width/2
+	logY := logRowBounds.Y + logRowBounds.Height/2
+	if err := driver.Move(logX, logY); err != nil {
+		t.Fatal(err)
+	}
+	logBar := controlHit(t, driver, "日志列表滚动条")
+	if logBar.Bounds.Height <= 0 || logBar.Bounds.Width <= 0 {
+		t.Fatalf("invalid logs scrollbar bounds: %+v", logBar.Bounds)
+	}
+
+	// Scroll all the way up with mouse wheel to inspect oldest logs.
+	if err := driver.Scroll(gfx.ScrollEvent{X: logX, Y: logY, DeltaY: -50000, Precise: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !screenContains(driver, "log-entry-000") {
+		first, last := m.LogList.Visible()
+		t.Fatalf("scrolling logs up did not reveal oldest log: visible=[%d,%d]", first, last)
+	}
+
+	// Appending a new log while scrolled up must not yank the user back to the bottom.
+	m.App.Logs = append(m.App.Logs, mihomo.LogEntry{
+		Time:    baseTime.Add(301 * time.Second),
+		Type:    "info",
+		Payload: "log-entry-300 newest",
+	})
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if !screenContains(driver, "log-entry-000") {
+		t.Fatal("appending a log yanked scrolled-up log view away from top")
+	}
+
+	// Dragging the logs scrollbar thumb downward moves away from the top.
+	logBar = controlHit(t, driver, "日志列表滚动条")
+	logBarX := logBar.Bounds.X + logBar.Bounds.Width/2
+	if err := driver.Press(logBarX, logBar.Bounds.Y+4, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Move(logBarX, logBar.Bounds.Y+logBar.Bounds.Height-10); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Release(logBarX, logBar.Bounds.Y+logBar.Bounds.Height-10, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if screenContains(driver, "log-entry-000") {
+		t.Fatal("dragging logs scrollbar thumb downward did not scroll away from first log")
+	}
+
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+			t.Errorf("Logs page layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
+
+	// 2. Proxies page with 60 nodes: wheel scroll, draggable scrollbar, and locate scroll.
+	members := make([]mihomo.Proxy, 60)
+	allNames := make([]string, 60)
+	for i := range members {
+		name := fmt.Sprintf("Node-%03d", i)
+		allNames[i] = name
+		p := mihomo.Proxy{
+			Name:    name,
+			Type:    "VLESS",
+			UDP:     true,
+			Alive:   true,
+			History: []mihomo.DelayHistory{{Delay: 30 + i}},
+		}
+		members[i] = p
+		m.App.Proxies[name] = p
+	}
+	m.App.ProxyGroups = []state.ProxyGroupView{
+		{
+			Name:    "PROXY",
+			Type:    "Selector",
+			Now:     "Node-055",
+			Members: members,
+		},
+	}
+
+	if err := driver.Resize(1080, 700); err != nil {
+		t.Fatal(err)
+	}
+	clickControl(t, driver, "代理组")
+	if !screenContains(driver, "Node-000") {
+		t.Fatal("first proxy node not visible at top of Proxies page")
+	}
+	if screenContains(driver, "Node-059") {
+		t.Fatal("last proxy node should not be visible before scrolling")
+	}
+
+	firstNode := controlHit(t, driver, "PROXY Node-000")
+	px := firstNode.Bounds.X + firstNode.Bounds.Width/2
+	py := firstNode.Bounds.Y + firstNode.Bounds.Height/2
+	if err := driver.Move(px, py); err != nil {
+		t.Fatal(err)
+	}
+	proxyBar := controlHit(t, driver, "代理组滚动条")
+	if proxyBar.Bounds.Height <= 0 || proxyBar.Bounds.Width <= 0 {
+		t.Fatalf("invalid proxies scrollbar bounds: %+v", proxyBar.Bounds)
+	}
+
+	// Mouse wheel scrolls down to reveal the last proxy node.
+	if err := driver.Scroll(gfx.ScrollEvent{X: px, Y: py, DeltaY: 50000, Precise: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !screenContains(driver, "Node-059") {
+		t.Fatal("mouse wheel did not scroll proxies page to last node")
+	}
+
+	// Dragging the scrollbar thumb upward scrolls back toward the top.
+	proxyBar = controlHit(t, driver, "代理组滚动条")
+	proxyBarX := proxyBar.Bounds.X + proxyBar.Bounds.Width/2
+	if err := driver.Press(proxyBarX, proxyBar.Bounds.Y+proxyBar.Bounds.Height-4, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Move(proxyBarX, proxyBar.Bounds.Y+4); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Release(proxyBarX, proxyBar.Bounds.Y+4, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if !screenContains(driver, "Node-000") {
+		t.Fatal("dragging proxies scrollbar thumb upward did not return to top")
+	}
+
+	// Clicking Locate jumps down to selected node Node-055.
+	clickControl(t, driver, "定位 PROXY")
+	if !screenContains(driver, "Node-055") {
+		t.Fatal("clicking Locate did not scroll selected node Node-055 into view")
+	}
+
+	for _, size := range [][2]int{{1080, 700}, {860, 560}} {
+		if err := driver.Resize(size[0], size[1]); err != nil {
+			t.Fatal(err)
+		}
+		if problems := headless.CheckLayout(driver.Snapshot()); len(problems) != 0 {
+			t.Errorf("Proxies page layout at %dx%d problems: %+v", size[0], size[1], problems)
+		}
+	}
+}

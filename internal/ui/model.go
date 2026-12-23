@@ -575,7 +575,8 @@ func formatConnSpeed(down, up int64) string {
 }
 
 type ruleTableSource struct {
-	rows []mihomo.Rule
+	rows     []mihomo.Rule
+	filtered []mihomo.Rule
 }
 
 func (s *ruleTableSource) Len() int { return len(s.rows) }

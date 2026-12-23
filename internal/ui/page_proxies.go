@@ -44,7 +44,7 @@ func (m *Model) pageProxies() {
 		}
 	})
 
-	ui.Column().Grow(1).FillWidth().Pad(16).Gap(12).Children(func() {
+	ui.Column().Grow(1).Basis(0).FillWidth().Pad(16).Gap(12).Children(func() {
 		// Search, sort, and unavailable filter toolbar
 		ui.Row().FillWidth().Gap(12).Items(ui.Center).Children(func() {
 			ui.TextField(&m.ProxySearch, m.T("搜索代理", "Search proxies"), m.T("筛选代理节点或分组...", "Filter proxy nodes or groups...")).
@@ -58,13 +58,15 @@ func (m *Model) pageProxies() {
 			return
 		}
 
-		area := ui.Scroll().Grow(1).FillWidth().Gap(12).Scrollbars()
+		area := ui.Scroll().Grow(1).Basis(0).FillWidth().Gap(12).
+			Scrollbars().ScrollbarSize(8).
+			ScrollbarLabels(m.T("代理组滚动条", "Proxies scrollbar"), "")
 		scrollState := area.ScrollState()
 		if m.proxyScrollPending {
 			scrollState.ScrollTo(m.proxyScrollTarget)
 			m.proxyScrollPending = false
 		}
-		areaWidth := max(ui.PageBounds().Width-348, float32(360))
+		areaWidth := max(ui.PageBounds().Width-317, float32(360))
 		area.Children(func() {
 			for _, grp := range m.App.ProxyGroups {
 				m.proxyGroupCard(grp, areaWidth)

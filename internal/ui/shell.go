@@ -52,7 +52,7 @@ func (m *Model) View() {
 	ui.Column().Fill().Background(theme.Background).Children(func() {
 		m.titlebar()
 		ui.Divider()
-		ui.Row().Grow(1).FillWidth().Children(func() {
+		ui.Row().Grow(1).Basis(0).FillWidth().Children(func() {
 			m.sidebar()
 			ui.Column().Width(1).FillHeight().Background(theme.Border.WithAlpha(0.75))
 			m.mainContent()
