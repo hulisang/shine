@@ -33,9 +33,22 @@ type Model struct {
 	Toaster          ui.Toaster
 
 	// Sidebar traffic sparkline chart view & card drag state
-	TrafficChart chart.AreaChartView
-	SiderDrag    ui.DragState
-	siderCardIDs map[gfx.ID]config.PageID
+	TrafficChart      chart.AreaChartView
+	SiderDrag         ui.DragState
+	siderCardIDs      map[gfx.ID]config.PageID
+	siderCardRects    map[config.PageID]gfx.Rect
+	siderScrollRect   gfx.Rect
+	siderDragActive   bool
+	siderDragSource   config.PageID
+	siderDragGrab     gfx.Point
+	siderDragSize     gfx.Size
+	siderDragGhostPos gfx.Point
+	siderLandingCard  config.PageID
+	siderLandingFrom  gfx.Point
+	siderAcceptDrop   func(source, target gfx.ID) bool
+	siderHandleDrop   func(source, target gfx.ID)
+	siderScrollDraw   func(*ui.DrawContext)
+	siderCardDrawOver func(*ui.DrawContext)
 
 	// Proxies page state
 	ProxySearch          string
@@ -194,6 +207,7 @@ func NewModel(appState *state.AppState) *Model {
 		Theme:                BuildThemeEx(cfg.Theme, sysAppearance, cfg.AccentHex, false),
 		Page:                 config.PageProxies,
 		siderCardIDs:         map[gfx.ID]config.PageID{},
+		siderCardRects:       map[config.PageID]gfx.Rect{},
 		ProxySort:            "默认",
 		CollapsedGroups:      map[string]bool{},
 		OverrideTab:          "覆写列表",
@@ -231,6 +245,7 @@ func NewModel(appState *state.AppState) *Model {
 		WebDAVPassword:       cfg.WebDAV.Password,
 		WebDAVIncludeSecrets: cfg.WebDAV.IncludeSecrets,
 	}
+	m.initSiderDragCallbacks()
 	m.initProfileEditor()
 	m.initOverrideDiff()
 	m.syncDNSDraft(cfg.DNS)

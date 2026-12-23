@@ -666,6 +666,130 @@ func TestSidebarDragReorderAndVisibility(t *testing.T) {
 	}
 }
 
+func TestSidebarDragGhostAndGlideAnimation(t *testing.T) {
+	driver, m, _ := newTestDriver(t)
+	hitNamed := func(name string) gfx.Hit {
+		for _, h := range driver.Snapshot().Hits {
+			if h.Label == name && !h.ID.IsZero() {
+				return h
+			}
+		}
+		return gfx.Hit{}
+	}
+	countLabel := func(text string) int {
+		n := 0
+		for _, l := range driver.Snapshot().Labels {
+			if l.Value == text {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Settle any initial frame transitions before measuring drag glide.
+	if err := driver.Advance(500 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	sysBefore := hitNamed("系统代理")
+	tunBefore := hitNamed("虚拟网卡")
+	coreBefore := hitNamed("内核设置")
+	if sysBefore.ID.IsZero() || tunBefore.ID.IsZero() || coreBefore.ID.IsZero() {
+		t.Fatalf("missing sidebar card hits: sys=%+v tun=%+v core=%+v", sysBefore, tunBefore, coreBefore)
+	}
+	if coreBefore.Bounds.Y <= sysBefore.Bounds.Y {
+		t.Fatalf("expected 内核设置 on row 1 below 系统代理: core=%+v sys=%+v", coreBefore.Bounds, sysBefore.Bounds)
+	}
+
+	// Start dragging 内核设置 (row 1 col 0) over 系统代理 (row 0 col 0).
+	cx, cy := coreBefore.Bounds.X+coreBefore.Bounds.Width/2, coreBefore.Bounds.Y+coreBefore.Bounds.Height/2
+	tx, ty := sysBefore.Bounds.X+sysBefore.Bounds.Width/2, sysBefore.Bounds.Y+sysBefore.Bounds.Height/2
+	if err := driver.Press(cx, cy, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Move(tx, ty); err != nil {
+		t.Fatal(err)
+	}
+	if !m.SiderDrag.Dragging() {
+		t.Fatal("expected sidebar drag to be active after move")
+	}
+	if got := countLabel("内核设置"); got < 2 {
+		t.Fatalf("expected floating drag ghost to paint 内核设置 alongside source placeholder, got %d labels", got)
+	}
+
+	// Release to reorder across rows: 内核设置 -> index 0, 系统代理 -> index 1, 虚拟网卡 -> index 2 (row 1 col 0).
+	if err := driver.Release(tx, ty, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.App.Store.Config().SiderOrder; got[0] != config.PageMihomo || got[1] != config.PageSysProxy || got[2] != config.PageTUN {
+		t.Fatalf("unexpected order after cross-row drop: %v", got[:3])
+	}
+	if !driver.Transitioning() {
+		t.Fatal("expected cards to animate smoothly with Glide after reorder")
+	}
+
+	// Mid-flight: displaced cards should be partway between old and new slots (not jumped in one frame).
+	if err := driver.Advance(50 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	sysMid := hitNamed("系统代理")
+	tunMid := hitNamed("虚拟网卡")
+	if sysMid.Bounds.X <= sysBefore.Bounds.X || sysMid.Bounds.X >= tunBefore.Bounds.X {
+		t.Fatalf("expected 系统代理 to glide between col 0 (%v) and col 1 (%v), got %v", sysBefore.Bounds.X, tunBefore.Bounds.X, sysMid.Bounds.X)
+	}
+	if tunMid.Bounds.Y <= tunBefore.Bounds.Y || tunMid.Bounds.Y >= coreBefore.Bounds.Y {
+		t.Fatalf("expected 虚拟网卡 to glide diagonally from row 0 (%v) to row 1 (%v), got %v", tunBefore.Bounds.Y, coreBefore.Bounds.Y, tunMid.Bounds.Y)
+	}
+
+	// After settling, cards reach their exact new grid slots and stop requesting frames.
+	if err := driver.Advance(800 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if driver.Transitioning() {
+		t.Fatal("expected card glide animation to settle")
+	}
+	sysAfter := hitNamed("系统代理")
+	tunAfter := hitNamed("虚拟网卡")
+	if sysAfter.Bounds.X != tunBefore.Bounds.X || tunAfter.Bounds.Y != coreBefore.Bounds.Y {
+		t.Fatalf("settled slots mismatch: sys=%+v tun=%+v want sysX=%v tunY=%v", sysAfter.Bounds, tunAfter.Bounds, tunBefore.Bounds.X, coreBefore.Bounds.Y)
+	}
+
+	// Dragging and cancelling with Escape returns the card smoothly from the ghost position without changing order.
+	orderBeforeCancel := append([]config.PageID(nil), m.App.Store.Config().SiderOrder...)
+	coreAfter := hitNamed("内核设置")
+	sx, sy := coreAfter.Bounds.X+coreAfter.Bounds.Width/2, coreAfter.Bounds.Y+coreAfter.Bounds.Height/2
+	if err := driver.Press(sx, sy, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Move(sx+60, sy+80); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Key(gfx.KeyEscape, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Release(sx+60, sy+80, gfx.PointerButtonPrimary); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(m.App.Store.Config().SiderOrder, orderBeforeCancel) {
+		t.Fatalf("cancelled drag modified order: got %v want %v", m.App.Store.Config().SiderOrder, orderBeforeCancel)
+	}
+	if !driver.Transitioning() {
+		t.Fatal("expected cancelled card to glide back from ghost position")
+	}
+	if err := driver.Advance(50 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	coreReturnMid := hitNamed("内核设置")
+	if coreReturnMid.Bounds.X <= coreAfter.Bounds.X && coreReturnMid.Bounds.Y <= coreAfter.Bounds.Y {
+		t.Fatalf("expected cancelled card to return from dragged offset, mid=%+v home=%+v", coreReturnMid.Bounds, coreAfter.Bounds)
+	}
+	if err := driver.Advance(800 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if driver.Transitioning() {
+		t.Fatal("expected cancelled return glide to settle")
+	}
+}
+
 func TestProxiesHideUnavailableExpandCollapseAndLocate(t *testing.T) {
 	driver, m, _ := newTestDriver(t)
 	m.App.Proxies["DeadNode"] = mihomo.Proxy{

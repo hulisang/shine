@@ -16,6 +16,10 @@ import (
 
 var outboundModeValues = []string{"rule", "global", "direct"}
 
+// siderCardGlideMotion matches Motty's card relocation spring: quick and without
+// overshoot so cards sliding across rows/columns settle crisply.
+var siderCardGlideMotion = gfx.SpringMotion(220*time.Millisecond, 0)
+
 func (m *Model) outboundModeLabel(mode string) string {
 	switch mode {
 	case "global":
@@ -68,6 +72,7 @@ func (m *Model) View() {
 	m.overrideRenameModal()
 	m.webdavRestoreModal()
 	m.connectionDetailDrawer()
+	m.siderDragOverlay()
 }
 
 // paintToasts keeps Viva's timing and deduplication, but declares regular layout
@@ -222,6 +227,15 @@ func (m *Model) titlebar() {
 		})
 }
 
+func (m *Model) initSiderDragCallbacks() {
+	m.siderAcceptDrop = m.acceptSiderDrop
+	m.siderHandleDrop = m.handleSiderDrop
+	m.siderScrollDraw = func(d *ui.DrawContext) {
+		m.siderScrollRect = d.Rect
+	}
+	m.siderCardDrawOver = m.drawSiderCardOver
+}
+
 func (m *Model) sidebar() {
 	theme := ui.PageTheme()
 
@@ -233,26 +247,151 @@ func (m *Model) sidebar() {
 		}
 
 		// Scrollable 2-column Sparkle feature card grid (drag cards to reorder)
-		clear(m.siderCardIDs)
-		ui.Scroll().Grow(1).FillWidth().Gap(6).Scrollbars().Children(func() {
-			order := m.App.Cfg.VisibleSiderCards()
-			for i := 0; i < len(order); i += 2 {
-				rowKey := fmt.Sprintf("sider-row-%d", i)
-				ui.Key(rowKey)
-				ui.Row().FillWidth().Gap(6).Children(func() {
-					m.siderCard(order[i])
-					if i+1 < len(order) {
-						m.siderCard(order[i+1])
-					} else {
-						ui.Spacer()
-					}
-				})
+		scrollArea := ui.Scroll().Grow(1).FillWidth().Gap(6).Scrollbars().Draw(m.siderScrollDraw)
+		scrollState := scrollArea.ScrollState()
+		m.autoScrollSiderDrag(scrollState)
+		scrollOffset := float32(0)
+		if scrollState != nil {
+			scrollOffset = scrollState.Offset
+		}
+		if !m.SiderDrag.Dragging() && m.siderDragActive {
+			// Let the released card glide smoothly from the floating ghost back into its slot.
+			m.siderLandingCard = m.siderDragSource
+			m.siderLandingFrom = gfx.Point{
+				X: m.siderDragGhostPos.X,
+				Y: m.siderDragGhostPos.Y + scrollOffset,
 			}
+			m.siderDragActive = false
+			m.siderDragSource = ""
+		}
+
+		clear(m.siderCardIDs)
+		scrollArea.Children(func() {
+			order := m.App.Cfg.VisibleSiderCards()
+			ui.Grid(110).FillWidth().Gap(6).Children(func() {
+				for _, cardID := range order {
+					m.siderCard(cardID, scrollOffset)
+				}
+			})
+			m.siderLandingCard = ""
 
 			// Sparkle-style Live Traffic Sparkline Card
 			m.trafficSparklineCard()
 		})
 	})
+}
+
+func (m *Model) autoScrollSiderDrag(scroll *ui.ScrollState) {
+	if !m.SiderDrag.Dragging() || scroll == nil {
+		return
+	}
+	viewport := m.siderScrollRect
+	if viewport.Height <= 0 || scroll.Content <= scroll.Viewport {
+		return
+	}
+	at := m.SiderDrag.At()
+	if at.X < viewport.X || at.X > viewport.X+viewport.Width {
+		return
+	}
+	const (
+		edge = float32(40)
+		step = float32(14)
+	)
+	var delta float32
+	switch {
+	case at.Y < viewport.Y+edge && at.Y >= viewport.Y-24:
+		factor := min(max((viewport.Y+edge-at.Y)/edge, 0), 1)
+		delta = -step * factor
+	case at.Y > viewport.Y+viewport.Height-edge && at.Y <= viewport.Y+viewport.Height+24:
+		factor := min(max((at.Y-(viewport.Y+viewport.Height-edge))/edge, 0), 1)
+		delta = step * factor
+	default:
+		return
+	}
+	before := scroll.Offset
+	next := min(max(before+delta, 0), scroll.Max())
+	if next == before {
+		return
+	}
+	scroll.ScrollTo(next)
+	if canvas := ui.Canvas(); canvas != nil {
+		canvas.RequestFrameIn(time.Second / 60)
+	}
+}
+
+func (m *Model) syncSiderDragStart(id config.PageID) {
+	if m.siderDragActive && m.siderDragSource == id {
+		return
+	}
+	m.siderDragActive = true
+	m.siderDragSource = id
+	start := m.SiderDrag.GetStart()
+	if rect, ok := m.siderCardRects[id]; ok && rect.Width > 0 && rect.Height > 0 {
+		m.siderDragSize = gfx.Size{Width: rect.Width, Height: rect.Height}
+		m.siderDragGrab = gfx.Point{
+			X: min(max(start.X-rect.X, 0), rect.Width),
+			Y: min(max(start.Y-rect.Y, 0), rect.Height),
+		}
+	} else {
+		m.siderDragSize = gfx.Size{Width: 127, Height: 78}
+		m.siderDragGrab = gfx.Point{X: 63.5, Y: 39}
+	}
+	m.siderDragGhostPos = m.computeSiderGhostPos()
+}
+
+func (m *Model) computeSiderGhostPos() gfx.Point {
+	pageBounds := ui.PageBounds()
+	w, h := m.siderDragSize.Width, m.siderDragSize.Height
+	if w <= 0 {
+		w = 127
+	}
+	if h <= 0 {
+		h = 78
+	}
+	at := m.SiderDrag.At()
+	gx := min(max(at.X-m.siderDragGrab.X, pageBounds.X+4), max(pageBounds.X+pageBounds.Width-w-4, pageBounds.X+4))
+	gy := min(max(at.Y-m.siderDragGrab.Y, pageBounds.Y+4), max(pageBounds.Y+pageBounds.Height-h-4, pageBounds.Y+4))
+	return gfx.Point{X: gx, Y: gy}
+}
+
+func (m *Model) drawSiderCardOver(d *ui.DrawContext) {
+	if d.Node == nil {
+		return
+	}
+	id, ok := m.siderCardIDs[d.Node.ID]
+	if !ok {
+		return
+	}
+	m.siderCardRects[id] = d.Rect
+	if !m.SiderDrag.Dragging() || m.SiderDrag.Target() != d.Node.ID || m.SiderDrag.Source() == d.Node.ID {
+		return
+	}
+	fromID, okFrom := m.siderCardIDs[m.SiderDrag.Source()]
+	if !okFrom {
+		return
+	}
+	fromIdx, toIdx := -1, -1
+	for i, pageID := range m.App.Cfg.SiderOrder {
+		if pageID == fromID {
+			fromIdx = i
+		}
+		if pageID == id {
+			toIdx = i
+		}
+	}
+	if fromIdx < 0 || toIdx < 0 || fromIdx == toIdx {
+		return
+	}
+	const barW = float32(2.5)
+	x := d.Rect.X + 1
+	if fromIdx < toIdx {
+		x = d.Rect.X + d.Rect.Width - barW - 1
+	}
+	d.Canvas.Rounded(
+		gfx.Rect{X: x, Y: d.Rect.Y + 4, Width: barW, Height: max(d.Rect.Height-8, 0)},
+		barW/2,
+		d.Theme.Primary,
+	)
 }
 
 func (m *Model) acceptSiderDrop(source, target gfx.ID) bool {
@@ -272,13 +411,26 @@ func (m *Model) handleSiderDrop(source, target gfx.ID) {
 	})
 }
 
-func (m *Model) siderCard(id config.PageID) {
+func (m *Model) siderCard(id config.PageID, scrollOffset float32) {
 	theme := ui.PageTheme()
 	active := m.Page == id
 	title, sub, icon, accentOn := m.siderCardInfo(id)
 	ui.Key("hit-" + string(id))
 	hitID := ui.ID()
 	m.siderCardIDs[hitID] = id
+
+	dragging := m.SiderDrag.Dragging()
+	isSource := dragging && m.SiderDrag.Source() == hitID
+	isTarget := dragging && m.SiderDrag.Target() == hitID && !isSource
+	if isSource {
+		m.syncSiderDragStart(id)
+	}
+	if m.siderLandingCard == id {
+		if canvas := ui.Canvas(); canvas != nil {
+			canvas.GlideFrom(hitID, 0, m.siderLandingFrom)
+		}
+		m.siderLandingCard = ""
+	}
 
 	bg := theme.Card
 	borderCol := theme.Border.WithAlpha(0.72)
@@ -296,58 +448,66 @@ func (m *Model) siderCard(id config.PageID) {
 		iconBg = theme.Primary.WithAlpha(0.10)
 		iconCol = theme.Primary
 	}
-	if m.SiderDrag.Dragging() && m.SiderDrag.Target() == hitID {
-		borderCol = theme.Primary.WithAlpha(0.7)
-		bg = theme.Primary.Mix(theme.Card, 0.84)
+	if isSource {
+		bg = theme.Primary.Mix(theme.Card, 0.94)
+		borderCol = theme.Primary.WithAlpha(0.45)
+	} else if isTarget {
+		borderCol = theme.Primary.WithAlpha(0.70)
+		bg = theme.Primary.Mix(theme.Card, 0.85)
 	}
 
 	ui.Key("card-" + string(id))
 	card := ui.Column().
-		Grow(1).
-		Basis(0).
+		FillWidth().
 		Height(78).
 		Pad(8).
 		Gap(2).
 		Radius(10).
 		Background(bg).
 		Border(1, borderCol).
-		Hover(ui.Look{}.Background(theme.Hover).Border(theme.Border)).
 		Transition().
 		Hit(hitID, title).
+		Glide(siderCardGlideMotion, gfx.Point{Y: scrollOffset}).
+		DrawOver(m.siderCardDrawOver).
 		DragSource(&m.SiderDrag).
-		DropTarget(&m.SiderDrag, m.acceptSiderDrop, m.handleSiderDrop).
-		Children(func() {
-			ui.Row().FillWidth().Height(24).Items(ui.Center).Children(func() {
-				ui.Row().Size(24, 24).Radius(6).Background(iconBg).Center().Children(func() {
-					ui.Icon(icon).Size(13, 13).Color(iconCol)
-				})
-				ui.Spacer()
-				if id == config.PageSysProxy {
-					enabled := m.App.Cfg.SysProxy.Enabled
-					if ui.Switch(&enabled, "").Small().Label(m.T("切换系统代理", "Toggle System Proxy")).Changed() {
-						m.App.ToggleSysProxy()
-					}
-				} else if id == config.PageTUN {
-					enabled := m.App.Cfg.TUN.Enable
-					if ui.Switch(&enabled, "").Small().Label(m.T("切换虚拟网卡", "Toggle TUN")).Changed() {
-						m.TUNEnable = enabled
-						m.App.SetTUNEnabled(enabled)
-					}
-				} else if id == config.PageMihomo {
-					dotCol := theme.MutedForeground
-					if m.App.CoreStatus.State == mihomo.StateRunning || m.App.CoreStatus.State == mihomo.StateExternal {
-						dotCol = theme.Success
-					} else if m.App.CoreStatus.State == mihomo.StateError {
-						dotCol = theme.Danger
-					}
-					ui.Row().Size(8, 8).Radius(4).Background(dotCol)
-				}
+		DropTarget(&m.SiderDrag, m.siderAcceptDrop, m.siderHandleDrop)
+	if isSource {
+		card.Dashed().Opacity(0.38)
+	} else {
+		card.Hover(ui.Look{}.Background(theme.Hover).Border(theme.Border))
+	}
+	card.Children(func() {
+		ui.Row().FillWidth().Height(24).Items(ui.Center).Children(func() {
+			ui.Row().Size(24, 24).Radius(6).Background(iconBg).Center().Children(func() {
+				ui.Icon(icon).Size(13, 13).Color(iconCol)
 			})
-
 			ui.Spacer()
-			ui.Text(title).FontSize(13).Bold().Color(titleCol).Ellipsis()
-			ui.Text(sub).FontSize(11).Color(subCol).Ellipsis()
+			if id == config.PageSysProxy {
+				enabled := m.App.Cfg.SysProxy.Enabled
+				if ui.Switch(&enabled, "").Small().Label(m.T("切换系统代理", "Toggle System Proxy")).Changed() {
+					m.App.ToggleSysProxy()
+				}
+			} else if id == config.PageTUN {
+				enabled := m.App.Cfg.TUN.Enable
+				if ui.Switch(&enabled, "").Small().Label(m.T("切换虚拟网卡", "Toggle TUN")).Changed() {
+					m.TUNEnable = enabled
+					m.App.SetTUNEnabled(enabled)
+				}
+			} else if id == config.PageMihomo {
+				dotCol := theme.MutedForeground
+				if m.App.CoreStatus.State == mihomo.StateRunning || m.App.CoreStatus.State == mihomo.StateExternal {
+					dotCol = theme.Success
+				} else if m.App.CoreStatus.State == mihomo.StateError {
+					dotCol = theme.Danger
+				}
+				ui.Row().Size(8, 8).Radius(4).Background(dotCol)
+			}
 		})
+
+		ui.Spacer()
+		ui.Text(title).FontSize(13).Bold().Color(titleCol).Ellipsis()
+		ui.Text(sub).FontSize(11).Color(subCol).Ellipsis()
+	})
 
 	if card.Clicked() {
 		m.Page = id
@@ -369,6 +529,91 @@ func (m *Model) siderCard(id config.PageID) {
 			}
 		})
 	}
+}
+
+func (m *Model) siderDragOverlay() {
+	if !m.SiderDrag.Dragging() || m.siderDragSource == "" {
+		return
+	}
+	theme := ui.PageTheme()
+	pageBounds := ui.PageBounds()
+	w, h := m.siderDragSize.Width, m.siderDragSize.Height
+	if w <= 0 {
+		w = 127
+	}
+	if h <= 0 {
+		h = 78
+	}
+	pos := m.computeSiderGhostPos()
+	m.siderDragGhostPos = pos
+
+	id := m.siderDragSource
+	title, sub, icon, accentOn := m.siderCardInfo(id)
+	active := m.Page == id
+	bg := theme.CardElevated
+	if bg.Alpha == 0 {
+		bg = theme.Card
+	}
+	if active {
+		bg = theme.Primary.Mix(bg, 0.90)
+	}
+	bg = bg.WithAlpha(0.96)
+	iconBg := theme.Muted
+	iconCol := theme.MutedForeground
+	if active {
+		iconBg = theme.Primary.WithAlpha(0.16)
+		iconCol = theme.Primary
+	} else if accentOn {
+		iconBg = theme.Primary.WithAlpha(0.10)
+		iconCol = theme.Primary
+	}
+
+	ui.Overlay(ui.OverlaySpec{Band: ui.LayerDrag, Bounds: pageBounds}).Children(func() {
+		ui.Column().
+			Absolute().Left(pos.X).Top(pos.Y).Width(w).Height(h).
+			Pad(8).
+			Gap(2).
+			Radius(10).
+			Background(bg).
+			Border(1.5, theme.Primary.WithAlpha(0.85)).
+			Shadow(gfx.ShadowMD).
+			Children(func() {
+				ui.Row().FillWidth().Height(24).Items(ui.Center).Children(func() {
+					ui.Row().Size(24, 24).Radius(6).Background(iconBg).Center().Children(func() {
+						ui.Icon(icon).Size(13, 13).Color(iconCol)
+					})
+					ui.Spacer()
+					if id == config.PageSysProxy || id == config.PageTUN {
+						on := m.App.Cfg.SysProxy.Enabled
+						if id == config.PageTUN {
+							on = m.App.Cfg.TUN.Enable
+						}
+						trackBg := theme.Muted
+						if on {
+							trackBg = theme.Primary
+						}
+						pill := ui.Row().Size(26, 15).Radius(7.5).Pad(2).Background(trackBg).Items(ui.Center)
+						if on {
+							pill.Justify(ui.End)
+						}
+						pill.Children(func() {
+							ui.Row().Size(11, 11).Radius(5.5).Background(theme.Card)
+						})
+					} else if id == config.PageMihomo {
+						dotCol := theme.MutedForeground
+						if m.App.CoreStatus.State == mihomo.StateRunning || m.App.CoreStatus.State == mihomo.StateExternal {
+							dotCol = theme.Success
+						} else if m.App.CoreStatus.State == mihomo.StateError {
+							dotCol = theme.Danger
+						}
+						ui.Row().Size(8, 8).Radius(4).Background(dotCol)
+					}
+				})
+				ui.Spacer()
+				ui.Text(title).FontSize(13).Bold().Color(theme.CardForeground).Ellipsis()
+				ui.Text(sub).FontSize(11).Color(theme.MutedForeground).Ellipsis()
+			})
+	})
 }
 
 func (m *Model) siderCardInfo(id config.PageID) (title, sub string, icon gfx.Icon, accentOn bool) {
